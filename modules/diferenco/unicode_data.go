@@ -292,4 +292,3 @@ var emojiRanges = []interval{
 	{0x1FC00, 0x1FFFD},
 	{0xE0020, 0xE007F},
 }
-

@@ -46,18 +46,18 @@ func (c *LsTree) Run(ctx context.Context, g *Globals) error {
 	defer r.Close() // nolint
 
 	if err := r.LsTree(ctx, &zeta.LsTreeOptions{
-		OnlyTrees:  c.OnlyTrees,
-		Recurse:    c.Recurse,
-		Tree:       c.Tree,
-		NewLine:    c.NewLine(),
-		Long:       c.Long,
-		NameOnly:   c.NameOnly,
-		Abbrev:     c.Abbrev,
-		Revision:   c.Revision,
-		Paths:      slashPaths(c.Paths),
-		JSON:       c.JSON,
-		Sort:       c.Sort,
-		Summarize:  c.Summarize,
+		OnlyTrees: c.OnlyTrees,
+		Recurse:   c.Recurse,
+		Tree:      c.Tree,
+		NewLine:   c.NewLine(),
+		Long:      c.Long,
+		NameOnly:  c.NameOnly,
+		Abbrev:    c.Abbrev,
+		Revision:  c.Revision,
+		Paths:     slashPaths(c.Paths),
+		JSON:      c.JSON,
+		Sort:      c.Sort,
+		Summarize: c.Summarize,
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "zeta ls-tree error: %v\n", err)
 		return err

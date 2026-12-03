@@ -575,4 +575,3 @@ func TestWriteConflictSuffixNeverHappens(t *testing.T) {
 		})
 	}
 }
-

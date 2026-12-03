@@ -36,10 +36,7 @@ func (g *Globals) ApplyColorOverride() error {
 		// Follow the environment when it advertises a level, but never
 		// sink below 256 colors: the user explicitly asked for colors,
 		// e.g. to keep them through a pager or into a CI log.
-		level := term.DetectColorLevel()
-		if level < term.Level256 {
-			level = term.Level256
-		}
+		level := max(term.DetectColorLevel(), term.Level256)
 		term.StdoutLevel = level
 		term.StderrLevel = level
 	case "never":

@@ -4,9 +4,9 @@
 package object
 
 import (
-	"errors"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 
 	"github.com/antgroup/hugescm/modules/diferenco"

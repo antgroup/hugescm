@@ -3,8 +3,8 @@
 package keyring
 
 import (
-	"errors"
 	"context"
+	"errors"
 	"testing"
 )
 

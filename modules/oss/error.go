@@ -4,9 +4,9 @@
 package oss
 
 import (
-	"errors"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"

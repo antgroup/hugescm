@@ -37,7 +37,7 @@ func BenchmarkUnifiedToPatch(b *testing.B) {
 		gen := func(mutate func(string) string) string {
 			var sb strings.Builder
 			sb.Grow(totalLines * 16)
-			for i := 0; i < totalLines; i++ {
+			for i := range totalLines {
 				s := tc.line(i)
 				if i%period == 20 {
 					s = mutate(s)

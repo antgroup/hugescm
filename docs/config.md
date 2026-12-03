@@ -333,3 +333,56 @@ compression-algo = "zstd"
 | [design.md](design.md) | 设计哲学 |
 | [sparse-checkout.md](sparse-checkout.md) | 稀疏检出 |
 | [cdc.md](cdc.md) | CDC 分片配置 |
+## 十四、桌面端（Crane）
+
+`Crane` 的**用户偏好**存于 TOML 配置文件（首次启动自动生成，含默认值与注释）：
+
+| 平台 | 路径 |
+|------|------|
+| Linux | `$XDG_CONFIG_HOME/zeta/crane.toml`（缺省 `~/.config/…`） |
+| macOS | `~/Library/Application Support/zeta/crane.toml` |
+| Windows | `%AppData%\zeta\crane.toml` |
+
+```toml
+[appearance]
+# "" = 系统字族；否则为已安装的字体族名。
+ui_font = ""
+code_font = ""
+# UI 字号（pt）：Apple HIG 阶梯 10/11/12/13/15/17，默认 Body 13；
+# 手改的非阶梯值吸附到最近一档（并列向上）。
+ui_size = 13
+# 代码字号（pt）：8–32 的自由数值，默认 11；不走 HIG 阶梯。
+code_size = 11
+# 100 = 设计尺寸；75..200、5% 一档，整体缩放窗口（文字/图标/几何）。
+zoom = 100
+
+[terminal]
+# beam | block | underline — 终端光标形状，改动即时应用到已开 shell
+#（设置面板与手改文件皆然）；程序内 DECSCUSR/OSC 50 仍可在运行时覆盖。
+cursor = "beam"
+# 光标闪烁（false 恒亮）。
+blink = false
+# 主题名 = internal/palette/themes/*.toml 的文件名茎（当前：default、
+# catppuccin-latte、catppuccin-mocha、dracula、gruvbox-dark、nord、
+# one-dark、one-light、rex-light、solarized-dark、solarized-light、
+# tokyo-night）。未知词回落 default。
+theme = "default"
+# 8–32 — 终端字号（pt），像素随 Retina 缩放。
+font_size = 11
+# crane 浅色主题优化开关（WCAG 4.5:1 对比 pass、柔和选区洗色、
+# truecolor 前景对比提升）；false 则逐字节使用主题原色。深色主题
+# 两种取值结果相同。
+light_opt = true
+```
+
+说明：
+
+- 该文件是**偏好**（口味），与 `session.json`（状态：多仓 tab、选择、面板几何）分立；删掉配置文件即回到默认值。
+- 未知光标词一律回落 `beam`，未知主题词一律回落 `default`；文件被手改出语法错误时应用照常启动，错误打进日志。
+- `background` 与 `selection` 两槽额外收 `#rrggbbaa` 形（crane 的卡片填充 alpha（rex-light），选区 wash 的自带 alpha）；其余槽严格 `#rrggbb`。
+- 设置面有两个入口（rail 齿轮 + 终端面板标题行齿轮），共用同一张表；字号改动即时重建 cell 度量并重排整个网格。
+- 改动（设置面板或手改文件后重启）即时应用到已开的 shell：形状走 surface 的 `SetCursorShape`（DECSCUSR 覆盖面不变），主题落在视图实例 + runs 缓存清空重绘。
+
+## [terminal] theme
+
+The terminal surface's palette (anything unknown answers `default`; a change applies live to shells that are already running — the theme lands on each TermView instance and the runs cache re-derives every row). The presets are **embedded assets**: one TOML per theme in `internal/palette/themes/` (crane study §1's asset form — label + background/foreground/cursor/cursorAccent/selection + the 16 ansi slots, all required; a file missing any slot is dropped whole, never a half palette), loaded by the palette package via go:embed. The catalog (and this doc's names) ride the file stems; the loader applies the pane's own translucency (cursor 0.45, selection 0.35).

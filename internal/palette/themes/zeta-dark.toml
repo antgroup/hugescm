@@ -1,0 +1,28 @@
+# zeta-dark — the v4 dark appearance's default terminal palette.
+# Mirrors zeta-light: the surface is the app's inset paper (#0F1216), so
+# the terminal card reads as content on paper rather than a raised slab;
+# the ANSI sixteen ride the cool graphite family (teal signal, jade
+# success, coral deletion, violet keyword). Appearance-scoped: the app
+# picks this when its own theme is dark and the user kept theme = "default".
+label        = "zeta Dark"
+background   = "#0F1216"
+foreground   = "#E7EAEE"
+cursor       = "#46C2CF"
+cursorAccent = "#0F1216"
+selection    = "#46C2CF33"
+black        = "#1A2028"
+red          = "#D67D75"
+green        = "#65B68E"
+yellow       = "#D3B784"
+blue         = "#5B8DEF"
+magenta      = "#B6A5D8"
+cyan         = "#46C2CF"
+white        = "#A5ADB8"
+brightBlack   = "#6D7784"
+brightRed     = "#E89A93"
+brightGreen   = "#8ED0AC"
+brightYellow  = "#E5CC9E"
+brightBlue    = "#8AB4F8"
+brightMagenta = "#CDBFE8"
+brightCyan    = "#7FD8E2"
+brightWhite   = "#E7EAEE"

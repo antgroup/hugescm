@@ -1,0 +1,8 @@
+$ echo crane-终端捕 获获
+crane-终端捕获
+$ echo 中文内容-$(priintf '%0100d' 7)-taill
+中文内容-0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007-tail
+$ echo 日本語とEnglissh混在-long-line-for--wrap-test
+日本語とEnglish混在-long-line-for-wrap-test
+$ exit
+exit

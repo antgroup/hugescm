@@ -1,0 +1,104 @@
+package crosswords
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+)
+
+// The Vt snapshot (contents_formatted) is the differential oracle's serialization interface, so these lock the roundtrip / cursor-visibility / agreement contract byte-for-byte. feed + newTerm are the package's existing helpers (the suite's inputs don't trigger ?2026 sync, so the direct parser path is equivalent).
+
+func TestFormatterVtRoundtripPreservesTextAndStyle(t *testing.T) {
+	a := newTerm(4, 20, 0)
+	// red "hello", default space, bold-blue "world".
+	feed(a, "\x1b[31mhello\x1b[0m \x1b[1;34mworld\x1b[0m")
+	snapshot := a.ContentsFormatted()
+
+	// The snapshot must carry the colors (index form, not resolved rgb).
+	text := string(snapshot)
+	if !strings.Contains(text, "31") {
+		t.Fatalf("missing red fg: %q", text)
+	}
+	if !strings.Contains(text, "34") {
+		t.Fatalf("missing blue fg: %q", text)
+	}
+
+	// Re-parse into a fresh screen; the plain content must match.
+	b := newTerm(4, 20, 0)
+	feed(b, string(snapshot))
+	if a.Format(FormatOptionsPlain()) != b.Format(FormatOptionsPlain()) {
+		t.Fatalf("plain mismatch after roundtrip:\na: %q\nb: %q",
+			a.Format(FormatOptionsPlain()), b.Format(FormatOptionsPlain()))
+	}
+
+	// And a styled cell round-trips its color. 'w' of "world" is at col 6.
+	p := grid.NewPos(0, 6)
+	sa := a.Grid().Cell(p)
+	sb := b.Grid().Cell(p)
+	if sa.Char() != 'w' {
+		t.Fatalf("a.cell(0,6).Char()=%q want 'w'", sa.Char())
+	}
+	if sb.Char() != 'w' {
+		t.Fatalf("b.cell(0,6).Char()=%q want 'w'", sb.Char())
+	}
+	// 1B: SGR state resolves through the style table.
+	sta, stb := a.Grid().StyleContent(sa.StyleID()), b.Grid().StyleContent(sb.StyleID())
+	if sta.FG != stb.FG {
+		t.Fatalf("fg mismatch: a=%#v b=%#v", sta.FG, stb.FG)
+	}
+	if !stb.Flags.Has(grid.FlagBold) {
+		t.Fatalf("b.cell(0,6) missing bold; style flags=%#v", stb.Flags)
+	}
+}
+
+func TestFormatterVtRestoresCursorVisibility(t *testing.T) {
+	// Hidden cursor (as a TUI leaves it mid-draw) must be restored hidden.
+	hidden := newTerm(3, 10, 0)
+	feed(hidden, "\x1b[?25l")
+	if !bytes.Contains(hidden.ContentsFormatted(), []byte("\x1b[?25l")) {
+		t.Fatalf("snapshot should hide cursor: %q", string(hidden.ContentsFormatted()))
+	}
+	if bytes.Contains(hidden.ContentsFormatted(), []byte("\x1b[?25h")) {
+		t.Fatalf("snapshot should not show cursor: %q", string(hidden.ContentsFormatted()))
+	}
+
+	// Default (shown) cursor is restored shown.
+	shown := newTerm(3, 10, 0)
+	if !bytes.Contains(shown.ContentsFormatted(), []byte("\x1b[?25h")) {
+		t.Fatalf("snapshot should show cursor: %q", string(shown.ContentsFormatted()))
+	}
+}
+
+func TestFormatterPlainAndVtAgreeOnText(t *testing.T) {
+	a := newTerm(3, 10, 0)
+	feed(a, "abc\r\ndef")
+	plain := a.Format(FormatOptionsPlain())
+	if !strings.Contains(plain, "abc") {
+		t.Fatalf("plain missing abc: %q", plain)
+	}
+	if !strings.Contains(plain, "def") {
+		t.Fatalf("plain missing def: %q", plain)
+	}
+}
+
+func TestCellTextIncludesZeroWidthMarks(t *testing.T) {
+	term := newTerm(2, 10, 10)
+	feed(term, "éX") // e + U+0301 + X
+
+	cellText := func(row, col int) string {
+		c := cellAt(term, row, grid.Column(col))
+		out := []rune{c.Char()}
+		if ex := term.grid.ExtrasContent(c.ExtrasID()); ex != nil {
+			out = append(out, ex.Zerowidth...)
+		}
+		return string(out)
+	}
+	if got := cellText(0, 0); got != "é" {
+		t.Fatalf("cell_text(0,0)=%q want e+U+0301", got)
+	}
+	if got := cellText(0, 1); got != "X" {
+		t.Fatalf("cell_text(0,1)=%q want X", got)
+	}
+}

@@ -46,6 +46,18 @@
 |------|------|
 | [serve.md](serve.md) | zeta-serve 私有化部署指南 - HTTP/SSH 服务、Web 管理界面、REST API、访问控制 |
 
+### 桌面客户端
+
+| 文档 | 描述 |
+|------|------|
+| [desktop/README.md](desktop/README.md) | Crane 概览（实验性） - 能力、构建、快捷键 |
+| [desktop/architecture.md](desktop/architecture.md) | 架构 - 窗口与状态模型、内部包、后端抽象、加载线程 |
+| [desktop/session.md](desktop/session.md) | 会话恢复 - 保存内容、恢复时序、失败策略、分阶段计划 |
+| [desktop/ui.md](desktop/ui.md) | 界面与设计语言 - 布局、面层、字体、状态语法、组件规则 |
+| [desktop/features.md](desktop/features.md) | 功能 - 文件、编辑器、diff、历史、doctor、终端、设置 |
+| [desktop/quality.md](desktop/quality.md) | 质量 - 三道门禁、评审标准、缺陷分级 |
+| [desktop/roadmap.md](desktop/roadmap.md) | 路线图 - 定位、里程碑、非目标、开放问题 |
+
 ---
 
 ## 快速开始

@@ -1,0 +1,60 @@
+[0m
+CRANE CLUSTER SMOKE — cat this in crane. Every ^^ anchor must land on the
+ruler column named by want on ITS OWN block (ON=cluster widths, OFF=per-rune).
+Reading rules at the bottom. The file is pin-parsed by smoke_corpus_test.go.
+
+0····|····1····|····2
+                     ^^<- anchor col
+
+—— DECSET 2027 ON — cluster lane (RFC 0005 surface) [0m
+CJK plain x4          中文汉字·············^^ want=8
+NFD cafe              café·················^^ want=4
+NFD resume            résúmé···············^^ want=6
+mark after CJK        汉é中················^^ want=5
+VS16 heart            ❤️···················^^ want=2
+VS15 heart            ❤︎····················^^ want=1
+bare heart            ❤····················^^ want=1
+ZWJ family            👨‍👩‍👧···················^^ want=2
+family + CJK          👨‍👩‍👧中·················^^ want=4
+flag pair             🇨🇳···················^^ want=2
+flag pair + CJK       🇨🇳中中···············^^ want=6
+RI triple             🇨🇳🇨·················^^ want=4
+keycap                1️⃣···················^^ want=2
+keycap then 5         1️⃣5··················^^ want=3
+InCB conjunct         क्ख····················^^ want=1
+jamo LV+T             각···················^^ want=2
+precomposed hangul    가각·················^^ want=4
+tag flag scotland     🏴󠁧󠁢󠁳󠁣󠁴󠁿···················^^ want=2
+emoji + VS15 hand     🖐︎ hand···············^^ want=6
+skin tone             🤝🏻···················^^ want=2
+
+[?2027l
+—— DECSET 2027 OFF — per-rune legacy (pre-RFC posture) [0m
+CJK plain x4          中文汉字·············^^ want=8
+NFD cafe              café·················^^ want=4
+NFD resume            résúmé···············^^ want=6
+mark after CJK        汉é中················^^ want=5
+VS16 heart            ❤️····················^^ want=1
+VS15 heart            ❤︎····················^^ want=1
+bare heart            ❤····················^^ want=1
+ZWJ family            👨‍👩‍👧···············^^ want=6
+family + CJK          👨‍👩‍👧中·············^^ want=8
+flag pair             🇨🇳·················^^ want=4
+flag pair + CJK       🇨🇳中中·············^^ want=8
+RI triple             🇨🇳🇨···············^^ want=6
+keycap                1️⃣····················^^ want=1
+keycap then 5         1️⃣5···················^^ want=2
+InCB conjunct         क्ख···················^^ want=2
+jamo LV+T             각··················^^ want=3
+precomposed hangul    가각·················^^ want=4
+tag flag scotland     🏴󠁧󠁢󠁳󠁣󠁴󠁿···················^^ want=2
+emoji + VS15 hand     🖐︎ hand···············^^ want=6
+skin tone             🤝🏻·················^^ want=4
+
+[?2027h
+READING RULES
+  This file does NOT clear your screen — run clear first if you want a clean slate.
+  broken in BOTH blocks   -> renderer / font / attach layer (not the vt cluster lane)
+  broken ONLY in ON block -> cluster lane; replay on devbox:
+      make oracle-gate && go test ./pkg/vt/crosswords/ -run TestGraphemeParity
+  OFF-block widths ARE correct per-rune semantics (VS/ZWJ/marks drop, no merges).

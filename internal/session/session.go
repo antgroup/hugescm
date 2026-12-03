@@ -1,0 +1,291 @@
+// Package session owns the persisted session schema and its bounds.
+package session
+
+import (
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Version is the current schema version written back to session.json.
+const Version = 1
+
+// Session bounds shared by the schema and the view model.
+const (
+	MaxTabs      = 32
+	MaxOpenFiles = 24
+	MaxOpenDirs  = 128
+	MaxSidebar   = 360
+	MinSidebar   = 240
+	TopRepos     = 20
+	// MaxHistoryFilter caps the persisted History search field.
+	MaxHistoryFilter = 200
+	// MaxDraftBytes caps one crash-recovery buffer; MaxDraftTotal caps
+	// the whole file so a session write stays bounded.
+	MaxDraftBytes = 2 << 20
+	MaxDraftTotal = 8 << 20
+)
+
+// OpenFile is one persisted file tab.
+type OpenFile struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	// External marks a path outside the repository (standard library,
+	// module cache), opened read-only from disk.
+	External bool `json:"external,omitempty"`
+	// Retired; old sessions may still carry it.
+	Rev string `json:"rev,omitempty"`
+	// The active reader's caret and vertical scroll, in DIPs. Only one
+	// open file per record carries live state.
+	CursorLine int     `json:"cursorLine,omitempty"`
+	CursorCol  int     `json:"cursorCol,omitempty"`
+	ScrollY    float32 `json:"scrollY,omitempty"`
+	// Draft is unsaved buffer text a crash left behind; nil when clean.
+	// DraftBase is the disk stamp the draft was edited from.
+	Draft     *string `json:"draft,omitempty"`
+	DraftBase string  `json:"draftBase,omitempty"`
+}
+
+// TabRecord is one workspace tab's persisted state.
+type TabRecord struct {
+	Path        string     `json:"path"`
+	View        string     `json:"view"`
+	SidebarW    float32    `json:"sidebarW"`
+	CommitDraft string     `json:"commitDraft"`
+	SelFile     string     `json:"selFile"`
+	SelStaged   string     `json:"selStaged"`
+	SelCommit   string     `json:"selCommit"`
+	SelStash    string     `json:"selStash"`
+	DiffStaged  bool       `json:"diffStaged"`
+	FilesSel    string     `json:"filesSel"`
+	OpenFiles   []OpenFile `json:"openFiles,omitempty"`
+	ActiveFile  int        `json:"activeFile"`
+
+	// Expanded directory sets for the Changes and Files trees.
+	ChangesOpen []string `json:"changesOpen,omitempty"`
+	FilesOpen   []string `json:"filesOpen,omitempty"`
+
+	// List scroll offsets, in DIPs.
+	ChangesScroll float32 `json:"changesScroll,omitempty"`
+	FilesScroll   float32 `json:"filesScroll,omitempty"`
+	HistoryScroll float32 `json:"historyScroll,omitempty"`
+	GraphScroll   float32 `json:"graphScroll,omitempty"`
+	StashesScroll float32 `json:"stashesScroll,omitempty"`
+
+	// HistoryFilter is the History/Graph search field as it stood.
+	HistoryFilter string `json:"historyFilter,omitempty"`
+
+	// Blame keeps the inline line annotation on for this tab.
+	Blame bool `json:"blame,omitempty"`
+
+	// FilesDraft is the Files reader's unsaved buffer, keyed by FilesSel;
+	// FilesDraftBase is its disk stamp. Both nil when the reader is clean.
+	FilesDraft     *string `json:"filesDraft,omitempty"`
+	FilesDraftBase string  `json:"filesDraftBase,omitempty"`
+}
+
+// Data is the JSON shape of session.json.
+type Data struct {
+	Version     int     `json:"version"`
+	View        string  `json:"view"`
+	SidebarW    float32 `json:"sidebarW"`
+	SelFile     string  `json:"selFile"`
+	SelStaged   string  `json:"selStaged"`
+	SelCommit   string  `json:"selCommit"`
+	SelStash    string  `json:"selStash"`
+	CommitDraft string  `json:"commitDraft"`
+	DiffStaged  bool    `json:"diffStaged"`
+	TermTabs    int     `json:"termTabs"`
+	TermTab     int     `json:"termTab"`
+	TermOpen    bool    `json:"termOpen"`
+	TermH       float32 `json:"termH"`
+	// Folds apply only over an open terminal panel.
+	TermCollapsed bool        `json:"termCollapsed"`
+	TermZoomed    bool        `json:"termZoomed"`
+	SideCollapsed bool        `json:"sideCollapsed"`
+	Active        int         `json:"active"`
+	Tabs          []TabRecord `json:"tabs"`
+	RecentRepos   []string    `json:"recentRepos"`
+}
+
+// Options supplies the view names and defaults Clamp needs.
+type Options struct {
+	KnownViews     []string
+	DefaultView    string
+	DefaultSidebar float32
+	MinSidebar     float32
+	MaxSidebar     float32
+	TermMin        float32
+}
+
+// KnownKind reports whether the persisted tab kind is valid.
+func KnownKind(name string) bool {
+	switch name {
+	case "code", "diff", "preview":
+		return true
+	}
+	return false
+}
+
+// ClampActiveFile keeps the active index inside the kept set.
+func ClampActiveFile(i, n int) int {
+	if i < 0 || i >= n {
+		return -1
+	}
+	return i
+}
+
+// Clamp fixes a parsed session's values to safe ranges.
+func Clamp(d Data, o Options) Data {
+	if d.Version <= 0 {
+		d.Version = Version
+	}
+	if d.View != "" && !contains(o.KnownViews, d.View) {
+		d.View = o.DefaultView
+	}
+	if d.SidebarW == 0 {
+		d.SidebarW = o.DefaultSidebar
+	}
+	d.SidebarW = max(o.MinSidebar, min(o.MaxSidebar, d.SidebarW))
+	if d.TermH != 0 {
+		d.TermH = max(o.TermMin, d.TermH)
+	}
+	if !d.TermOpen {
+		d.TermCollapsed, d.TermZoomed = false, false
+	}
+	if d.Active < 0 {
+		d.Active = 0
+	}
+	seenTab := make(map[string]bool, len(d.Tabs))
+	var tabs []TabRecord
+	draftBytes := 0
+	for _, rec := range d.Tabs {
+		if rec.Path == "" || seenTab[rec.Path] {
+			continue
+		}
+		if len(tabs) == MaxTabs {
+			break
+		}
+		seenTab[rec.Path] = true
+		if rec.SidebarW != 0 {
+			rec.SidebarW = max(o.MinSidebar, min(o.MaxSidebar, rec.SidebarW))
+		}
+		seenOpen := make(map[string]bool, len(rec.OpenFiles))
+		var opens []OpenFile
+		for _, f := range rec.OpenFiles {
+			if !KnownKind(f.Kind) || f.Path == "" || seenOpen[f.Kind+"\x00"+f.Path] {
+				continue
+			}
+			if f.Rev != "" {
+				continue
+			}
+			if len(opens) == MaxOpenFiles {
+				break
+			}
+			seenOpen[f.Kind+"\x00"+f.Path] = true
+			draft := f.Draft
+			if draft != nil {
+				// Only code tabs carry a draft, and the whole session
+				// stays bounded; a dropped draft is still on disk.
+				if f.Kind != "code" || len(*draft) > MaxDraftBytes ||
+					draftBytes+len(*draft) > MaxDraftTotal {
+					draft = nil
+				} else {
+					draftBytes += len(*draft)
+				}
+			}
+			base := f.DraftBase
+			if draft == nil {
+				base = ""
+			}
+			opens = append(opens, OpenFile{
+				Kind:       f.Kind,
+				Path:       f.Path,
+				CursorLine: max(0, f.CursorLine),
+				CursorCol:  max(0, f.CursorCol),
+				ScrollY:    max(0, f.ScrollY),
+				Draft:      draft,
+				DraftBase:  base,
+			})
+		}
+		rec.OpenFiles = opens
+		if rec.FilesDraft != nil {
+			if rec.FilesSel == "" || len(*rec.FilesDraft) > MaxDraftBytes ||
+				draftBytes+len(*rec.FilesDraft) > MaxDraftTotal {
+				rec.FilesDraft = nil
+				rec.FilesDraftBase = ""
+			}
+		}
+		rec.ActiveFile = ClampActiveFile(rec.ActiveFile, len(opens))
+		rec.ChangesOpen = normalizeDirs(rec.ChangesOpen)
+		rec.FilesOpen = normalizeDirs(rec.FilesOpen)
+		rec.ChangesScroll = max(0, rec.ChangesScroll)
+		rec.FilesScroll = max(0, rec.FilesScroll)
+		rec.HistoryScroll = max(0, rec.HistoryScroll)
+		rec.GraphScroll = max(0, rec.GraphScroll)
+		rec.StashesScroll = max(0, rec.StashesScroll)
+		rec.HistoryFilter = clampText(rec.HistoryFilter, MaxHistoryFilter)
+		tabs = append(tabs, rec)
+	}
+	d.Tabs = tabs
+	if d.Active >= len(d.Tabs) {
+		d.Active = len(d.Tabs) - 1
+	}
+	if d.Active < 0 {
+		d.Active = 0
+	}
+	d.TermTabs = max(0, min(MaxTabs, d.TermTabs))
+	if d.TermTabs > 0 {
+		d.TermTab = max(0, min(d.TermTabs-1, d.TermTab))
+	} else {
+		d.TermTab = 0
+	}
+	seen := make(map[string]bool, len(d.RecentRepos))
+	var repos []string
+	for _, r := range d.RecentRepos {
+		if r == "" || seen[r] {
+			continue
+		}
+		if len(repos) == TopRepos {
+			break
+		}
+		seen[r] = true
+		repos = append(repos, r)
+	}
+	d.RecentRepos = repos
+	return d
+}
+
+// clampText trims a persisted free-text field and cuts it to n runes.
+func clampText(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
+	}
+	return s
+}
+
+func contains(list []string, want string) bool {
+	return slices.Contains(list, want)
+}
+
+// normalizeDirs dedupes, bounds and sorts an expanded-directory set.
+func normalizeDirs(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, min(len(in), MaxOpenDirs))
+	for _, d := range in {
+		if d == "" || seen[d] {
+			continue
+		}
+		if len(out) == MaxOpenDirs {
+			break
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
+}

@@ -1,0 +1,233 @@
+package crane
+
+import (
+	"context"
+	"log"
+	"os"
+	"sync"
+
+	"github.com/antgroup/hugescm/internal/crane/lsp"
+)
+
+// ---- repository tabs ----
+
+// openTab opens the repository at dir synchronously; one window holds
+// one repository. Dirty editor buffers park the request behind the
+// unsaved-edits dialog; unsavedTick runs the parked open once the
+// dialog answers. This is the startup/test entry — the UI's click paths
+// use requestOpenTab, which probes off the frame.
+func (a *App) openTab(dir string) error {
+	if t := a.tab(); t != nil && t.root != dir && a.unsavedGuard(unsavedOpen, dir) {
+		return nil
+	}
+	b, err := openBackend(dir)
+	if err != nil {
+		return err
+	}
+	a.landOpenTab(b)
+	return nil
+}
+
+// openLanding is the worker's probe result, drained on the next frame.
+type openLanding struct {
+	backend repoBackend
+	err     error
+}
+
+// requestOpenTab is the UI's open entry: the probe runs on a worker and
+// the frame lands the answer (openLandingTick). While one probe is in
+// flight further requests are dropped rather than queued.
+func (a *App) requestOpenTab(dir string) {
+	if t := a.tab(); t != nil && t.root != dir && a.unsavedGuard(unsavedOpen, dir) {
+		return
+	}
+	a.requestOpenTabNow(dir)
+}
+
+// requestOpenTabNow is requestOpenTab's ungated body: the unsaved gate's
+// parked action calls it after the dialog answered, so the same question
+// is not asked twice.
+func (a *App) requestOpenTabNow(dir string) {
+	a.mu.Lock()
+	if a.openBusy {
+		a.mu.Unlock()
+		return
+	}
+	a.openBusy = true
+	a.mu.Unlock()
+	a.invalidate()
+	go func() {
+		b, err := openBackend(dir)
+		a.mu.Lock()
+		a.openBusy = false
+		a.openLanding = &openLanding{backend: b, err: err}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+// openLandingTick drains the worker's probe on the frame: a failure is
+// the banner, a success replaces the window's tab.
+func (a *App) openLandingTick() {
+	a.mu.Lock()
+	landing := a.openLanding
+	a.openLanding = nil
+	a.mu.Unlock()
+	if landing == nil {
+		return
+	}
+	if landing.err != nil {
+		a.setErr("open: %v", landing.err)
+		return
+	}
+	a.landOpenTab(landing.backend)
+}
+
+// landOpenTab installs an opened backend as the window's tab. The old
+// tab leaves under the same lock; its context cancels immediately and
+// its backend closes off the frame.
+func (a *App) landOpenTab(b repoBackend) {
+	root := b.Root()
+	if a.symbolOpen {
+		a.symbolReset()
+	}
+	if a.searchOpen {
+		a.searchReset()
+	}
+	a.resetEditorLSP()
+	a.diagForget()
+	a.mu.Lock()
+	if len(a.tabs) > 0 && a.tabs[0].root == root {
+		a.active = 0
+		a.mu.Unlock()
+		go closeBackend(b) // the probe's copy
+		a.invalidate()
+		return
+	}
+	t := &workspaceTab{
+		app:        a,
+		root:       root,
+		backend:    b,
+		viewSel:    viewChanges,
+		sidebarW:   sizes().List,
+		activeFile: -1, // no file tab holds the main area yet
+	}
+	t.ctx, t.cancel = context.WithCancel(context.Background())
+	t.startWatching()
+	if os.Getenv("CRANE_DEBUG_TAB") != "" {
+		log.Printf("openTab: %q", root)
+	}
+	// The replace: the old tab leaves under the same lock.
+	var old *workspaceTab
+	if len(a.tabs) > 0 {
+		old = a.tabs[0]
+	}
+	a.tabs = []*workspaceTab{t}
+	a.active = 0
+	a.recentRepos = touchRecent(a.recentRepos, root)
+	a.mu.Unlock()
+	if old != nil {
+		old.closed.Store(true) // in-flight loaders bow out quietly
+		if old.cancel != nil {
+			old.cancel() // and their backend calls stop
+		}
+		go closeBackend(old.backend)
+	}
+	a.invalidate()
+	go func() {
+		// The opening reads are independent; run them together so a big
+		// repository's first frame waits for the slowest, not their sum.
+		var wg sync.WaitGroup
+		wg.Add(4)
+		go func() { defer wg.Done(); t.loadStatus() }()
+		go func() { defer wg.Done(); t.loadHistory() }()
+		go func() { defer wg.Done(); t.loadStashes(true) }() // the tab's own opening walk
+		go func() { defer wg.Done(); t.loadSync() }()        // the status bar's upstream arrows land with the rest
+		wg.Wait()
+	}()
+}
+
+// closeTab disposes the tab at i and closes its backend.
+func (a *App) closeTab(i int) {
+	a.mu.Lock()
+	if i < 0 || i >= len(a.tabs) {
+		a.mu.Unlock()
+		return
+	}
+	t := a.tabs[i]
+	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
+	if a.active >= len(a.tabs) {
+		a.active = len(a.tabs) - 1
+	}
+	if a.active < 0 {
+		a.active = 0
+	}
+	a.recentRepos = touchRecent(a.recentRepos, t.root)
+	a.mu.Unlock()
+	t.closed.Store(true) // in-flight loaders bow out quietly
+	if t.cancel != nil {
+		t.cancel() // and their backend calls stop
+	}
+	go closeBackend(t.backend)
+	a.invalidate()
+}
+
+func (a *App) repoRoot() string {
+	if t := a.tab(); t != nil {
+		return t.root
+	}
+	return ""
+}
+
+// openRepo is the tab set's entry alias.
+func (a *App) openRepo(dir string) error { return a.openTab(dir) }
+
+// closeRepo disposes the window's tabs and their backends.
+func (a *App) closeRepo() {
+	if a.symbolOpen {
+		a.symbolReset()
+	}
+	if a.searchOpen {
+		a.searchReset()
+	}
+	a.resetEditorLSP()
+	a.diagReset()
+	lsp.Close() // a language server outlives a tab only as long as the window
+	a.mu.Lock()
+	tabs := a.tabs
+	a.tabs = nil
+	a.mu.Unlock()
+	for _, t := range tabs {
+		t.closed.Store(true)
+		if t.cancel != nil {
+			t.cancel()
+		}
+		closeBackend(t.backend)
+	}
+}
+
+// closeBackend disposes a backend. The tab is already gone, so a
+// failure has no surface left — it goes to the log rather than nowhere.
+func closeBackend(b repoBackend) {
+	if b == nil {
+		return
+	}
+	if err := b.Close(); err != nil {
+		log.Printf("close repository: %v", err)
+	}
+}
+
+// touchRecent moves root to the front of the recent repositories.
+func touchRecent(repos []string, root string) []string {
+	if root == "" {
+		return repos
+	}
+	out := make([]string, 0, len(repos)+1)
+	out = append(out, root)
+	for _, r := range repos {
+		if r != root && len(out) < sessTopRepos {
+			out = append(out, r)
+		}
+	}
+	return out
+}

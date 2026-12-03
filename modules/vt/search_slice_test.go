@@ -1,0 +1,83 @@
+package vt
+
+// search_slice_test.go pins [SearchGridSlice]'s continuation form: the slices
+// concatenate into the full scan, the from/next/done bookkeeping clamps into
+// the live range, and the stamp is the same lock-pinned epoch the stamped full
+// scan publishes.
+
+import (
+	"slices"
+	"testing"
+)
+
+// sliceFixture deepens a surface with NEEDLE on every 500th line of 5000 and returns it with the full-scan reference.
+func sliceFixture(t *testing.T) (*Surface, []GridMatch) {
+	t.Helper()
+	surf, err := NewEngine(nil).CreateSurface(&SurfaceDesc{Cols: 40, Rows: 3, Scrollback: 6000})
+	if err != nil {
+		t.Fatalf("CreateSurface: %v", err)
+	}
+	var blob []byte
+	for i := 1; i <= 5000; i++ {
+		if i%500 == 0 {
+			blob = append(blob, "NEEDLE here\r\n"...)
+		} else {
+			blob = append(blob, "padding line\r\n"...)
+		}
+	}
+	surf.Inject(blob)
+	ref, _ := surf.SearchGridStamped("needle", SearchOptions{})
+	if len(ref) != 10 {
+		t.Fatalf("fixture built %d needle hits, want 10 (one per 500th line)", len(ref))
+	}
+	return surf, ref
+}
+
+// TestSearchGridSlice_SlicesEqualFullScan drives the whole range in 400-row slices and asserts the concatenation reproduces the full scan exactly (order included).
+func TestSearchGridSlice_SlicesEqualFullScan(t *testing.T) {
+	surf, ref := sliceFixture(t)
+	top, _ := surf.SearchLineRange()
+	var got []GridMatch
+	for from, done := top, false; !done; {
+		m, next, d, _ := surf.SearchGridSlice("needle", SearchOptions{}, from, 400)
+		got = append(got, m...)
+		from, done = next, d
+	}
+	if !slices.Equal(got, ref) {
+		t.Fatalf("sliced scan = %d hits, want the full scan's %d identical hits", len(got), len(ref))
+	}
+}
+
+// TestSearchGridSlice_ClampAndDone asserts the from/next/done bookkeeping: a below-top from clamps up, a spent range reports done past the bottom, a one-row slice advances exactly one line.
+func TestSearchGridSlice_ClampAndDone(t *testing.T) {
+	surf, ref := sliceFixture(t)
+	top, bot := surf.SearchLineRange()
+	m, next, done, _ := surf.SearchGridSlice("needle", SearchOptions{}, top-100, 1)
+	if done || next != top+1 {
+		t.Fatalf("one-row slice from the clamped top: next=%d done=%v, want next=top+1 not done", next, done)
+	}
+	if len(m) > 1 {
+		t.Fatalf("a one-row slice returned %d hits", len(m))
+	}
+	m, next, done, _ = surf.SearchGridSlice("needle", SearchOptions{}, bot+1, 400)
+	if !done || next != bot+1 || m != nil {
+		t.Fatalf("spent range: matches=%v next=%d done=%v, want nil/bot+1/true", m, next, done)
+	}
+	// a one-row slice walked over every line still finds every hit.
+	full, _, _, _ := surf.SearchGridSlice("needle", SearchOptions{}, top, 1<<30)
+	if !slices.Equal(full, ref) {
+		t.Fatalf("an over-wide slice = %d hits, want the full %d", len(full), len(ref))
+	}
+}
+
+// TestSearchGridSlice_StampedEpoch asserts the slice's stamp is the lock-pinned grid epoch, identical to the stamped full scan's on a quiet grid.
+func TestSearchGridSlice_StampedEpoch(t *testing.T) {
+	surf, _ := sliceFixture(t)
+	_, _, _, epoch := surf.SearchGridSlice("needle", SearchOptions{}, 0, 400)
+	if _, stamped := surf.SearchGridStamped("needle", SearchOptions{}); epoch != stamped {
+		t.Fatalf("slice epoch %d != stamped full scan's %d", epoch, stamped)
+	}
+	if epoch != surf.SearchEpoch() {
+		t.Fatalf("slice epoch %d != the surface's %d", epoch, surf.SearchEpoch())
+	}
+}

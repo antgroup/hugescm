@@ -1,0 +1,28 @@
+# zeta-light — the v4 light appearance's default terminal palette.
+# The surface matches the app's inset paper (#F1F5F8) so the terminal
+# card no longer reads as a black slab beside a white card; the ANSI
+# sixteen ride the palette's cool family (teal signal, jade success,
+# coral deletion, violet keyword). Appearance-scoped: the app picks
+# this when its own theme is light and the user kept theme = "default".
+label        = "zeta Light"
+background   = "#F1F5F8"
+foreground   = "#1A2028"
+cursor       = "#0E7F8E"
+cursorAccent = "#F1F5F8"
+selection    = "#0E7F8E33"
+black        = "#1A2028"
+red          = "#B34A44"
+green        = "#2F7D57"
+yellow       = "#8A6320"
+blue         = "#0B7684"
+magenta      = "#6D4F9E"
+cyan         = "#0E7F8E"
+white        = "#D5DCE4"
+brightBlack   = "#5C6876"
+brightRed     = "#C25A52"
+brightGreen   = "#3C9468"
+brightYellow  = "#A87A2C"
+brightBlue    = "#158A99"
+brightMagenta = "#8463B5"
+brightCyan    = "#2AA3B0"
+brightWhite   = "#F1F5F8"

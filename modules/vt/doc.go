@@ -1,0 +1,2 @@
+// Package vt is a pure-Go VT terminal core with an embedder-facing pull model: the host pulls a [RenderState] snapshot (with per-row dirty flags the host resets) and renders it however it likes; synchronous enum-tagged [Action] callbacks on [SurfaceDelegate] funnel terminal events (schedule-only: they fire under the surface lock and block the parser) so the surface contract never changes.
+package vt

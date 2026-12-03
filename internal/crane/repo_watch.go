@@ -1,0 +1,61 @@
+package crane
+
+// repo_watch.go joins the fsnotify watcher to the tab: its debounced
+// batches set flags off-frame and watchTick lands them on the frame.
+
+import (
+	"github.com/antgroup/hugescm/internal/crane/watch"
+	"github.com/antgroup/hugescm/internal/crane/worktree"
+)
+
+// watchEnabled keeps the watchers out of most UI tests; the app watches.
+var watchEnabled = true
+
+// startWatching follows the repository until the tab's context ends. A
+// watcher that cannot start leaves the manual refresh as it was.
+func (t *workspaceTab) startWatching() {
+	if t == nil || !watchEnabled || t.root == "" || t.ctx == nil {
+		return
+	}
+	root := t.root
+	a := t.app
+	go watch.Run(t.ctx, root, worktree.IgnoredDirs(root), func(ev watch.Event) {
+		if t.closed.Load() {
+			return
+		}
+		t.mu.Lock()
+		t.watchWorktree = t.watchWorktree || ev.Worktree
+		t.watchGitMeta = t.watchGitMeta || ev.GitMeta
+		t.watchPaths = t.watchPaths || ev.Paths
+		t.mu.Unlock()
+		a.invalidate()
+	})
+}
+
+// watchTick lands a debounced batch: the status reloads, git metadata
+// also refreshes history, stashes and the upstream drift, and a worktree
+// whose visible path set moved rebuilds the tree index. Dirty editor
+// buffers survive; clearForHeadMove keeps them.
+func (a *App) watchTick(t *workspaceTab) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	work, meta, paths := t.watchWorktree, t.watchGitMeta, t.watchPaths
+	t.watchWorktree, t.watchGitMeta, t.watchPaths = false, false, false
+	t.mu.Unlock()
+	if paths {
+		t.clearTreeCaches()
+	}
+	if work || meta {
+		go t.loadStatus()
+	}
+	if meta {
+		go t.loadHistory()
+		go t.loadStashes(true)
+		go t.loadSync()
+	}
+	if work || meta || paths {
+		a.invalidate()
+	}
+}

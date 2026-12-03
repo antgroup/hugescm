@@ -1,0 +1,347 @@
+package grid
+
+import (
+	"testing"
+)
+
+// Grid column-reflow resize tests (AUTHOR mapping: grid[Line(n)][Column(m)] = x → *g.Row(Line(n)).Mut(Column(m)) = x); green pins the iteration direction, wide-char Spacer handling, and ReflowRemap tracking.
+
+// mkCell is the `cell(c: char)` builder: a blank cell carrying rune c.
+func mkCell(c rune) Cell { return MakeCell(c, 0, 0, 0, WideNarrow) }
+
+// mkWrapCell is the `wrap_cell` shape: a content cell with the soft-wrap marker.
+func mkWrapCell(c rune) Cell { x := mkCell(c); x.SetWrapLine(true); return x }
+
+// mkWideCell is the `wide_cell` shape: a content cell marked WideWide.
+func mkWideCell(c rune) Cell { x := mkCell(c); return x.WithWide(WideWide) }
+
+// mkSpacerCell is the `spacer_cell` shape: a blank cell marked WideSpacer.
+func mkSpacerCell() Cell { return MakeCell(0, 0, 0, 0, WideSpacer) }
+
+// shrink_reflow (tests.rs:162): 5 cells on one line reflow down to 2-wide.
+func TestGridShrinkReflow(t *testing.T) {
+	g := New(1, 5, 2)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkCell('2')
+	*g.Row(Line(0)).Mut(Column(2)) = mkCell('3')
+	*g.Row(Line(0)).Mut(Column(3)) = mkCell('4')
+	*g.Row(Line(0)).Mut(Column(4)) = mkCell('5')
+
+	g.Resize(true, 1, 2)
+
+	if got := g.TotalLines(); got != 3 {
+		t.Fatalf("total_lines=%d want 3", got)
+	}
+	wantLen2 := func(l Line, desc string) {
+		if got := g.Row(l).Len(); got != 2 {
+			t.Errorf("%s len=%d want 2", desc, got)
+		}
+	}
+	wantLen2(Line(-2), "Line(-2)")
+	wantLen2(Line(-1), "Line(-1)")
+	wantLen2(Line(0), "Line(0)")
+
+	if c := g.Row(Line(-2)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(-2)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(-2)).At(Column(1)); c != mkWrapCell('2') {
+		t.Errorf("Line(-2)[1]=%+v want wrap '2'", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(0)); c != mkCell('3') {
+		t.Errorf("Line(-1)[0]=%+v want '3'", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(1)); c != mkWrapCell('4') {
+		t.Errorf("Line(-1)[1]=%+v want wrap '4'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('5') {
+		t.Errorf("Line(0)[0]=%+v want '5'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != (Cell(0)) {
+		t.Errorf("Line(0)[1]=%+v want blank", c)
+	}
+}
+
+// shrink_reflow_twice (tests.rs:188): two consecutive shrinks end where one does.
+func TestGridShrinkReflowTwice(t *testing.T) {
+	g := New(1, 5, 2)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkCell('2')
+	*g.Row(Line(0)).Mut(Column(2)) = mkCell('3')
+	*g.Row(Line(0)).Mut(Column(3)) = mkCell('4')
+	*g.Row(Line(0)).Mut(Column(4)) = mkCell('5')
+
+	g.Resize(true, 1, 4)
+	g.Resize(true, 1, 2)
+
+	if got := g.TotalLines(); got != 3 {
+		t.Fatalf("total_lines=%d want 3", got)
+	}
+	if c := g.Row(Line(-2)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(-2)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(-2)).At(Column(1)); c != mkWrapCell('2') {
+		t.Errorf("Line(-2)[1]=%+v want wrap '2'", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(0)); c != mkCell('3') {
+		t.Errorf("Line(-1)[0]=%+v want '3'", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(1)); c != mkWrapCell('4') {
+		t.Errorf("Line(-1)[1]=%+v want wrap '4'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('5') {
+		t.Errorf("Line(0)[0]=%+v want '5'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != (Cell(0)) {
+		t.Errorf("Line(0)[1]=%+v want blank", c)
+	}
+}
+
+// shrink_reflow_empty_cell_inside_line: an empty cell inside a line survives reflow on its own row — this test pins the iteration direction (TakeAll newest→oldest + backward walk keeps the remap index consistent with the drain+rev shape).
+func TestGridShrinkReflowEmptyCellInsideLine(t *testing.T) {
+	g := New(1, 5, 3)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = Cell(0)
+	*g.Row(Line(0)).Mut(Column(2)) = mkCell('3')
+	*g.Row(Line(0)).Mut(Column(3)) = mkCell('4')
+	*g.Row(Line(0)).Mut(Column(4)) = Cell(0)
+
+	g.Resize(true, 1, 2)
+
+	if got := g.TotalLines(); got != 2 {
+		t.Fatalf("after first resize total_lines=%d want 2", got)
+	}
+	if c := g.Row(Line(-1)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(-1)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(1)); c != mkWrapCell(0) {
+		t.Errorf("Line(-1)[1]=%+v want wrap-blank", c)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('3') {
+		t.Errorf("Line(0)[0]=%+v want '3'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != mkCell('4') {
+		t.Errorf("Line(0)[1]=%+v want '4'", c)
+	}
+
+	g.Resize(true, 1, 1)
+
+	if got := g.TotalLines(); got != 4 {
+		t.Fatalf("after second resize total_lines=%d want 4", got)
+	}
+	if c := g.Row(Line(-3)).At(Column(0)); c != mkWrapCell('1') {
+		t.Errorf("Line(-3)[0]=%+v want wrap '1'", c)
+	}
+	if c := g.Row(Line(-2)).At(Column(0)); c != mkWrapCell(0) {
+		t.Errorf("Line(-2)[0]=%+v want wrap-blank", c)
+	}
+	if c := g.Row(Line(-1)).At(Column(0)); c != mkWrapCell('3') {
+		t.Errorf("Line(-1)[0]=%+v want wrap '3'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('4') {
+		t.Errorf("Line(0)[0]=%+v want '4'", c)
+	}
+}
+
+// grow_reflow (tests.rs:253): a wrapped 2-wide row rejoins the next on grow.
+func TestGridGrowReflow(t *testing.T) {
+	g := New(2, 2, 0)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkWrapCell('2')
+	*g.Row(Line(1)).Mut(Column(0)) = mkCell('3')
+	*g.Row(Line(1)).Mut(Column(1)) = Cell(0)
+
+	g.Resize(true, 2, 3)
+
+	if got := g.TotalLines(); got != 2 {
+		t.Fatalf("total_lines=%d want 2", got)
+	}
+	if got := g.Row(Line(0)).Len(); got != 3 {
+		t.Errorf("Line(0) len=%d want 3", got)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(0)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != mkCell('2') {
+		t.Errorf("Line(0)[1]=%+v want '2'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(2)); c != mkCell('3') {
+		t.Errorf("Line(0)[2]=%+v want '3'", c)
+	}
+	// Rest of grid empty.
+	if got := g.Row(Line(1)).Len(); got != 3 {
+		t.Errorf("Line(1) len=%d want 3", got)
+	}
+	for c := range 3 {
+		if cell := g.Row(Line(1)).At(Column(c)); cell != (Cell(0)) {
+			t.Errorf("Line(1)[%d]=%+v want blank", c, cell)
+		}
+	}
+}
+
+// grow_reflow_multiline: three soft-wrapped rows chain into one on a wide-enough grow — pins iteration direction AND wrapline preservation across the chained merge (clear the OLD last cell's wrapline before appending the next, so the appended wrapline bit survives).
+func TestGridGrowReflowMultiline(t *testing.T) {
+	g := New(3, 2, 0)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkWrapCell('2')
+	*g.Row(Line(1)).Mut(Column(0)) = mkCell('3')
+	*g.Row(Line(1)).Mut(Column(1)) = mkWrapCell('4')
+	*g.Row(Line(2)).Mut(Column(0)) = mkCell('5')
+	*g.Row(Line(2)).Mut(Column(1)) = mkCell('6')
+
+	g.Resize(true, 3, 6)
+
+	if got := g.TotalLines(); got != 3 {
+		t.Fatalf("total_lines=%d want 3", got)
+	}
+	if got := g.Row(Line(0)).Len(); got != 6 {
+		t.Errorf("Line(0) len=%d want 6", got)
+	}
+	want := []rune{'1', '2', '3', '4', '5', '6'}
+	for c, w := range want {
+		if got := g.Row(Line(0)).At(Column(c)); got != mkCell(w) {
+			t.Errorf("Line(0)[%d]=%+v want %q", c, got, w)
+		}
+	}
+	// Rest empty.
+	for r := 1; r < 3; r++ {
+		if got := g.Row(Line(r)).Len(); got != 6 {
+			t.Errorf("Line(%d) len=%d want 6", r, got)
+		}
+		for c := range 6 {
+			if cell := g.Row(Line(r)).At(Column(c)); cell != (Cell(0)) {
+				t.Errorf("Line(%d)[%d]=%+v want blank", r, c, cell)
+			}
+		}
+	}
+}
+
+// grow_reflow_disabled (tests.rs:308): reflow=false leaves the wrap marker in place and grows rows without rejoining.
+func TestGridGrowReflowDisabled(t *testing.T) {
+	g := New(2, 2, 0)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkWrapCell('2')
+	*g.Row(Line(1)).Mut(Column(0)) = mkCell('3')
+	*g.Row(Line(1)).Mut(Column(1)) = Cell(0)
+
+	g.Resize(false, 2, 3)
+
+	if got := g.TotalLines(); got != 2 {
+		t.Fatalf("total_lines=%d want 2", got)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(0)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != mkWrapCell('2') {
+		t.Errorf("Line(0)[1]=%+v want wrap '2'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(2)); c != (Cell(0)) {
+		t.Errorf("Line(0)[2]=%+v want blank", c)
+	}
+	if c := g.Row(Line(1)).At(Column(0)); c != mkCell('3') {
+		t.Errorf("Line(1)[0]=%+v want '3'", c)
+	}
+	if c := g.Row(Line(1)).At(Column(1)); c != (Cell(0)) {
+		t.Errorf("Line(1)[1]=%+v want blank", c)
+	}
+	if c := g.Row(Line(1)).At(Column(2)); c != (Cell(0)) {
+		t.Errorf("Line(1)[2]=%+v want blank", c)
+	}
+}
+
+// shrink_reflow_disabled (tests.rs:331): reflow=false truncates.
+func TestGridShrinkReflowDisabled(t *testing.T) {
+	g := New(1, 5, 2)
+	*g.Row(Line(0)).Mut(Column(0)) = mkCell('1')
+	*g.Row(Line(0)).Mut(Column(1)) = mkCell('2')
+	*g.Row(Line(0)).Mut(Column(2)) = mkCell('3')
+	*g.Row(Line(0)).Mut(Column(3)) = mkCell('4')
+	*g.Row(Line(0)).Mut(Column(4)) = mkCell('5')
+
+	g.Resize(false, 1, 2)
+
+	if got := g.TotalLines(); got != 1 {
+		t.Fatalf("total_lines=%d want 1", got)
+	}
+	if c := g.Row(Line(0)).At(Column(0)); c != mkCell('1') {
+		t.Errorf("Line(0)[0]=%+v want '1'", c)
+	}
+	if c := g.Row(Line(0)).At(Column(1)); c != mkCell('2') {
+		t.Errorf("Line(0)[1]=%+v want '2'", c)
+	}
+}
+
+// shrink_reflow_remap_tracks_displaced_wide_char: a wrapped tail of exactly columns-1 cells is buffered into the next row whose first cell is a wide char; the spacer logic displaces that wide char into the following push, so the remap must record the row AFTER the one receiving the buffered tail.
+func TestGridShrinkReflowRemapTracksDisplacedWideChar(t *testing.T) {
+	g := New(3, 8, 4)
+	for n, c := range "1234567" {
+		*g.Row(Line(0)).Mut(Column(n)) = mkCell(c)
+	}
+	*g.Row(Line(0)).Mut(Column(6)) = mkWrapCell('7')
+	*g.Row(Line(1)).Mut(Column(0)) = mkWideCell('W')
+	*g.Row(Line(1)).Mut(Column(1)) = mkSpacerCell()
+	*g.Row(Line(1)).Mut(Column(2)) = mkCell('x')
+
+	g.trackReflowRemap = true
+	g.Resize(true, 3, 4)
+	g.trackReflowRemap = false
+
+	remap := g.reflowRemap
+	if remap == nil {
+		t.Fatal("remap must be recorded")
+	}
+	if remap.BaseAbs != 0 {
+		t.Errorf("remap.BaseAbs=%d want 0", remap.BaseAbs)
+	}
+	want := []int64{0, 2, 3}
+	if len(remap.NewPos) != len(want) {
+		t.Fatalf("remap.NewPos=%v want %v", remap.NewPos, want)
+	}
+	for i, w := range want {
+		if got := remap.NewPos[i]; got != w {
+			t.Errorf("remap.NewPos[%d]=%d want %d", i, got, w)
+		}
+	}
+
+	// Cross-check against where the wide char actually sits.
+	screen := int32(g.ScreenLines())
+	total := int32(g.TotalLines())
+	wideLine := Line(2 - (total - screen))
+	if c := g.Row(wideLine).At(Column(0)); c != mkWideCell('W') {
+		t.Errorf("wide char at Line(%d)[0]=%+v want wide 'W'", wideLine, c)
+	}
+}
+
+// grow_reflow_remap_tracks_unmerged_wide_char: the merge target has exactly one free column, so only a leading spacer is appended and the wide char stays on its own row — the remap must record the pushed remainder row, not the merge target.
+func TestGridGrowReflowRemapTracksUnmergedWideChar(t *testing.T) {
+	g := New(2, 4, 2)
+	for n, c := range "1234" {
+		*g.Row(Line(0)).Mut(Column(n)) = mkCell(c)
+	}
+	*g.Row(Line(0)).Mut(Column(3)) = mkWrapCell('4')
+	*g.Row(Line(1)).Mut(Column(0)) = mkWideCell('W')
+	*g.Row(Line(1)).Mut(Column(1)) = mkSpacerCell()
+
+	g.trackReflowRemap = true
+	g.Resize(true, 2, 5)
+	g.trackReflowRemap = false
+
+	remap := g.reflowRemap
+	if remap == nil {
+		t.Fatal("remap must be recorded")
+	}
+	if remap.BaseAbs != 0 {
+		t.Errorf("remap.BaseAbs=%d want 0", remap.BaseAbs)
+	}
+	want := []int64{0, 1}
+	if len(remap.NewPos) != len(want) {
+		t.Fatalf("remap.NewPos=%v want %v", remap.NewPos, want)
+	}
+	for i, w := range want {
+		if got := remap.NewPos[i]; got != w {
+			t.Errorf("remap.NewPos[%d]=%d want %d", i, got, w)
+		}
+	}
+	if c := g.Row(Line(1)).At(Column(0)); c != mkWideCell('W') {
+		t.Errorf("Line(1)[0]=%+v want wide 'W'", c)
+	}
+}

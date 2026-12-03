@@ -1,0 +1,55 @@
+PS C:\Users\charlieio\Desktop> [?25l[93ml[?25h[m[?25l[93mls[?25h[m[?25l[93m[1;32Hls [?25h[m[?25l[93m[1;32Hls [37mE[?25h[m[?25l[93m[1;32Hls [37mEn[?25h[m[?25l[93m[1;32Hls [37mEnv[?25h[m[?25l[93m[1;32Hls [37mEnv:[?25h[m
+
+Name                           Value[83X[83C
+----                           -----[83X
+ALLUSERSPROFILE                C:\ProgramData[74X
+APPDATA                        C:\Users\charlieio\AppData\Roaming[54X
+COLORTERM                      truecolor[79X
+CommonProgramFiles             C:\Program Files\Common Files[59X
+CommonProgramFiles(Arm)        C:\Program Files (Arm)\Common Files[53X
+CommonProgramFiles(x86)        C:\Program Files (x86)\Common Files[53X
+CommonProgramW6432             C:\Program Files\Common Files[59X
+COMPUTERNAME                   WINDOWS-11[78X
+ComSpec                        C:\WINDOWS\system32\cmd.exe[61X
+DriverData                     C:\Windows\System32\Drivers\DriverData[50X
+HOMEDRIVE                      C:[86X
+HOMEPATH                       \Users\charlieio[72X
+CRANE_PTY_TRACE                stdout[82X
+LOCALAPPDATA                   C:\Users\charlieio\AppData\Local[56X
+LOGONSERVER                    \\WINDOWS-11[76X
+NUMBER_OF_PROCESSORS           4[87X
+OneDrive                       C:\Users\charlieio\OneDrive[61X
+OS                             Windows_NT[78X
+PATH                           C:\WINDOWS\system32;C:\WINDOWS;C:\WINDOWS\System32\Wbem;C:\WINDOWS\System32\WindowsPo...
+PATHEXT                        .COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL[30X
+POWERSHELL_DISTRIBUTION_CHA... MSI:Windows 10 Pro[70X
+PROCESSOR_ARCHITECTURE         ARM64[83X
+PROCESSOR_IDENTIFIER           ARMv8 (64-bit) Family 8 Model 0 Revision   0, QEMU[38X
+PROCESSOR_LEVEL                0[87X
+PROCESSOR_REVISION             0000[84X
+ProgramData                    C:\ProgramData[74X
+ProgramFiles                   C:\Program Files[72X
+ProgramFiles(Arm)              C:\Program Files (Arm)
+ProgramFiles(x86)              C:\Program Files (x86)
+ProgramW6432                   C:\Program Files
+PSModulePath                   C:\Users\charlieio\Documents\WindowsPowerShell\Modules;C:\Program Files\WindowsPowerS... [31;1H
+PUBLIC                         C:\Users\Public
+SESSIONNAME                    Console
+SystemDrive                    C:
+SystemRoot                     C:\WINDOWS
+TEMP                           C:\Users\CHARLI~1\AppData\Local\Temp
+TERM                           xterm-256color
+TERM_PROGRAM                   crane
+TERM_PROGRAM_VERSION           0.1.0
+TMP                            C:\Users\CHARLI~1\AppData\Local\Temp
+USERDOMAIN                     WINDOWS-11
+USERDOMAIN_ROAMINGPROFILE      WINDOWS-11
+USERNAME                       charlieio
+USERPROFILE                    C:\Users\charlieio[70X[70C
+windir                         C:\WINDOWS
+WSLENV                         WT_SESSION:WT_PROFILE_ID:
+WT_PROFILE_ID                  {61c54bbd-c2c6-5271-96e7-009a87ff44bf}
+WT_SESSION                     e67e9823-1fe9-4696-a6a3-7625a0da5655
+
+
+PS C:\Users\charlieio\Desktop>[1C

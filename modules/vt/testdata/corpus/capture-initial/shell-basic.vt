@@ -1,0 +1,21 @@
+$ echo hello-from-vtccap
+hello-from-vtcap
+$ cd /tmp
+$ ls --color=auto -l  | head -12
+total 537348
+-rw-r--r--   1 root  root         7 Nov 11 11:19 ITZmYVxMYoDtIyKM5M6Zf.pid
+-rw-r--r--   1 admin admin      872 Nov 16 14:50 QuietInstall-1.2.3-install.log
+drwx------   3 admin admin     4096 Nov 17 20:36 TestBranchSwitchFlow1326011658
+drwx------   3 admin admin     4096 Nov 17 20:34 TestBranchSwitchFlow1421131010
+drwx------   3 admin admin     4096 Nov 17 20:38 TestBranchSwitchFlow2433064404
+drwx------   3 admin admin     4096 Nov 17 20:39 TestBranchSwitchFlow3430616983
+drwx------   3 admin admin     4096 Nov 17 20:28 TestBranchSwitchFlow371751433
+drwx------   3 admin admin     4096 Nov 17 20:37 TestBranchSwitchFlow4121304600
+drwx------   3 admin admin     4096 Nov 17 20:35 TestBranchSwitchFlow735854700
+drwx------   3 admin admin     4096 Nov 17 20:39 TestBranchSwitchFlow815467766
+drwx------   3 admin admin     4096 Nov 17 22:20 TestDebugFileRowSpacing3828267346
+$ clear
+[3J[H[2J$ printf '%0200d\n' 442
+00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000042
+$ exit
+exit

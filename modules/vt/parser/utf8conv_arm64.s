@@ -1,0 +1,433 @@
+//go:build arm64
+
+#include "textflag.h"
+
+// NEON UTF-8 validation and transcoding, ported from simdutf 9.5.1
+// utf8_lookup4 / utf8_to_utf32 (MIT OR Apache-2.0).
+// Go's VTBL syntax is VTBL <indices>, [<table>], <dst>.
+
+// CHECKCHUNK validates one 16-byte chunk against its predecessor chunk.
+#define CHECKCHUNK(in, prev) \
+	VEXT	$15, in.B16, prev.B16, V27.B16; \
+	VEXT	$14, in.B16, prev.B16, V28.B16; \
+	VEXT	$13, in.B16, prev.B16, V29.B16; \
+	VUSHR	$4, V27.B16, V30.B16; \
+	VAND	V2.B16, V30.B16, V30.B16; \
+	VTBL	V30.B16, [V8.B16], V30.B16; \
+	VAND	V2.B16, V27.B16, V31.B16; \
+	VTBL	V31.B16, [V9.B16], V31.B16; \
+	VAND	V31.B16, V30.B16, V30.B16; \
+	VUSHR	$4, in.B16, V31.B16; \
+	VAND	V2.B16, V31.B16, V31.B16; \
+	VTBL	V31.B16, [V10.B16], V31.B16; \
+	VAND	V31.B16, V30.B16, V30.B16; \
+	VCMHS	V3.B16, V28.B16, V31.B16; \
+	VAND	V1.B16, V31.B16, V31.B16; \
+	VCMHS	V4.B16, V29.B16, V27.B16; \
+	VAND	V1.B16, V27.B16, V27.B16; \
+	VEOR	V27.B16, V31.B16, V31.B16; \
+	VEOR	V31.B16, V30.B16, V30.B16; \
+	VORR	V30.B16, V11.B16, V11.B16
+
+// MASK16 packs the low bit of each byte of v into a 16-bit integer.
+#define MASK16(v, r) \
+	VAND	V6.B16, v.B16, v.B16; \
+	VADDP	v.B16, v.B16, v.B16; \
+	VADDP	v.B16, v.B16, v.B16; \
+	VADDP	v.B16, v.B16, v.B16; \
+	VMOV	v.D[0], r; \
+	AND	$0xffff, r
+
+// CJKCOMPOSE turns four shuffled 3-byte sequences into four runes.
+#define CJKCOMPOSE(perm, out) \
+	VAND	V19.B16, perm.B16, out.B16; \
+	VAND	V20.B16, perm.B16, V31.B16; \
+	VUSHR	$2, V31.S4, V31.S4; \
+	VORR	V31.B16, out.B16, out.B16; \
+	VAND	V21.B16, perm.B16, V31.B16; \
+	VUSHR	$4, V31.S4, V31.S4; \
+	VORR	V31.B16, out.B16, out.B16
+
+// EMOJICOMPOSE turns three shuffled 4-byte sequences into three runes.
+#define EMOJICOMPOSE(perm, out) \
+	VAND	V22.B16, perm.B16, out.B16; \
+	VAND	V23.B16, perm.B16, V31.B16; \
+	VUSHR	$1, V31.S4, V31.S4; \
+	VEOR	V31.B16, out.B16, out.B16; \
+	VUSHR	$4, out.S4, out.S4; \
+	VAND	V19.B16, perm.B16, V31.B16; \
+	VORR	V31.B16, out.B16, out.B16; \
+	VAND	V20.B16, perm.B16, V31.B16; \
+	VUSHR	$2, V31.S4, V31.S4; \
+	VORR	V31.B16, out.B16, out.B16; \
+	VAND	V24.B16, perm.B16, V31.B16; \
+	VUSHR	$6, V31.S4, V31.S4; \
+	VORR	V31.B16, out.B16, out.B16
+
+// func simdConvertValidRunes(dst *rune, src *byte, n int) (used, produced, ok int)
+TEXT ·simdConvertValidRunes(SB), NOSPLIT, $0-48
+	MOVD	dst+0(FP), R0
+	MOVD	src+8(FP), R1
+	MOVD	n+16(FP), R2
+
+	MOVD	R0, R6			// dst base
+	ADD	R1, R2, R4		// src end
+	MOVD	R1, R3			// current src
+
+	VEOR	V0.B16, V0.B16, V0.B16	// zero
+	VEOR	V11.B16, V11.B16, V11.B16 // error accumulator
+	VMOVI	$0x80, V1.B16
+	VMOVI	$0x0f, V2.B16
+	VMOVI	$0xe0, V3.B16
+	VMOVI	$0xf0, V4.B16
+	VMOVI	$0xc0, V5.B16
+
+	MOVD	$·utf8BitMask(SB), R10
+	VLD1	(R10), [V6.B16]
+	MOVD	$·utf8Tbl1h(SB), R10
+	VLD1	(R10), [V8.B16]
+	MOVD	$·utf8Tbl1l(SB), R10
+	VLD1	(R10), [V9.B16]
+	MOVD	$·utf8Tbl2h(SB), R10
+	VLD1	(R10), [V10.B16]
+
+	MOVD	$·utf8CJKShuf(SB), R10
+	VLD1	(R10), [V16.B16]
+	MOVD	$·utf8EmojiShuf(SB), R10
+	VLD1	(R10), [V17.B16]
+	MOVD	$·utf8PairShuf(SB), R10
+	VLD1	(R10), [V18.B16]
+	MOVD	$·utf8Mask7f32(SB), R10
+	VLD1	(R10), [V19.B16]
+	MOVD	$·utf8Mask3f00(SB), R10
+	VLD1	(R10), [V20.B16]
+	MOVD	$·utf8Mask0f0000(SB), R10
+	VLD1	(R10), [V21.B16]
+	MOVD	$·utf8Mask3f0000(SB), R10
+	VLD1	(R10), [V22.B16]
+	MOVD	$·utf8Mask400000(SB), R10
+	VLD1	(R10), [V23.B16]
+	MOVD	$·utf8Mask07000000(SB), R10
+	VLD1	(R10), [V24.B16]
+	MOVD	$·utf8Mask7f16(SB), R10
+	VLD1	(R10), [V25.B16]
+	MOVD	$·utf8Mask1f00(SB), R10
+	VLD1	(R10), [V26.B16]
+
+	MOVD	$0xfff, R20
+	MOVD	$0x924, R21
+	MOVD	$0x888, R22
+	MOVD	$0xaaaa, R23
+	MOVD	$0x924924924924, R24
+	MOVD	$0x888888888888, R25
+
+outer:
+	ADD	$80, R3, R10
+	CMP	R10, R4
+	BLO	finish			// fewer than 80 bytes left
+
+	VLD1	(R3), [V12.B16, V13.B16, V14.B16, V15.B16]
+
+	VORR	V13.B16, V12.B16, V27.B16
+	VORR	V14.B16, V27.B16, V27.B16
+	VORR	V15.B16, V27.B16, V27.B16
+	VCMHS	V1.B16, V27.B16, V27.B16
+	VUMAXV	V27.B16, V28
+	VMOV	V28.B[0], R10
+	CBNZ	R10, nonascii
+
+	// whole block ASCII: widen 64 bytes to 64 runes, one chunk at a time
+	VMOV	V12.B16, V31.B16
+	VUSHLL	$0, V31.B8, V27.H8
+	VUSHLL	$0, V27.H4, V28.S4
+	VUSHLL2	$0, V27.H8, V29.S4
+	VUSHLL2	$0, V31.B16, V27.H8
+	VUSHLL	$0, V27.H4, V30.S4
+	VUSHLL2	$0, V27.H8, V31.S4
+	VST1	[V28.S4, V29.S4, V30.S4, V31.S4], (R0)
+	ADD	$64, R0
+	VMOV	V13.B16, V31.B16
+	VUSHLL	$0, V31.B8, V27.H8
+	VUSHLL	$0, V27.H4, V28.S4
+	VUSHLL2	$0, V27.H8, V29.S4
+	VUSHLL2	$0, V31.B16, V27.H8
+	VUSHLL	$0, V27.H4, V30.S4
+	VUSHLL2	$0, V27.H8, V31.S4
+	VST1	[V28.S4, V29.S4, V30.S4, V31.S4], (R0)
+	ADD	$64, R0
+	VMOV	V14.B16, V31.B16
+	VUSHLL	$0, V31.B8, V27.H8
+	VUSHLL	$0, V27.H4, V28.S4
+	VUSHLL2	$0, V27.H8, V29.S4
+	VUSHLL2	$0, V31.B16, V27.H8
+	VUSHLL	$0, V27.H4, V30.S4
+	VUSHLL2	$0, V27.H8, V31.S4
+	VST1	[V28.S4, V29.S4, V30.S4, V31.S4], (R0)
+	ADD	$64, R0
+	VMOV	V15.B16, V31.B16
+	VUSHLL	$0, V31.B8, V27.H8
+	VUSHLL	$0, V27.H4, V28.S4
+	VUSHLL2	$0, V27.H8, V29.S4
+	VUSHLL2	$0, V31.B16, V27.H8
+	VUSHLL	$0, V27.H4, V30.S4
+	VUSHLL2	$0, V27.H8, V31.S4
+	VST1	[V28.S4, V29.S4, V30.S4, V31.S4], (R0)
+	ADD	$64, R0
+	ADD	$64, R3
+	B	outer
+
+nonascii:
+	CHECKCHUNK(V12, V0)
+	CHECKCHUNK(V13, V12)
+	CHECKCHUNK(V14, V13)
+	CHECKCHUNK(V15, V14)
+
+	VCMGT	V12.B16, V5.B16, V27.B16
+	MASK16(V27, R10)
+	VCMGT	V13.B16, V5.B16, V27.B16
+	MASK16(V27, R11)
+	LSL	$16, R11, R11
+	ORR	R11, R10, R10
+	VCMGT	V14.B16, V5.B16, V27.B16
+	MASK16(V27, R11)
+	LSL	$32, R11, R11
+	ORR	R11, R10, R10
+	VCMGT	V15.B16, V5.B16, V27.B16
+	MASK16(V27, R11)
+	LSL	$48, R11, R11
+	ORR	R11, R10, R10
+
+	AND	$1, R10, R11
+	CBNZ	R11, bad		// block starts mid-codepoint
+	MVN	R10, R10
+	LSR	$1, R10, R7		// endMask = ^cont >> 1
+	ADD	$64, R3, R9		// block end
+	SUB	$12, R9, R8		// largest safe start
+
+inner:
+	CMP	R8, R3
+	BHS	outer
+
+	// low 48 bits all 3-byte or all 4-byte sequences: batch four groups
+	LSL	$16, R7, R10
+	LSR	$16, R10, R10
+	CMP	R24, R10
+	BEQ	maybe_cjk_batch
+	CMP	R25, R10
+	BEQ	maybe_emoji_batch
+	B	dispatch12
+
+maybe_cjk_batch:
+	ADD	$48, R3, R11
+	CMP	R9, R11
+	BHI	dispatch12
+	B	cjk_batch
+
+maybe_emoji_batch:
+	ADD	$48, R3, R11
+	CMP	R9, R11
+	BHI	dispatch12
+	B	emoji_batch
+
+dispatch12:
+	LSL	$52, R7, R10
+	LSR	$52, R10, R10		// endMask & 0xfff
+	CMP	R20, R10
+	BEQ	ascii12
+	CMP	R21, R10
+	BEQ	cjk12
+	CMP	R22, R10
+	BEQ	emoji12
+	LSL	$48, R7, R11
+	LSR	$48, R11, R11		// endMask & 0xffff
+	CMP	R23, R11
+	BEQ	pair16
+	B	generic
+
+ascii12:
+	VLD1	(R3), [V31.B16]
+	VUSHLL	$0, V31.B8, V27.H8
+	VUSHLL	$0, V27.H4, V28.S4
+	VUSHLL2	$0, V27.H8, V29.S4
+	VUSHLL2	$0, V31.B16, V27.H8
+	VUSHLL	$0, V27.H4, V30.S4
+	VUSHLL2	$0, V27.H8, V31.S4
+	VST1	[V28.S4, V29.S4, V30.S4, V31.S4], (R0)
+	ADD	$12, R3
+	ADD	$48, R0
+	LSR	$12, R7, R7
+	B	inner
+
+pair16:
+	VLD1	(R3), [V27.B16]
+	VTBL	V18.B16, [V27.B16], V29.B16
+	VAND	V25.B16, V29.B16, V30.B16
+	VAND	V26.B16, V29.B16, V31.B16
+	VUSHR	$2, V31.H8, V31.H8
+	VORR	V31.B16, V30.B16, V30.B16
+	VMOV	V0.B16, V31.B16
+	VST2	[V30.H8, V31.H8], (R0)
+	ADD	$16, R3
+	ADD	$32, R0
+	LSR	$16, R7, R7
+	B	inner
+
+cjk12:
+	VLD1	(R3), [V27.B16]
+	VTBL	V16.B16, [V27.B16], V29.B16
+	CJKCOMPOSE(V29, V30)
+	VST1	[V30.S4], (R0)
+	ADD	$12, R3
+	ADD	$16, R0
+	LSR	$12, R7, R7
+	B	inner
+
+emoji12:
+	VLD1	(R3), [V27.B16]
+	VTBL	V17.B16, [V27.B16], V29.B16
+	EMOJICOMPOSE(V29, V30)
+	VST1	[V30.S4], (R0)
+	ADD	$12, R3
+	ADD	$12, R0
+	LSR	$12, R7, R7
+	B	inner
+
+generic:
+	MOVD	$·utf8BigIndex(SB), R13
+	ADD	R10<<1, R13, R13
+	MOVBU	(R13), R14		// shuffle index
+	MOVBU	1(R13), R15		// consumed
+	CMP	$209, R14
+	BHS	gen_skip
+	MOVD	$·utf8Shuf(SB), R16
+	ADD	R14<<4, R16, R16
+	VLD1	(R16), [V27.B16]
+	VLD1	(R3), [V28.B16]
+	VTBL	V27.B16, [V28.B16], V29.B16
+	CMP	$64, R14
+	BLO	gen_u16
+	CMP	$145, R14
+	BLO	gen_u32_4
+	B	gen_u32_3
+
+gen_skip:
+	ADD	R15, R3
+	LSR	R15, R7, R7
+	B	inner
+
+gen_u16:
+	VAND	V25.B16, V29.B16, V30.B16
+	VAND	V26.B16, V29.B16, V31.B16
+	VUSHR	$2, V31.H8, V31.H8
+	VORR	V31.B16, V30.B16, V30.B16
+	VMOV	V0.B16, V31.B16
+	VST2	[V30.H8, V31.H8], (R0)
+	ADD	R15, R3
+	ADD	$24, R0
+	LSR	R15, R7, R7
+	B	inner
+
+gen_u32_4:
+	VAND	V19.B16, V29.B16, V30.B16
+	VAND	V20.B16, V29.B16, V31.B16
+	VUSHR	$2, V31.S4, V31.S4
+	VORR	V31.B16, V30.B16, V30.B16
+	VAND	V21.B16, V29.B16, V31.B16
+	VUSHR	$4, V31.S4, V31.S4
+	VORR	V31.B16, V30.B16, V30.B16
+	VST1	[V30.S4], (R0)
+	ADD	R15, R3
+	ADD	$16, R0
+	LSR	R15, R7, R7
+	B	inner
+
+gen_u32_3:
+	EMOJICOMPOSE(V29, V30)
+	VST1	[V30.S4], (R0)
+	ADD	R15, R3
+	ADD	$12, R0
+	LSR	R15, R7, R7
+	B	inner
+
+cjk_batch:
+	VLD1	(R3), [V27.B16]
+	VTBL	V16.B16, [V27.B16], V29.B16
+	CJKCOMPOSE(V29, V30)
+	VST1	[V30.S4], (R0)
+
+	ADD	$12, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V16.B16, [V27.B16], V29.B16
+	CJKCOMPOSE(V29, V30)
+	ADD	$16, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$24, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V16.B16, [V27.B16], V29.B16
+	CJKCOMPOSE(V29, V30)
+	ADD	$32, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$36, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V16.B16, [V27.B16], V29.B16
+	CJKCOMPOSE(V29, V30)
+	ADD	$48, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$48, R3
+	ADD	$64, R0
+	LSR	$48, R7, R7
+	B	inner
+
+emoji_batch:
+	VLD1	(R3), [V27.B16]
+	VTBL	V17.B16, [V27.B16], V29.B16
+	EMOJICOMPOSE(V29, V30)
+	VST1	[V30.S4], (R0)
+
+	ADD	$12, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V17.B16, [V27.B16], V29.B16
+	EMOJICOMPOSE(V29, V30)
+	ADD	$12, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$24, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V17.B16, [V27.B16], V29.B16
+	EMOJICOMPOSE(V29, V30)
+	ADD	$24, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$36, R3, R10
+	VLD1	(R10), [V27.B16]
+	VTBL	V17.B16, [V27.B16], V29.B16
+	EMOJICOMPOSE(V29, V30)
+	ADD	$36, R0, R11
+	VST1	[V30.S4], (R11)
+
+	ADD	$48, R3
+	ADD	$48, R0
+	LSR	$48, R7, R7
+	B	inner
+
+finish:
+	VUMAXV	V11.B16, V27
+	VMOV	V27.B[0], R10
+	CBNZ	R10, bad
+	SUB	R1, R3, R10
+	MOVD	R10, used+24(FP)
+	SUB	R6, R0, R10
+	LSR	$2, R10, R10
+	MOVD	R10, produced+32(FP)
+	MOVD	$1, R10
+	MOVD	R10, ok+40(FP)
+	RET
+
+bad:
+	MOVD	$0, used+24(FP)
+	MOVD	$0, produced+32(FP)
+	MOVD	$0, ok+40(FP)
+	RET

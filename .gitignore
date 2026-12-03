@@ -9,19 +9,32 @@ bin/*
 *.a
 *.tar.gz
 *.zip
+*.gop1
+*.rej
 /*.sh
 local/*
 .DS_Store
-*.gop1
-*.tomlp1
-*.modp1
-*.sump1
-*.tmplp1
-*.rej
-*.mdp1
+utils/viewport/viewport
 /out/
 /.vscode/
-.idea/*
-vendor/*
-Makefilep1
-VERSIONp1
+*.modp1
+*.sump1
+.codefuse/crane
+
+/crane
+/crane.exe
+/zeta-mc
+/zeta-serve
+
+# stray build outputs (the exe catches *.exe, the ELF binary needs its own line)
+cmd/crane/crane
+
+# skills the assistant uses are machine-local, not project files
+.claude/skills/
+
+# stray local build outputs (the go build -o relative-path mistake, twice-caught)
+cmd/**/bin/
+cmd/bin/
+
+# design prototypes: rendered previews are local artifacts, not VCS
+docs/rfcs/prototypes/**/*.png

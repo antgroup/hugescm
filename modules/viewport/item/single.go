@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/clipperhouse/displaywidth"
+	"github.com/antgroup/hugescm/modules/displaywidth"
 )
 
 // SingleItem provides functionality to get sequential strings of a specified terminal cell width, accounting

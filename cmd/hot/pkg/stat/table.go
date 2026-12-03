@@ -11,8 +11,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
 	"github.com/antgroup/hugescm/cmd/hot/pkg/tr"
+	"github.com/antgroup/hugescm/modules/displaywidth"
 	"github.com/antgroup/hugescm/modules/strengthen"
-	"github.com/clipperhouse/displaywidth"
 	"golang.org/x/term"
 )
 

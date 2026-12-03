@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/clipperhouse/displaywidth"
+	"github.com/antgroup/hugescm/modules/displaywidth"
 )
 
 // overflowsLeft checks if a substring overflows a string on the left if the string were to start at startByteIdx inclusive.

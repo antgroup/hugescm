@@ -13,12 +13,18 @@ import (
 type Config struct {
 	Terminal   TerminalConfig   `toml:"terminal"`
 	Appearance AppearanceConfig `toml:"appearance"`
+	// Keymap overrides the shipped chords by action id; an empty value
+	// disables the action.
+	Keymap map[string]string `toml:"keymap,omitempty"`
 }
 
 // AppearanceConfig holds the user's font families and type sizes.
 type AppearanceConfig struct {
 	UIFont   string `toml:"ui_font"`
 	CodeFont string `toml:"code_font"`
+	// Language is the interface language: "auto" follows the system,
+	// "en" and "zh-CN" pin one.
+	Language string `toml:"language"`
 	// UISize is the interface type size in points, riding the Apple HIG
 	// ladder (10/11/12/13/15/17; Body 13 is the default).
 	UISize UIPt `toml:"ui_size"`
@@ -28,6 +34,9 @@ type AppearanceConfig struct {
 	// Zoom is the whole window's content zoom in percent.
 	// 100 is the designed size; the range is 75..200 in 5% steps.
 	Zoom int `toml:"zoom"`
+	// ProcessReadout keeps the process readout (CPU and memory) in the status
+	// bar's far edge. Off hides it; the sampler then idles.
+	ProcessReadout bool `toml:"process_readout"`
 }
 
 // UIPt is the interface type size: the Apple HIG ladder's rungs.
@@ -182,7 +191,7 @@ func Default() Config {
 			LineHeight: 1.0,
 			Scrollback: DefaultScrollback,
 		},
-		Appearance: AppearanceConfig{UISize: DefaultUIPt, CodeSize: DefaultCodePt, Zoom: 100},
+		Appearance: AppearanceConfig{UISize: DefaultUIPt, CodeSize: DefaultCodePt, Zoom: 100, Language: "auto", ProcessReadout: true},
 	}
 }
 
@@ -202,6 +211,7 @@ func Normalize(c *Config) {
 	c.Terminal.FontFamily = strings.TrimSpace(c.Terminal.FontFamily)
 	c.Appearance.UISize = ClampUIPt(c.Appearance.UISize)
 	c.Appearance.CodeSize = ClampCodePt(c.Appearance.CodeSize)
+	c.Appearance.Language = NormalizeLanguage(c.Appearance.Language)
 	c.Terminal.BoldColor = NormalizeBoldColor(c.Terminal.BoldColor)
 	c.Terminal.Shell = strings.TrimSpace(c.Terminal.Shell)
 	c.Terminal.Cwd = NormalizeCwdWord(c.Terminal.Cwd)
@@ -265,6 +275,20 @@ func ClampScrollback(n int) int {
 		return MaxScrollback
 	}
 	return n
+}
+
+// NormalizeLanguage clamps the interface language to its vocabulary:
+// auto, en, zh-CN.
+func NormalizeLanguage(word string) string {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "", "auto", "system":
+		return "auto"
+	case "en", "en-us", "en-gb", "english":
+		return "en"
+	case "zh", "zh-cn", "zh-hans", "zh-sg", "chinese":
+		return "zh-CN"
+	}
+	return "auto"
 }
 
 // NormalizeBoldColor answers "" (Auto), "bright", or a #rgb/#rrggbb

@@ -1,8 +1,8 @@
 // Package lsp is crane's small Language Server Protocol client. It speaks
 // JSON-RPC over stdio to one server per repository and asks for document
-// symbols, definitions, hovers and workspace symbols. No third-party LSP
-// or tree-sitter dependency: the protocol surface is the few messages
-// these features need.
+// symbols, definitions, hovers, completions and workspace symbols. No
+// third-party LSP or tree-sitter dependency: the protocol surface is the
+// few messages these features need.
 package lsp
 
 import (
@@ -21,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 )
 
 // MaxDocumentBytes bounds the text a request may carry. Editors still show
@@ -64,10 +66,10 @@ func SpecFor(path string) (Spec, bool) {
 func Ready(path string) (note, hint string, ok bool) {
 	spec, ok := SpecFor(path)
 	if !ok {
-		return "No symbol provider for this file type", "", false
+		return i18n.T("No symbol provider for this file type"), "", false
 	}
 	if _, found := resolve(spec); !found {
-		return spec.Command + " is not installed", "Install it with: " + spec.InstallHint, false
+		return i18n.Sprintf("%s is not installed", spec.Command), i18n.Sprintf("Install it with: %s", spec.InstallHint), false
 	}
 	return "", "", true
 }
@@ -378,6 +380,13 @@ func initializeParams(root string) map[string]any {
 				"documentSymbol": map[string]any{
 					"hierarchicalDocumentSymbolSupport": true,
 				},
+				"completion": map[string]any{
+					"completionItem": map[string]any{
+						"snippetSupport":      true,
+						"documentationFormat": []string{"markdown", "plaintext"},
+						"labelDetailsSupport": true,
+					},
+				},
 			},
 			"general": map[string]any{"positionEncodings": []string{"utf-16"}},
 			"window":  map[string]any{"workDoneProgress": false},
@@ -511,7 +520,7 @@ func (c *client) answerServer(msg rpcMessage) error {
 	}
 	return c.send(map[string]any{
 		"jsonrpc": "2.0",
-		"id":      json.RawMessage(msg.ID),
+		"id":      msg.ID,
 		"result":  result,
 	})
 }
@@ -542,9 +551,14 @@ func (c *client) Close() {
 			_ = c.cmd.Process.Kill()
 			_ = c.cmd.Wait()
 		}
+		// The window close path calls this on the UI thread. Do not wait
+		// on the read loop: a grandchild that inherited the server's pipe
+		// can hold it long after the server died, and the reader will
+		// exit on its own when the pipe finally closes. A short grace
+		// keeps a healthy server's goroutine from leaking into tests.
 		select {
 		case <-c.done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(100 * time.Millisecond):
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 )
 
@@ -19,9 +20,6 @@ type Tab struct {
 	Fitted string  // the visible, fitted text
 	W      float32 // the seat's chip width
 	Dirty  bool
-	// Preview marks the single browse seat: its label reads italic
-	// until a double click or an edit pins it.
-	Preview bool
 }
 
 // TabStripParams are the strip's per-frame facts.
@@ -30,6 +28,9 @@ type TabStripParams struct {
 	Active   int
 	Revealed *int // the last revealed seat; updated when the reveal runs
 	Scroll   *ui.ScrollState
+	// Trailing, when set, renders at the row's far edge after the tabs:
+	// a per-file verb such as the markdown preview toggle.
+	Trailing func()
 }
 
 // TabStripHost carries the strip's verbs.
@@ -113,7 +114,15 @@ func TabStrip(c *ui.Context, p TabStripParams, h TabStripHost, tk tokens.Theme, 
 			// The strip scrolls when the set outgrows it; the active seat is revealed
 			// once per activation from the Draw's real viewport.
 			revealIdx, revealOff, revealW := -1, float32(0), float32(0)
-			strip := ui.ScrollHorizontal(c).FillWidth().FillHeight().
+			// A trailing verb keeps its seat: the strip yields to it and
+			// scrolls inside what is left.
+			scroll := ui.ScrollHorizontal(c)
+			if p.Trailing != nil {
+				scroll = scroll.Grow(1).MinWidth(0)
+			} else {
+				scroll = scroll.FillWidth()
+			}
+			strip := scroll.FillHeight().
 				MinWidth(0).TrackScroll(p.Scroll).Scrollbars(false).
 				Role(ui.RoleTabList).
 				Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -190,11 +199,8 @@ func TabStrip(c *ui.Context, p TabStripParams, h TabStripHost, tk tokens.Theme, 
 								if active {
 									ink = tk.Ink
 								}
-								text := ui.Text(c, tab.Fitted).FontSize(sz.TabText).FontWeight(500).
+								ui.Text(c, tab.Fitted).FontSize(sz.TabText).FontWeight(500).
 									TextColor(ink).Shrink(1).MaxLines(1).MinWidth(0)
-								if tab.Preview {
-									text.Italic()
-								}
 							}
 							ui.Spacer(c).Grow(1)
 							// The close glyph shows on the active tab and on hover; clicking it
@@ -203,7 +209,7 @@ func TabStrip(c *ui.Context, p TabStripParams, h TabStripHost, tk tokens.Theme, 
 							x := ui.ButtonBase(c.Key("ftab-close "+tab.Ident)).
 								Size(sz.TabCloseHit, sz.TabCloseHit).Shrink(0).
 								Center().Radius(sz.RadiusS).
-								Label("Close " + tab.Label)
+								Label(i18n.T("Close ") + tab.Label)
 							// The close is a ghost control with the hairline hover wash.
 							x.Background(chrome.HoverFace(x, x.Hovered(), tk))
 							hovered := slot.Hovered() || x.Hovered()
@@ -243,5 +249,11 @@ func TabStrip(c *ui.Context, p TabStripParams, h TabStripHost, tk tokens.Theme, 
 				revealIdx, revealOff, revealW = actIdx, actOff, actW
 				// The shelf runs to the card's right edge.
 			})
+			if p.Trailing != nil {
+				ui.Box(c).Width(sz.XS).Shrink(0)
+				ui.Row(c).Height(sz.TabRowH).Shrink(0).AlignItems(ui.Center).
+					Children(p.Trailing)
+				ui.Box(c).Width(sz.Gap).Shrink(0)
+			}
 		})
 }

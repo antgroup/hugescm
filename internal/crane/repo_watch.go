@@ -8,6 +8,10 @@ import (
 	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
+// watchChangedCap bounds the paths one frame's status refresh will pass to
+// the backend; past it a full scan is cheaper than the pathspec.
+const watchChangedCap = 128
+
 // watchEnabled keeps the watchers out of most UI tests; the app watches.
 var watchEnabled = true
 
@@ -27,6 +31,18 @@ func (t *workspaceTab) startWatching() {
 		t.watchWorktree = t.watchWorktree || ev.Worktree
 		t.watchGitMeta = t.watchGitMeta || ev.GitMeta
 		t.watchPaths = t.watchPaths || ev.Paths
+		if ev.Worktree {
+			if ev.Overflow {
+				t.watchOverflow = true
+				t.watchChanged = nil
+			} else if !t.watchOverflow && len(ev.Changed) > 0 {
+				t.watchChanged = append(t.watchChanged, ev.Changed...)
+				if len(t.watchChanged) > watchChangedCap {
+					t.watchOverflow = true
+					t.watchChanged = nil
+				}
+			}
+		}
 		t.mu.Unlock()
 		a.invalidate()
 	})
@@ -42,13 +58,21 @@ func (a *App) watchTick(t *workspaceTab) {
 	}
 	t.mu.Lock()
 	work, meta, paths := t.watchWorktree, t.watchGitMeta, t.watchPaths
+	changed, overflow := t.watchChanged, t.watchOverflow
 	t.watchWorktree, t.watchGitMeta, t.watchPaths = false, false, false
+	t.watchChanged, t.watchOverflow = nil, false
 	t.mu.Unlock()
 	if paths {
 		t.clearTreeCaches()
 	}
 	if work || meta {
-		go t.loadStatus()
+		// A metadata move (index/HEAD) can change any row, so only a pure
+		// worktree batch with a bounded path list goes incremental.
+		if work && !meta && !overflow && len(changed) > 0 {
+			go t.loadStatusPaths(changed)
+		} else {
+			go t.loadStatus()
+		}
 	}
 	if meta {
 		go t.loadHistory()

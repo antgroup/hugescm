@@ -157,7 +157,7 @@ func GetDiskFreeSpaceEx(mountPath string) (*DiskFreeSpace, error) {
 	}
 	ds := &DiskFreeSpace{
 		Total: st.Blocks * uint64(st.Bsize),
-		Avail: uint64(st.Bavail) * uint64(st.Bsize),
+		Avail: st.Bavail * uint64(st.Bsize),
 		Free:  st.Bfree * uint64(st.Bsize),
 	}
 	ds.Used = ds.Total - ds.Free

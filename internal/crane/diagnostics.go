@@ -7,15 +7,12 @@ package crane
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"github.com/antgroup/hugescm/internal/crane/chrome"
 	"github.com/antgroup/hugescm/internal/crane/lsp"
 )
 
@@ -420,41 +417,4 @@ func editorDiagnostics(text string, ds []lsp.Diagnostic) []editor.Diagnostic {
 		})
 	}
 	return out
-}
-
-// diagnosticsFact is the status bar's error/warning count for one editor.
-func (a *App) diagnosticsFact(c *ui.Context, st *editor.State, tk theme, sz metrics) {
-	if st == nil {
-		return
-	}
-	errs, warns := 0, 0
-	for _, d := range st.Diagnostics() {
-		switch d.Severity {
-		case editor.SeverityError:
-			errs++
-		case editor.SeverityWarning:
-			warns++
-		}
-	}
-	if errs+warns == 0 {
-		return
-	}
-	var parts []string
-	if errs > 0 {
-		parts = append(parts, fmt.Sprintf("%d error%s", errs, plural(errs)))
-	}
-	if warns > 0 {
-		parts = append(parts, fmt.Sprintf("%d warning%s", warns, plural(warns)))
-	}
-	label := strings.Join(parts, " · ")
-	color := a.codeTheme(c, tk).SeverityColor(editor.SeverityWarning)
-	if errs > 0 {
-		color = a.codeTheme(c, tk).SeverityColor(editor.SeverityError)
-	}
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(sz.XS).
-		Label("Diagnostics: " + label).Children(func() {
-		chrome.IconEl(c, "alert-02", sz.Icon, color)
-		ui.Text(c, label).FontSize(sz.CapsSize).TextColor(color).
-			Shrink(0).MaxLines(1)
-	})
 }

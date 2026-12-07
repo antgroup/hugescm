@@ -6,19 +6,20 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 )
 
 // failReadsBackend fails the two lane reads the retry faces cover.
 type failReadsBackend struct {
-	repoBackend
+	git.RepoBackend
 }
 
-func (f *failReadsBackend) Status(ctx context.Context) ([]fileEntry, []fileEntry, error) {
+func (f *failReadsBackend) Status(ctx context.Context) ([]git.FileEntry, []git.FileEntry, error) {
 	return nil, nil, fmt.Errorf("status probe refused")
 }
 
-func (f *failReadsBackend) Commits(ctx context.Context, q commitQuery) ([]commitRow, error) {
+func (f *failReadsBackend) Commits(ctx context.Context, q git.CommitQuery) ([]git.CommitRow, error) {
 	return nil, fmt.Errorf("history probe refused")
 }
 
@@ -122,7 +123,7 @@ func TestFailureStatesOfferRetry(t *testing.T) {
 	}
 	wt := app.tab()
 	wt.mu.Lock()
-	wt.backend = &failReadsBackend{repoBackend: wt.backend}
+	wt.backend = &failReadsBackend{RepoBackend: wt.backend}
 	wt.mu.Unlock()
 
 	wt.loadStatus()

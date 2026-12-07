@@ -3,7 +3,11 @@ package crane
 // loaders_stash.go holds the stash list and patch loaders and their
 // snapshots.
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
+)
 
 // loadStashes refreshes the stash list and re-clamps the pick; quiet
 // sources degrade silently.
@@ -55,7 +59,7 @@ func (t *workspaceTab) loadStashes(quiet ...bool) {
 }
 
 // stashFilesSnapshot hands the pane the landed stash's per-file slices.
-func (t *workspaceTab) stashFilesSnapshot() []*stashFileDiff {
+func (t *workspaceTab) stashFilesSnapshot() []*git.StashFileDiff {
 	if t == nil {
 		return nil
 	}
@@ -122,7 +126,7 @@ func (t *workspaceTab) loadStashDiff(i int) {
 	if t.closed.Load() {
 		return
 	}
-	files, adds, dels, perr := parseStashPatch(text)
+	files, adds, dels, perr := git.ParseStashPatch(text)
 	if perr != nil {
 		t.stashFailed = key
 		t.mu.Unlock()
@@ -133,13 +137,21 @@ func (t *workspaceTab) loadStashDiff(i int) {
 	t.mu.Unlock()
 }
 
-// pickedStash is the UI thread's read of the pane's pick.
+// pickedStash is the UI thread's read of the pane's pick. An empty pick
+// auto-reposes on the newest stash, the way History and Graph converge
+// on HEAD's tip; the list's own order puts stash@{0} there.
 func (t *workspaceTab) pickedStash() int {
 	if t == nil {
 		return -1
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.selStash < 0 {
+		if len(t.stashes) == 0 {
+			return -1
+		}
+		return t.stashes[0].Index
+	}
 	return t.selStash
 }
 
@@ -158,7 +170,7 @@ func (a *App) wantStashDiff(t *workspaceTab) {
 	go t.loadStashDiff(i)
 }
 
-func (t *workspaceTab) stashesSnapshot() []stashRow {
+func (t *workspaceTab) stashesSnapshot() []git.StashRow {
 	if t == nil {
 		return nil
 	}

@@ -4,12 +4,14 @@ package crane
 
 import (
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 // stashFileHead draws a file's name row above its diff block.
-func (a *App) stashFileHead(c *ui.Context, s *stashFileDiff, tk theme, sz metrics) {
+func (a *App) stashFileHead(c *ui.Context, s *git.StashFileDiff, tk theme, sz metrics) {
 	ui.Row(c).Shrink(0).FillWidth().
 		Height(sz.RowH + 2*sz.Gap).AlignItems(ui.Center).
 		Gap(sz.Gap).Children(func() {
@@ -17,11 +19,11 @@ func (a *App) stashFileHead(c *ui.Context, s *stashFileDiff, tk theme, sz metric
 			TextColor(tk.Ink).Shrink(1).MaxLines(1).MinWidth(0)
 		ui.Spacer(c).Grow(1)
 		if s.Adds > 0 {
-			ui.Textf(c, "+%d", s.Adds).FontSize(sz.BodySize).
+			i18n.Textf(c, "+%d", s.Adds).FontSize(sz.BodySize).
 				TextColor(tk.Success).Shrink(0)
 		}
 		if s.Dels > 0 {
-			ui.Textf(c, "−%d", s.Dels).FontSize(sz.BodySize).
+			i18n.Textf(c, "−%d", s.Dels).FontSize(sz.BodySize).
 				TextColor(tk.DeleText).Shrink(0)
 		}
 	})
@@ -29,7 +31,7 @@ func (a *App) stashFileHead(c *ui.Context, s *stashFileDiff, tk theme, sz metric
 }
 
 // stashDiffViewer builds the file's FitContent diff viewer.
-func (a *App) stashDiffViewer(c *ui.Context, t *workspaceTab, s *stashFileDiff, tk theme, sz metrics) {
+func (a *App) stashDiffViewer(c *ui.Context, t *workspaceTab, s *git.StashFileDiff, tk theme, sz metrics) {
 	if s.Ed == nil {
 		// DiffState's zero Layout is Split; pin Unified explicitly.
 		st := &editor.DiffState{FitContent: true, Layout: editor.DiffUnified}

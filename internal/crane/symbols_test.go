@@ -25,9 +25,13 @@ type fakeSymbolSource struct {
 	locs          []lsp.Location
 	refs          []lsp.Location
 	hover         string
+	completes     []lsp.CompletionItem
+	formatEdits   []lsp.TextEdit
 
 	mu      sync.Mutex
 	wsQuery string
+	compAt  [2]int // line, byte column of the last completion request
+	compN   int
 }
 
 func (f *fakeSymbolSource) Ready(string) (string, string, bool) {
@@ -65,6 +69,24 @@ func (f *fakeSymbolSource) References(context.Context, string, string, string, i
 
 func (f *fakeSymbolSource) Hover(context.Context, string, string, string, int, int) (lsp.HoverResult, error) {
 	return lsp.HoverResult{Text: f.hover, Markdown: f.hoverMarkdown}, f.err
+}
+
+func (f *fakeSymbolSource) Completion(_ context.Context, _ string, _, _ string, line, col int) ([]lsp.CompletionItem, error) {
+	f.mu.Lock()
+	f.compAt = [2]int{line, col}
+	f.compN++
+	f.mu.Unlock()
+	return f.completes, f.err
+}
+
+func (f *fakeSymbolSource) Format(context.Context, string, string, string) ([]lsp.TextEdit, error) {
+	return f.formatEdits, f.err
+}
+
+func (f *fakeSymbolSource) lastCompletionAt() (int, int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.compAt[0], f.compAt[1], f.compN
 }
 
 func TestSymbolPickerFiltersAndJumps(t *testing.T) {

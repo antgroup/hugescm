@@ -1,5 +1,7 @@
 bin/*
 /build/
+/_build/
+/dist/
 /dest/
 /etc/zeta.toml
 /cmd/zeta/zeta

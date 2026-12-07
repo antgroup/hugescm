@@ -262,9 +262,9 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 	}
 	sel := wt.selPath
 	wt.mu.Unlock()
-	// A markdown file opens a source and preview pair.
-	if n != 2 || len(kinds) != 2 || kinds[0] != fileCode || kinds[1] != filePreview || sel != "docs/readme.md" {
-		t.Fatalf("Enter wrote %d tabs (kinds %v), selPath %q — want the source+preview pair on docs/readme.md", n, kinds, sel)
+	// A markdown file opens its source alone; the preview is a user verb.
+	if n != 1 || len(kinds) != 1 || kinds[0] != fileCode || sel != "docs/readme.md" {
+		t.Fatalf("Enter wrote %d tabs (kinds %v), selPath %q — want the source tab on docs/readme.md", n, kinds, sel)
 	}
 	// 开已开的=激活: the same Enter again through the overlay activates.
 	tr.TypeKey(ui.Ctrl, ui.KeyP, "")
@@ -276,8 +276,8 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 	wt.mu.Lock()
 	n = len(wt.openFiles)
 	wt.mu.Unlock()
-	if n != 2 {
-		t.Errorf("the re-enter opened another tab (n=%d), want the activation of the existing pair", n)
+	if n != 1 {
+		t.Errorf("the re-enter opened another tab (n=%d), want the existing source tab", n)
 	}
 
 	// Esc stands it down; Ctrl+P re-opens and one more press closes.
@@ -361,7 +361,7 @@ func fixturePNG(t *testing.T) []byte {
 }
 
 // termOverlayShell opens the panel's shell and a tester.
-func termOverlayShell(t *testing.T) (*ui.Tester, *TermView) {
+func termOverlayShell(t *testing.T) (*ui.Tester, *term.View) {
 	resetAppState()
 	tr := ui.NewTester(app.view, 1100, 720)
 	app.termOpen = true
@@ -390,7 +390,7 @@ func countTierInk(img *image.RGBA, rect image.Rectangle) (red, green int) {
 }
 
 // pumpUntilOverlay pumps until placements surface.
-func pumpUntilOverlay(tr *ui.Tester, tv *TermView) bool {
+func pumpUntilOverlay(tr *ui.Tester, tv *term.View) bool {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		tv.RS.Update()
@@ -956,7 +956,7 @@ func TestOverlayTierPaintUnit(t *testing.T) {
 
 // injectLink streams the OSC 8 open/close around "link-me" through the
 // parser and waits for the text to settle.
-func injectLink(t *testing.T, tr *ui.Tester, tv *TermView) (row, col int) {
+func injectLink(t *testing.T, tr *ui.Tester, tv *term.View) (row, col int) {
 	tv.Surf.Inject([]byte("\x1b]8;;https://zeta.example/doc\x1b\\link-me\x1b]8;;\x1b\\"))
 	waitForTerm(t, tv, "link-me", 8*time.Second)
 	pump(tr, 6)
@@ -1438,7 +1438,7 @@ func TestTerminalClipAskDialog(t *testing.T) {
 	// read's shape here.
 }
 
-func appDebugClip(tv *TermView) (bool, bool, int) {
+func appDebugClip(tv *term.View) (bool, bool, int) {
 	tv.RunsMu.Lock()
 	defer tv.RunsMu.Unlock()
 	off, _ := tv.Surf.ViewportStripe()

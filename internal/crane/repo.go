@@ -6,7 +6,9 @@ import (
 	"os"
 	"sync"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/crane/lsp"
+	"github.com/antgroup/hugescm/internal/crane/ui/doctor"
 )
 
 // ---- repository tabs ----
@@ -20,7 +22,7 @@ func (a *App) openTab(dir string) error {
 	if t := a.tab(); t != nil && t.root != dir && a.unsavedGuard(unsavedOpen, dir) {
 		return nil
 	}
-	b, err := openBackend(dir)
+	b, err := git.OpenBackend(dir)
 	if err != nil {
 		return err
 	}
@@ -30,7 +32,7 @@ func (a *App) openTab(dir string) error {
 
 // openLanding is the worker's probe result, drained on the next frame.
 type openLanding struct {
-	backend repoBackend
+	backend git.RepoBackend
 	err     error
 }
 
@@ -57,7 +59,7 @@ func (a *App) requestOpenTabNow(dir string) {
 	a.mu.Unlock()
 	a.invalidate()
 	go func() {
-		b, err := openBackend(dir)
+		b, err := git.OpenBackend(dir)
 		a.mu.Lock()
 		a.openBusy = false
 		a.openLanding = &openLanding{backend: b, err: err}
@@ -86,7 +88,7 @@ func (a *App) openLandingTick() {
 // landOpenTab installs an opened backend as the window's tab. The old
 // tab leaves under the same lock; its context cancels immediately and
 // its backend closes off the frame.
-func (a *App) landOpenTab(b repoBackend) {
+func (a *App) landOpenTab(b git.RepoBackend) {
 	root := b.Root()
 	if a.symbolOpen {
 		a.symbolReset()
@@ -99,18 +101,31 @@ func (a *App) landOpenTab(b repoBackend) {
 	a.mu.Lock()
 	if len(a.tabs) > 0 && a.tabs[0].root == root {
 		a.active = 0
+		if a.pendingViewSet {
+			a.tabs[0].viewSel = a.pendingView
+			a.pendingViewSet = false
+		}
 		a.mu.Unlock()
 		go closeBackend(b) // the probe's copy
 		a.invalidate()
 		return
 	}
+	view := viewChanges
+	if a.pendingViewSet {
+		view = a.pendingView
+		a.pendingViewSet = false
+	}
 	t := &workspaceTab{
-		app:        a,
-		root:       root,
-		backend:    b,
-		viewSel:    viewChanges,
-		sidebarW:   sizes().List,
-		activeFile: -1, // no file tab holds the main area yet
+		app:         a,
+		root:        root,
+		backend:     b,
+		viewSel:     view,
+		sidebarW:    sizes().List,
+		activeFile:  -1, // no file tab holds the main area yet
+		changesTree: true,
+		// -1 = unset: the doctor panel picks Largest for a map and Checks
+		// for a report without one.
+		doctorUI: doctor.NewState(),
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	t.startWatching()
@@ -208,7 +223,7 @@ func (a *App) closeRepo() {
 
 // closeBackend disposes a backend. The tab is already gone, so a
 // failure has no surface left — it goes to the log rather than nowhere.
-func closeBackend(b repoBackend) {
+func closeBackend(b git.RepoBackend) {
 	if b == nil {
 		return
 	}

@@ -8,11 +8,13 @@ import (
 	"github.com/antgroup/hugescm/modules/graphics"
 )
 
-// Inline-image cursor movement: 2 = row below, 1 = stay, 3 = beside image.
+// Inline-image cursor movement: 2 = row below, 1 = stay, 3 = beside image,
+// 4 = kitty's x+=cols / y+=rows-1.
 const (
 	cursorRightOfImage uint8 = 2
 	cursorDoNotMove    uint8 = 1
 	cursorBesideImage  uint8 = 3
+	cursorKittyAdvance uint8 = 4
 )
 
 // parseITerm2File: OSC 1337 File=base64 → placed graphic; ok=false drops.

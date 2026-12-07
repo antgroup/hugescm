@@ -1,58 +1,92 @@
-# HugeSCM Crane
+# Crane
 
-> **实验性（Experimental）**：Crane 仍在快速演进，界面、配置格式与行为
-> 可能随版本变化，暂不承诺向后兼容；请把它当作预览，而不是稳定产品。
+> **实验性软件。** 界面、配置格式与行为仍可能随版本变化，暂不承诺向后兼容。
 
-Crane 是 HugeSCM 大型仓库的提交与审阅工作台：打开仓库即可看改动、
-读代码、查看历史、管理 stash、跑终端，不离开一个窗口。
+Crane 是 HugeSCM（内部代号 zeta）与 git 仓库的提交与审阅工作台：一个窗口里
+看改动、读代码、查历史、管 stash、跑终端。重点是 **diff 与提交质量**，以及
+**大仓库下依然流畅**。远端操作、合并、变基与代码评审不在范围内。
 
-它不是通用 git 客户端。产品重心是 **diff 与提交质量**，以及 **大仓不卡**；
-远端操作、合并与代码评审不在当前范围内。
+## 状态与平台
 
-## 能力概览
-
-| 工作面 | 你能做什么 |
+| 项目 | 状态 |
 |---|---|
-| 仓库与工作区 | 一窗一仓；最近仓库切换；会话恢复（视图、选中、草稿、终端高度） |
-| Files | 按 HEAD 快照浏览目录树；阅读文本、二进制 hex、栅格图片；语法高亮；文件历史 |
-| 编辑器 | 打开文件 tab；编辑、保存、脏点提示、关闭前确认；Markdown source/preview |
-| Changes | 勾选即暂存；逐文件/逐行暂存；discard；只提交已暂存集合；amend/undo |
-| Diff | 统一/分屏视图；双行号；± 计数；随暂存态切换 |
-| History / Graph | 提交列表、详情卡、单提交 diff、泳道路由与 ref chips |
-| Stashes | 列表、patch、apply/pop/drop、创建 |
-| Doctor | 只读仓库体检（大文件、膨胀、残留、忽略目录、身份、远端、LFS） |
-| 终端 | 内嵌 pty；主题、搜索、链接、图片、OSC 通知；面板保活 |
-| 设置与外观 | 主题、系统字体/字号、缩放、终端配置、启动目录、profiles |
-| 导航 | Command Center（Ctrl+P）；分支选择器；文件 tab 环 |
+| 仓库类型 | HugeSCM（zeta 后端，进程内）与 git（CLI 后端） |
+| Linux | 开发与 CI 主力平台 |
+| macOS | 支持；`make crane-package` 产出未签名的 `Crane.app` |
+| Windows | 代码路径存在，尚未作为发布目标验证 |
+| 许可 | Apache-2.0，见 [LICENSE](../../LICENSE) |
 
 ## 构建与运行
 
+Go 版本以 [go.mod](../../go.mod) 为准（当前 `go 1.27.3`）。
+
 ```sh
 go run ./cmd/crane [仓库路径]
-# 或
-go build -o crane ./cmd/crane
+
+make crane            # bin/crane/crane
+make crane-package    # dist/crane-<version>-<os>-<arch>.tar.gz
 ```
 
-不带参数时打开当前目录。配置写在用户配置目录的
-`crane.toml`；无文件时使用默认值并能从设置窗写回。
+可选依赖：`git`（git 后端）、`ripgrep`（搜索与替换）、`gopls`（Go 的补全、
+定义、hover、诊断与格式化）。缺失时界面给出提示，不影响其他功能。
 
-## 键盘
+## 启动形态
+
+| 命令 | 形态 |
+|---|---|
+| `crane [<仓库>]` | 完整工作台；省略路径时打开当前目录 |
+| `crane <文件>` / `crane --editor [<文件>]` | 编辑器；仓库内保留 LSP / diff / blame，仓库外为简单编辑器 |
+| `crane --doctor <仓库>` | 仓库体检窗口 |
+| `crane --doctor --json <仓库>` | 不开窗口，向 stdout 输出报告 |
+| `crane --terminal [<目录>]` | 终端窗口；`--shell`、`--profile`、`--cwd` 覆盖启动参数 |
+
+`--doctor` 默认把请求交给已运行实例后立即返回；`--wait` 阻塞到窗口关闭，
+`--quiet` 抑制 stderr 的启动提示。无图形环境时使用 `--doctor --json`。
+
+## 文件位置
+
+| 文件 | 说明 |
+|---|---|
+| `<config>/zeta/crane.toml` | 外观、终端、键位与 profiles；手写注释会保留 |
+| `<user-data>/session.json` | 最近仓库、视图、文件 tab、草稿、终端布局 |
+| `<user-data>/window-state.json` | 窗口位置、尺寸、最大化与全屏（mygo 管理） |
+
+首次启动写入带注释的默认 `crane.toml`。字段与边界见 [会话恢复](session.md)。
+
+## 常用快捷键
+
+全部动作可在设置窗 Keyboard 区或 `[keymap]` 表重绑；`Ctrl/Cmd+/` 显示完整
+列表。
 
 | 快捷键 | 动作 |
 |---|---|
-| `Ctrl+P`（macOS `⌘P`） | 打开/关闭 Command Center |
-| `Ctrl+W`（macOS `⌘W`） | 关闭当前文件 tab（PC 上终端聚焦时让位给 shell 的删词） |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 文件 tab 环前后切换 |
-| `Ctrl+S`（macOS `⌘S`） | 保存当前可编辑面（PC 上终端聚焦时让位给 XOFF） |
-| `` Ctrl+` `` | 显示/隐藏终端面板 |
-| `Ctrl+F` / `Ctrl+G` | 编辑器内查找 / 跳行（由编辑器持有键盘时生效） |
-| `⌘C/⌘V/⌘A`（macOS）；`Ctrl+Shift+C/V/A`（PC） | 终端内复制 / 粘贴 / 全选（Windows 另有 `Ctrl+V`、`Ctrl+C`，X11 另有 `Ctrl+Insert` / `Shift+Insert`） |
+| `Ctrl/Cmd+P` | Command Center |
+| `Ctrl/Cmd+Shift+F` | 搜索工作树；终端聚焦时查找 scrollback |
+| `Ctrl/Cmd+W` | 关闭当前文件 tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 文件 tab 环切换 |
+| `Ctrl/Cmd+S` | 保存当前可编辑面 |
+| `` Ctrl+` `` | 显示 / 隐藏终端面板 |
+| `Ctrl/Cmd+Shift+D` / `Ctrl/Cmd+Shift+E` | 终端向右 / 向下分屏 |
+| `Ctrl/Cmd+Shift+W` | 关闭焦点终端 pane |
+| `Ctrl/Cmd+Shift+V` | 切换 Markdown 预览 |
+| `Ctrl/Cmd+,` | 打开设置 |
+
+macOS 上 `Ctrl/Cmd` 表示 ⌘，其他平台按 `Ctrl`；两段式组合键以空格分隔。
 
 ## 文档
 
-- [架构](architecture.md)：窗口与状态模型、内部包、后端抽象、加载线程。
-- [会话恢复](session.md)：保存内容、恢复时序、失败策略、分阶段计划。
-- [界面](ui.md)：布局、设计语言、组件与状态语法、可访问性。
-- [功能](features.md)：各工作面的行为与边界。
-- [质量](quality.md)：规格、自动化与真机三道门禁。
-- [路线图](roadmap.md)：定位、里程碑、当前差距与非目标。
+| 文档 | 内容 |
+|---|---|
+| [architecture.md](architecture.md) | 进程与包结构、窗口与状态、后端、数据流 |
+| [modules.md](modules.md) | 分层、模块归属与依赖门禁 |
+| [features.md](features.md) | 各工作面的行为与边界 |
+| [ui.md](ui.md) | 布局、设计语言、组件与可访问性 |
+| [session.md](session.md) | `session.json` 的 schema、恢复与失败策略 |
+| [quality.md](quality.md) | 测试与 CI、界面证据、缺陷分级 |
+| [roadmap.md](roadmap.md) | 定位、现状、近期方向与非目标 |
+
+## 参与贡献
+
+开发与提交要求见 [CONTRIBUTING.md](../../CONTRIBUTING.md)；安全问题按
+[SECURITY.md](../../SECURITY.md) 私下报告；许可与第三方声明见
+[LEGAL.md](../../LEGAL.md)。

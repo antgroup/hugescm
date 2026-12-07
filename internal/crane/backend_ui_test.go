@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antgroup/hugescm/internal/crane/term"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -87,8 +88,25 @@ func TestDumpSyncReadout(t *testing.T) {
 }
 
 // writeShot is the dump lane's one shutter.
+// shotsEnabled reports whether the tests write PNG evidence. Captures
+// are opt-in (CRANE_SHOTS=1), so a run leaves only the frames of the
+// batch under test in bin/crane, not the whole tree.
+func shotsEnabled() bool { return os.Getenv("CRANE_SHOTS") != "" }
+
+// settleShot lands the frame's animations before the capture: the
+// tester's clock stands still between Advance calls, so without this a
+// theme flip would leave the PNG on a transition's first frame.
+func settleShot(tr *ui.Tester) {
+	tr.Advance(500 * time.Millisecond)
+	tr.Frame()
+}
+
 func writeShot(t *testing.T, path string, tr *ui.Tester) {
 	t.Helper()
+	if !shotsEnabled() {
+		return
+	}
+	settleShot(tr)
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +126,7 @@ func TestPtySpawnSeedsWinsize(t *testing.T) {
 	if err := app.openTab(dir); err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	tv := &TermView{}
+	tv := &term.View{}
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/bash"

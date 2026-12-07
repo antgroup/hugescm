@@ -102,7 +102,7 @@ func kittyCursorMoveImage(v uint8) uint8 {
 	if v == 1 {
 		return cursorDoNotMove
 	}
-	return cursorRightOfImage
+	return cursorKittyAdvance
 }
 
 // kittyAction letter mapping.
@@ -275,11 +275,11 @@ type kittyResponse struct {
 	virtualPlace bool
 	// zIndex is the placement's z= (transmit-family reading).
 	zIndex int32
-	// zIndex: the placement z= (transmit-family reading).
-	placement kittyVirtualPlacement
+	// columns/rows are the direct placement's c=/r= cell dims; placement is the virtual metadata.
+	columns, rows uint32
+	placement     kittyVirtualPlacement
 }
 
-// placement: resolved virtual-placement metadata when virtualPlace.
 func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 	if len(buf) == 0 || buf[0] != 'G' {
 		return kittyResponse{}, false
@@ -395,6 +395,8 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			cursorMove:  kittyCursorMoveImage(cmd.cursorMove),
 			imageID:     id,
 			zIndex:      cmd.zIndex,
+			columns:     cmd.columns,
+			rows:        cmd.rows,
 		}, true
 	case kittyPut:
 		// a=p: place stored or fresh pixels; placeKitty does the store/place.
@@ -432,6 +434,8 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			imageID:      id,
 			imageNumber:  cmd.imageNumber,
 			zIndex:       cmd.zIndex,
+			columns:      cmd.columns,
+			rows:         cmd.rows,
 			placement:    kittyPlacementFromCmd(&cmd, id),
 		}, true
 	case kittyQuery:

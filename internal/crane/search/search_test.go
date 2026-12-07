@@ -101,24 +101,223 @@ func TestSearchWithRipgrep(t *testing.T) {
 	}
 }
 
+func TestSearchMatchOptions(t *testing.T) {
+	if _, ok := resolve(); !ok {
+		t.Skip("ripgrep unavailable")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, dir, "a.txt", "Alpha alpha ALPHA\nalpha1 alpha_ (alpha)\n")
+	matches := func(m MatchOptions, query string) (int, error) {
+		t.Helper()
+		hits, _, err := SearchWith(context.Background(), dir, query, Options{Max: 100, Match: m})
+		if err != nil {
+			return 0, err
+		}
+		n := 0
+		for _, h := range hits {
+			n += len(h.Submatches)
+		}
+		return n, nil
+	}
+	cases := []struct {
+		name   string
+		query  string
+		m      MatchOptions
+		want   int
+		wantOK bool
+	}{
+		{"smart case lowers", "alpha", MatchOptions{}, 6, true},
+		{"forced case", "alpha", MatchOptions{CaseSensitive: true}, 4, true},
+		{"whole word", "alpha", MatchOptions{WholeWord: true}, 4, true},
+		{"regex", `alph[a]`, MatchOptions{Regex: true}, 6, true},
+		{"regex anchored", `alpha$`, MatchOptions{Regex: true}, 1, true},
+		{"invalid regex", `alpha(`, MatchOptions{Regex: true}, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := matches(tc.m, tc.query)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("err = %v, want ok %v", err, tc.wantOK)
+			}
+			if err == nil && got != tc.want {
+				t.Errorf("matches = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSearchReplaceAgree pins the replace's consistency: for every
+// grammar combination, the replacements equal the matches the search
+// reported on the same bytes.
+func TestSearchReplaceAgree(t *testing.T) {
+	if _, ok := resolve(); !ok {
+		t.Skip("ripgrep unavailable")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "Alpha alpha alpha1\nalpha_ (alpha) alpha\n"
+	writeFixture(t, dir, "a.txt", body)
+	cases := []struct {
+		name  string
+		query string
+		m     MatchOptions
+	}{
+		{"literal", "alpha", MatchOptions{}},
+		{"case", "alpha", MatchOptions{CaseSensitive: true}},
+		{"whole word", "alpha", MatchOptions{WholeWord: true}},
+		{"case and word", "alpha", MatchOptions{CaseSensitive: true, WholeWord: true}},
+		{"regex", `al\w+`, MatchOptions{Regex: true}},
+		{"regex word", `al\w+`, MatchOptions{Regex: true, WholeWord: true}},
+		{"regex class", `[a]lpha`, MatchOptions{Regex: true}},
+		{"regex escape", `\x41lpha`, MatchOptions{Regex: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hits, _, err := SearchWith(context.Background(), dir, tc.query, Options{Max: 100, Match: tc.m})
+			if err != nil {
+				t.Fatalf("search: %v", err)
+			}
+			want := 0
+			for _, h := range hits {
+				want += len(h.Submatches)
+			}
+			repl, err := NewReplacer(tc.query, "Z", tc.m)
+			if err != nil {
+				t.Fatalf("replacer: %v", err)
+			}
+			_, n := repl.Replace([]byte(body))
+			if n != want {
+				t.Errorf("replace rewrote %d, search reported %d", n, want)
+			}
+		})
+	}
+}
+
+func TestSearchWithGlobs(t *testing.T) {
+	if _, ok := resolve(); !ok {
+		t.Skip("ripgrep unavailable")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, dir, "a.go", "alpha\n")
+	writeFixture(t, dir, "b.md", "alpha\n")
+	writeFixture(t, dir, "sub/c.go", "alpha\n")
+
+	paths := func(opt Options) []string {
+		t.Helper()
+		hits, _, err := SearchWith(context.Background(), dir, "alpha", opt)
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		var out []string
+		for _, h := range hits {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	if got := paths(Options{Include: "*.go"}); len(got) != 2 || got[0] != "a.go" || got[1] != "sub/c.go" {
+		t.Errorf("include *.go = %v", got)
+	}
+	if got := paths(Options{Include: "*.go", Exclude: "sub/**"}); len(got) != 1 || got[0] != "a.go" {
+		t.Errorf("include *.go, exclude sub = %v", got)
+	}
+	if got := paths(Options{Include: "sub/"}); len(got) != 1 || got[0] != "sub/c.go" {
+		t.Errorf("include folder = %v", got)
+	}
+	if got := paths(Options{Exclude: "*.md"}); len(got) != 2 {
+		t.Errorf("exclude *.md = %v", got)
+	}
+}
+
+func TestParseGlobs(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"*.go", []string{"*.go"}},
+		{" *.go , *.md ", []string{"*.go", "*.md"}},
+		{"src/", []string{"src/**"}},
+		{"{a,b}.go", []string{"{a,b}.go"}},
+		{"[a,b].go, x", []string{"[a,b].go", "x"}},
+		{`a\,b, c`, []string{`a\,b`, "c"}},
+		{"a,,b,", []string{"a", "b"}},
+	}
+	for _, tc := range cases {
+		got := ParseGlobs(tc.in)
+		if len(got) != len(tc.want) {
+			t.Errorf("ParseGlobs(%q) = %v, want %v", tc.in, got, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("ParseGlobs(%q)[%d] = %q, want %q", tc.in, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+func TestReplaceAt(t *testing.T) {
+	r, err := NewReplacer("alpha", "Beta", MatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := []byte("alpha one Alpha two\n")
+	out, n, ok := r.ReplaceAt(content, 0)
+	if !ok || n != 1 || string(out) != "Beta one Alpha two\n" {
+		t.Errorf("ReplaceAt(0) = %q (%d, %v)", out, n, ok)
+	}
+	// The second match starts at 10; the case-insensitive rule sees it.
+	out, n, ok = r.ReplaceAt(content, 10)
+	if !ok || n != 1 || string(out) != "alpha one Beta two\n" {
+		t.Errorf("ReplaceAt(10) = %q (%d, %v)", out, n, ok)
+	}
+	// A stale offset that no longer starts a match is refused.
+	if _, _, ok := r.ReplaceAt([]byte("xxxx\n"), 0); ok {
+		t.Error("a stale offset replaced text")
+	}
+	if _, _, ok := r.ReplaceAt(content, len(content)+1); ok {
+		t.Error("an out-of-range offset replaced text")
+	}
+}
+
 func TestReplacer(t *testing.T) {
 	cases := []struct {
 		name        string
 		query, repl string
+		m           MatchOptions
 		in          string
 		out         string
 		n           int
 	}{
-		{"sensitive", "Alpha", "Beta", "Alpha alpha\n", "Beta alpha\n", 1},
-		{"smart case insensitive", "alpha", "Beta", "Alpha alpha\n", "Beta Beta\n", 2},
-		{"literal dollars", "cost", "$1", "cost cost\n", "$1 $1\n", 2},
-		{"empty query", "", "x", "unchanged\n", "unchanged\n", 0},
-		{"deletion", "alpha ", "", "alpha beta\n", "beta\n", 1},
-		{"unicode case", "ä", "o", "Ä ä\n", "o o\n", 2},
+		{"sensitive", "Alpha", "Beta", MatchOptions{}, "Alpha alpha\n", "Beta alpha\n", 1},
+		{"smart case insensitive", "alpha", "Beta", MatchOptions{}, "Alpha alpha\n", "Beta Beta\n", 2},
+		{"forced sensitive", "alpha", "Beta", MatchOptions{CaseSensitive: true}, "Alpha alpha\n", "Alpha Beta\n", 1},
+		{"literal dollars", "cost", "$1", MatchOptions{}, "cost cost\n", "$1 $1\n", 2},
+		{"empty query", "", "x", MatchOptions{}, "unchanged\n", "unchanged\n", 0},
+		{"deletion", "alpha ", "", MatchOptions{}, "alpha beta\n", "beta\n", 1},
+		{"unicode case", "ä", "o", MatchOptions{}, "Ä ä\n", "o o\n", 2},
+		{"whole word skips glued", "alpha", "X", MatchOptions{WholeWord: true}, "alpha alpha1 alpha_ (alpha)\n", "X alpha1 alpha_ (X)\n", 2},
+		{"whole word punctuation edge needs space", "a-", "X", MatchOptions{WholeWord: true}, "a-b c-a-d\n", "a-b c-a-d\n", 0},
+		{"whole word punctuation holds", "c++", "X", MatchOptions{WholeWord: true}, "use c++ here\n", "use X here\n", 1},
+		{"regex alternation", "al(pha|to)", "X", MatchOptions{Regex: true}, "alpha alto delta\n", "X X delta\n", 2},
+		{"regex keeps literal dollars", `a\d+`, "$1", MatchOptions{Regex: true}, "a1 a22\n", "$1 $1\n", 2},
+		{"regex whole word", `\d+`, "N", MatchOptions{Regex: true, WholeWord: true}, "x1 22 y\n", "x1 N y\n", 1},
+		{"regex smart case", `al.ha`, "X", MatchOptions{Regex: true}, "alpha ALPHA\n", "X X\n", 2},
+		{"regex escape reads as its literal", `\x41lpha`, "X", MatchOptions{Regex: true}, "alpha Alpha\n", "alpha X\n", 1},
+		{"regex assertion is not a literal", `\Bfoo`, "X", MatchOptions{Regex: true}, "afoo AFoo\n", "aX AX\n", 2},
+		{"regex forced sensitive", `al.ha`, "X", MatchOptions{Regex: true, CaseSensitive: true}, "alpha ALPHA\n", "X ALPHA\n", 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r, err := NewReplacer(tc.query, tc.repl)
+			r, err := NewReplacer(tc.query, tc.repl, tc.m)
 			if err != nil {
 				t.Fatal(err)
 			}

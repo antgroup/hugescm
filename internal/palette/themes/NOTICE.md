@@ -13,7 +13,7 @@ palettes are MIT-licensed; the values are transcribed, not vendored code.
 | `solarized-dark.toml`, `solarized-light.toml` | [Solarized](https://github.com/altercation/solarized) | MIT |
 | `tokyo-night.toml` | [Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme) | MIT |
 | `default.toml` | VS Code's default terminal palette (MIT) with HugeSCM adjustments | MIT |
-| `rex-light.toml` | HugeSCM project palette | Apache-2.0 |
+| `rex-light.toml` | First-party HugeSCM palette (carried from the author's GoRex) | Apache-2.0 |
 | `zeta-dark.toml`, `zeta-light.toml` | HugeSCM project palettes | Apache-2.0 |
 
 The MIT copyright notices are reproduced in the repository's top-level

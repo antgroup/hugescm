@@ -152,10 +152,20 @@ func parseOut(out string) section {
 			cur = newObj
 			continue
 		}
-		if len(fields) == 3 && fields[1] == ":" {
-			if cur != nil {
-				cur[firstField] = lastField
+		// Parse "key : value" lines. value may contain spaces, so we use the
+		// raw line and split on the first " : " separator instead of relying
+		// on Fields tokens. This handles entries such as PAC URLs with
+		// spaces or descriptions.
+		if len(fields) >= 3 && fields[1] == ":" {
+			if cur == nil {
+				continue
 			}
+			if _, after, ok := strings.Cut(line, " : "); ok {
+				value := strings.TrimSpace(after)
+				cur[firstField] = value
+				continue
+			}
+			cur[firstField] = lastField
 		}
 	}
 	return cur

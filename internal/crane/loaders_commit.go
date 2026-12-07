@@ -6,6 +6,7 @@ package crane
 import (
 	"strings"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/diff"
 )
 
@@ -110,7 +111,7 @@ func (t *workspaceTab) loadCommitPatch() {
 	var oldSize int64
 	if parent != "" {
 		var err error
-		if oldC, oldMiss, oldBin, oldTr, oldSize, err = b.ReadBlobAt(ctx, parent, path, maxReaderBytes); err != nil {
+		if oldC, oldMiss, oldBin, oldTr, oldSize, err = b.ReadBlobAt(ctx, parent, path, git.MaxReaderBytes); err != nil {
 			t.mu.Lock()
 			t.commitPatchBusy = ""
 			t.mu.Unlock()
@@ -120,7 +121,7 @@ func (t *workspaceTab) loadCommitPatch() {
 	} else {
 		oldMiss = true
 	}
-	newC, newMiss, newBin, newTr, newSize, err := b.ReadBlobAt(ctx, hash, path, maxReaderBytes)
+	newC, newMiss, newBin, newTr, newSize, err := b.ReadBlobAt(ctx, hash, path, git.MaxReaderBytes)
 	if err != nil {
 		t.mu.Lock()
 		t.commitPatchBusy = ""

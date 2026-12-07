@@ -44,6 +44,22 @@ func TestFragments2(t *testing.T) {
 	}
 }
 
+func TestFileModeJSONUnmarshalBounds(t *testing.T) {
+	for _, bad := range []string{`"-1"`, `"-100644"`, `"77777777777"`} {
+		var got FileMode
+		if err := json.Unmarshal([]byte(bad), &got); err == nil {
+			t.Errorf("mode %s was accepted as %v, want a parse error", bad, got)
+		}
+	}
+	var got FileMode
+	if err := json.Unmarshal([]byte(`"100755"`), &got); err != nil {
+		t.Fatalf("unmarshal valid mode: %v", err)
+	}
+	if got != Executable {
+		t.Errorf("unmarshal valid mode = %v, want %v", got, Executable)
+	}
+}
+
 func TestFileModeJSON(t *testing.T) {
 	type J struct {
 		A FileMode `json:"a"`

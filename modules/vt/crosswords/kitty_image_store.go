@@ -175,13 +175,34 @@ func (t *Crosswords) placeKitty(rsp kittyResponse) {
 	}
 	// Direct placement at the cursor: fresh pixels were stored above; without payload re-place the previously-stored image. The z= rides the same layer table the virtual path renders from.
 	if rsp.graphicData != nil {
-		t.placeInlineImageLayer(*rsp.graphicData, rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
+		t.placeInlineImageLayer(t.placementGD(*rsp.graphicData, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
 		return
 	}
 	t.ensureKittyStores()
 	if gd, ok := t.kittyImages[rsp.imageID]; ok {
-		t.placeInlineImageLayer(gd, rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
+		t.placeInlineImageLayer(t.placementGD(gd, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
 	}
+}
+
+// placementGD folds the placement's c=/r= into a copy; the store stays bare and an omitted side derives from the source aspect.
+func (t *Crosswords) placementGD(gd graphics.GraphicData, cols, rows uint32) graphics.GraphicData {
+	if cols == 0 && rows == 0 {
+		return gd
+	}
+	cellKind := func(n uint32) graphics.ResizeKind {
+		if n == 0 {
+			return graphics.ResizeAuto
+		}
+		return graphics.ResizeCells
+	}
+	gd.Resize = &graphics.ResizeCommand{
+		Width:  graphics.ResizeParameter{Kind: cellKind(cols), N: cols},
+		Height: graphics.ResizeParameter{Kind: cellKind(rows), N: rows},
+	}
+	// a stale display size (a re-place of a previously-placed image) must not
+	// shadow the fresh resolution
+	gd.DisplayWidth, gd.DisplayHeight = nil, nil
+	return gd
 }
 
 // resolveVirtualPlacement resolves the placement a placeholder run refers to: non-zero ids match exactly; a 0/omitted id (clients omit it routinely) may resolve any virtual placement of the image — (image_id, 0) first, then the lowest id (deterministic, not hash order).

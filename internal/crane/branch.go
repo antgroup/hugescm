@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 )
 
 // placeholderBranch tells Branch()'s sentinels from a real local branch:
@@ -64,9 +67,9 @@ func (t *workspaceTab) loadBranches() {
 			t.repoErr("branches", perr)
 		}
 		sort.Strings(plain)
-		names = make([]branchTip, 0, len(plain))
+		names = make([]git.BranchTip, 0, len(plain))
 		for _, n := range plain {
-			names = append(names, branchTip{Name: n})
+			names = append(names, git.BranchTip{Name: n})
 		}
 	}
 	// Sort recent-first with name-ordered ties.
@@ -161,7 +164,7 @@ func (t *workspaceTab) checkoutBranch(name string) {
 	if berr != nil {
 		branch = name
 	}
-	app.toastDesc("success", fmt.Sprintf("Switched to %s", name), branch)
+	app.toastDesc("success", i18n.Sprintf("Switched to %s", name), branch)
 }
 
 // createBranch cuts the branch at HEAD, switches and refreshes.
@@ -181,7 +184,7 @@ func (t *workspaceTab) createBranch(name string) {
 	}
 	t.refreshAll()
 	t.refreshBranch()
-	app.toast("success", fmt.Sprintf("Switched to new branch %s", name))
+	app.toast("success", i18n.Sprintf("Switched to new branch %s", name))
 }
 
 // stashAndSwitch stashes the working set, then switches.

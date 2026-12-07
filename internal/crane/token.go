@@ -4,11 +4,11 @@ package crane
 
 import (
 	"math"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/bubble"
+	"github.com/antgroup/hugescm/internal/crane/chrome"
 	tok "github.com/antgroup/hugescm/internal/crane/tokens"
 )
 
@@ -117,26 +117,7 @@ func oklchColor(c bubble.OKColor) ui.Color {
 
 // oklchFromColor converts an sRGB color to OKLCH.
 func oklchFromColor(c ui.Color) bubble.OKColor {
-	lin := func(v uint8) float64 {
-		s := float64(v) / 255
-		if s <= 0.04045 {
-			return s / 12.92
-		}
-		return math.Pow((s+0.055)/1.055, 2.4)
-	}
-	r, g, b := lin(c.R), lin(c.G), lin(c.B)
-	l := 0.4122214708*r + 0.5363325363*g + 0.0514459929*b
-	m := 0.2119034982*r + 0.6806995451*g + 0.1073969566*b
-	s := 0.0883024619*r + 0.2817188376*g + 0.6299787005*b
-	l_, m_, s_ := math.Cbrt(l), math.Cbrt(m), math.Cbrt(s)
-	L := 0.2104542553*l_ + 0.7936177850*m_ - 0.0040720468*s_
-	a := 1.9779984951*l_ - 2.4285922050*m_ + 0.4505937099*s_
-	bb := 0.0259040371*l_ + 0.7827717662*m_ - 0.8086757660*s_
-	h := math.Atan2(bb, a) * 180 / math.Pi
-	if h < 0 {
-		h += 360
-	}
-	return bubble.OKColor{L: L, C: math.Sqrt(a*a + bb*bb), H: h}
+	return bubble.OKColorFromRGB(c.R, c.G, c.B)
 }
 
 // doctorFamilySlots returns the doctor map's five family hues.
@@ -181,7 +162,7 @@ func doctorBubbleTheme(dark bool) bubble.Theme {
 
 // stripRowHeight is the title strip's row height.
 func stripRowHeight(sz metrics, barH float32) float32 {
-	return max(sz.Strip, barH-sz.HairlineW)
+	return chrome.StripRowHeight(sz, barH)
 }
 
 // metrics is the size sheet, in logical pixels (an alias for tokens.Metrics).
@@ -333,11 +314,6 @@ func putTheme(th *ui.Theme, tk theme) {
 
 // scrimInk is the float backdrop's wash.
 var scrimInk = ui.RGBA(5, 7, 9, 0.46)
-
-// the motion tokens
-// segThumbAnim slides a segmented control's thumb between its seats:
-// quick enough to feel direct, eased so the arrival does not snap.
-var segThumbAnim = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
 
 // intentReveal shows a secondary control only on hover or focus. The
 // hidden control still takes input: a verb that ignores input can never

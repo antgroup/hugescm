@@ -5,6 +5,8 @@ package crane
 import (
 	"strings"
 
+	"github.com/antgroup/hugescm/internal/crane/term"
+	"github.com/antgroup/hugescm/internal/palette"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -79,14 +81,6 @@ func uiFontOptions(monoOnly bool) []string {
 	return out
 }
 
-// systemWord maps the select label back to the empty config value.
-func systemWord(family string) string {
-	if family == "System default" {
-		return ""
-	}
-	return family
-}
-
 // terminalThemeName resolves the terminal theme name.
 func (a *App) terminalThemeName() string {
 	a.mu.Lock()
@@ -105,9 +99,9 @@ func (a *App) terminalThemeName() string {
 }
 
 // terminalPreviewTheme returns the theme a settings row previews.
-func (a *App) terminalPreviewTheme(name string) terminalTheme {
+func (a *App) terminalPreviewTheme(name string) palette.Theme {
 	if name == "default" {
 		name = a.terminalThemeName()
 	}
-	return ThemeByName(name)
+	return term.ThemeByName(name)
 }

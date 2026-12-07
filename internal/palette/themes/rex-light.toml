@@ -1,7 +1,7 @@
-# Rex Light, a light terminal palette ported verbatim from GoRex
-# (soft ink on paper). The 8-digit background carries the card fill alpha:
-# default-bg paint is skipped when the alpha is below 1, and the card owns
-# the focused/unfocused alpha flip.
+# Rex Light, a first-party light terminal palette carried over from the
+# author's GoRex project (soft ink on paper). The 8-digit background
+# carries the card fill alpha: default-bg paint is skipped when the alpha
+# is below 1, and the card owns the focused/unfocused alpha flip.
 label        = "Rex Light"
 background   = "#ffffffa8"   # rgba(255, 255, 255, 0.66) — the GoRex unfocused card
 foreground   = "#2a2d31"

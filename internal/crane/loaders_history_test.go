@@ -9,19 +9,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
 )
 
 // pagedHistoryBackend serves Commits from a fixed row set, honoring the
 // query the way both real backends do.
 type pagedHistoryBackend struct {
-	repoBackend
-	rows []commitRow
+	git.RepoBackend
+	rows []git.CommitRow
 }
 
-func (b *pagedHistoryBackend) Commits(ctx context.Context, q commitQuery) ([]commitRow, error) {
+func (b *pagedHistoryBackend) Commits(ctx context.Context, q git.CommitQuery) ([]git.CommitRow, error) {
 	needle := strings.ToLower(strings.TrimSpace(q.Text))
 	skip := max(q.Skip, 0)
-	var out []commitRow
+	var out []git.CommitRow
 	for _, row := range b.rows {
 		if !strings.Contains(strings.ToLower(row.Message), needle) {
 			continue
@@ -40,15 +42,15 @@ func (b *pagedHistoryBackend) Commits(ctx context.Context, q commitQuery) ([]com
 
 func (b *pagedHistoryBackend) Branch(ctx context.Context) (string, error) { return "main", nil }
 
-func (b *pagedHistoryBackend) RefDecorations(ctx context.Context) (map[string][]string, error) {
+func (b *pagedHistoryBackend) RefDecorations(ctx context.Context) (map[string][]git.Ref, error) {
 	return nil, nil
 }
 
 func TestHistoryPagesAndSearches(t *testing.T) {
-	rows := make([]commitRow, 450)
+	rows := make([]git.CommitRow, 450)
 	for i := range rows {
 		n := len(rows) - 1 - i // newest first, as the backends answer
-		rows[i] = commitRow{
+		rows[i] = git.CommitRow{
 			Hash:    fmt.Sprintf("%040d", n),
 			Message: fmt.Sprintf("commit %03d", n),
 			When:    time.Unix(int64(n), 0),

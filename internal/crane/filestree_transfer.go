@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
@@ -45,7 +46,7 @@ func (a *App) copyFiles(paths []string, cut bool) {
 	}
 	raw, err := json.Marshal(fileTransfer{Root: root, Paths: append([]string(nil), paths...), Cut: cut})
 	if err != nil {
-		a.toast("error", "Copy: "+err.Error())
+		a.toast("error", i18n.Sprintf("Copy: %s", err.Error()))
 		return
 	}
 	text := make([]string, len(paths))
@@ -58,11 +59,15 @@ func (a *App) copyFiles(paths []string, cut bool) {
 		transfer.Bytes(transfer.Text, []byte(strings.Join(text, "\n"))),
 		transfer.Bytes(transferFilesFormat, raw),
 	))); err != nil {
-		a.toast("error", "Copy: "+err.Error())
+		a.toast("error", i18n.Sprintf("Copy: %s", err.Error()))
 		return
 	}
 	if cut {
-		a.toast("info", "Cut "+strings.Join(paths, ", "))
+		if len(paths) == 1 {
+			a.toast("info", i18n.Sprintf("Cut %s", paths[0]))
+		} else {
+			a.toast("info", i18n.Sprintf("Cut %d items", len(paths)))
+		}
 	}
 }
 

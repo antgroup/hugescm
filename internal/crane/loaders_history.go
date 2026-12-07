@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"slices"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
 )
 
 // historyPageSize is one page of the History list.
@@ -52,24 +54,24 @@ func (t *workspaceTab) reloadHistory(query string) {
 	// Ref chips and (for a search) the tip are independent of the page;
 	// ask for all three at once so a search waits for one walk, not three.
 	var wg sync.WaitGroup
-	var refs map[string][]string
+	var refs map[string][]git.Ref
 	var refErr error
 	wg.Go(func() {
 		ctx, cancel := t.readCtx()
 		defer cancel()
 		refs, refErr = b.RefDecorations(ctx)
 	})
-	var tipRows []commitRow
+	var tipRows []git.CommitRow
 	var tipErr error
 	if query != "" {
 		wg.Go(func() {
 			ctx, cancel := t.readCtx()
 			defer cancel()
-			tipRows, tipErr = b.Commits(ctx, commitQuery{Limit: 1})
+			tipRows, tipErr = b.Commits(ctx, git.CommitQuery{Limit: 1})
 		})
 	}
 	ctx, cancel := t.readCtx()
-	rows, err := b.Commits(ctx, commitQuery{Limit: historyPageSize, Text: query})
+	rows, err := b.Commits(ctx, git.CommitQuery{Limit: historyPageSize, Text: query})
 	cancel()
 	wg.Wait()
 	if err != nil {
@@ -135,7 +137,7 @@ func (t *workspaceTab) loadHistoryPage() {
 	t.mu.Unlock()
 
 	ctx, cancel := t.readCtx()
-	rows, err := b.Commits(ctx, commitQuery{Limit: historyPageSize, Skip: skip, Text: q})
+	rows, err := b.Commits(ctx, git.CommitQuery{Limit: historyPageSize, Skip: skip, Text: q})
 	cancel()
 	t.mu.Lock()
 	if t.historyGen != gen {
@@ -171,9 +173,9 @@ func (t *workspaceTab) historyPageNow() (busy, end bool) {
 }
 
 // tipRow reads HEAD's commit, whatever the filter shows.
-func (t *workspaceTab) tipRow() (commitRow, bool) {
+func (t *workspaceTab) tipRow() (git.CommitRow, bool) {
 	if t == nil {
-		return commitRow{}, false
+		return git.CommitRow{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -194,11 +196,11 @@ type graphRow struct {
 // graphData keeps the layout and its commits one consistent pair.
 type graphData struct {
 	g []graphRow
-	c []commitRow
+	c []git.CommitRow
 }
 
 // layoutGraph assigns each commit a gitk-style lane, recycling dead slots.
-func layoutGraph(rows []commitRow) []graphRow {
+func layoutGraph(rows []git.CommitRow) []graphRow {
 	g := make([]graphRow, len(rows))
 	var active []string
 	var free []int
@@ -307,7 +309,7 @@ func layoutGraph(rows []commitRow) []graphRow {
 }
 
 // commitsSnapshot hands the pane the landed rows.
-func (t *workspaceTab) commitsSnapshot() []commitRow {
+func (t *workspaceTab) commitsSnapshot() []git.CommitRow {
 	if t == nil {
 		return nil
 	}
@@ -318,7 +320,7 @@ func (t *workspaceTab) commitsSnapshot() []commitRow {
 
 // graphSnapshot hands the Graph face its rows and their lane layout in
 // one look, so a page landing between two reads cannot pair them wrong.
-func (t *workspaceTab) graphSnapshot() (rows []commitRow, g []graphRow) {
+func (t *workspaceTab) graphSnapshot() (rows []git.CommitRow, g []graphRow) {
 	if t == nil {
 		return nil, nil
 	}

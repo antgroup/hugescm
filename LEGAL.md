@@ -91,11 +91,25 @@ reproduced under FluentUI above applies to every entry marked MIT.
 
 ### Hugeicons
 
-- Files: `cmd/crane/icons/*.svg`
+- Files: `internal/crane/chrome/icons/*.svg`, `packaging/crane.svg`,
+  and the Hugeicons entries under `internal/crane/chrome/persona/*.svg`
 - License: MIT
 - Copyright (c) 2025 Hugeicons
 - Source: https://github.com/hugeicons/hugeicons
-- Local license: `cmd/crane/icons/LICENSE.md`
+- Local license: `internal/crane/chrome/icons/LICENSE.md` and
+  `internal/crane/chrome/persona/LICENSE-hugeicons.md`
+
+### Simple Icons brand marks
+
+- Files: `internal/crane/chrome/persona/*.svg` (brand glyphs such as the
+  Claude, Codex, Gemini and Copilot marks)
+- License: CC0 1.0 for the glyph artwork
+- Source: https://simpleicons.org
+- Local license: `internal/crane/chrome/persona/LICENSE-simpleicons.md`
+- Trademarks: the marks are the property of their respective owners and
+  are shipped only to identify the program running in a terminal pane;
+  they do not imply affiliation or endorsement. `PROVENANCE.md` in that
+  directory records the asset lineage.
 
 ### Terminal themes
 
@@ -103,6 +117,20 @@ reproduced under FluentUI above applies to every entry marked MIT.
 - Licenses: MIT for the Catppuccin, Dracula, Gruvbox, Nord, Atom One,
   Solarized and Tokyo Night palettes; Apache-2.0 for the HugeSCM palettes.
 - Per-file sources: `internal/palette/themes/NOTICE.md`
+
+### containerd-derived helpers
+
+- Files: `modules/strengthen/path_unix.go`,
+  `modules/strengthen/path_windows.go`,
+  `modules/strengthen/formatsize.go`
+- License: Apache-2.0
+- Copyright The containerd Authors
+- Source: https://github.com/containerd/containerd
+- Local notice: each file's header reproduces the copyright and license.
+
+`modules/strengthen/rid.go` credits `https://github.com/zincium/zinc`;
+its upstream license should be confirmed before the community sync (see
+`modules/strengthen/PROVENANCE.md`).
 
 ### Other bundled modules
 

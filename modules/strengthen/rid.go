@@ -1,6 +1,7 @@
-package strengthen
+// Copyright ©️ Ant Group. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
 
-// Thanks: https://github.com/zincium/zinc/blob/mainline/modules/shadow/rid.go
+package strengthen
 
 import (
 	"crypto/rand"

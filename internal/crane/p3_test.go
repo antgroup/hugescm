@@ -76,27 +76,25 @@ func TestPreviewFollowsRelativeLinksIntoFileTabs(t *testing.T) {
 	wt.openFiles = []fileTab{{kind: filePreview, path: "README.md"}}
 	wt.activeFile = 0
 
-	// A fragment rides the link but not the path, and markdown opens the
-	// source+preview pair with the source active.
+	// A fragment rides the link but not the path; a markdown target opens
+	// its source tab alone (the preview stays the user's choice).
 	app.mdLink("other.md#section")
 	if ft := wt.activeFileTab(); ft == nil || ft.kind != fileCode || ft.path != "other.md" {
 		t.Fatalf("markdown link landed on %+v, want the other.md source tab", ft)
 	}
 	previews := 0
-	previewAt := -1
 	for i := range wt.openFiles {
 		if wt.openFiles[i].kind == filePreview && wt.openFiles[i].path == "other.md" {
 			previews++
-			previewAt = i
 		}
 	}
-	if previews != 1 {
-		t.Errorf("the markdown target got %d preview tabs, want 1", previews)
+	if previews != 0 {
+		t.Errorf("the markdown target opened %d preview tabs, want none", previews)
 	}
 
 	// A non-markdown target opens a code tab, resolved against the preview
 	// that owns the link.
-	wt.activeFile = previewAt
+	wt.activeFile = 0
 	app.mdLink("a.txt")
 	if ft := wt.activeFileTab(); ft == nil || ft.kind != fileCode || ft.path != "a.txt" {
 		t.Fatalf("file link landed on %+v, want the a.txt code tab", ft)

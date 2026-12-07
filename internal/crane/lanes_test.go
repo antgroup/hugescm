@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -145,7 +146,7 @@ func TestAmendUndoFlow(t *testing.T) {
 	if !strings.Contains(worktree, "M  hello.txt") {
 		t.Fatalf("the undone change did not come back staged: %q", worktree)
 	}
-	if !tr.HasText("1 of 1 selected") {
+	if !tr.HasText("1 of 1 staged") {
 		t.Errorf("the summary did not follow the restored index: %v", tr.Texts())
 	}
 	if app.tab().amendingNow() {
@@ -225,8 +226,10 @@ func TestStashFlow(t *testing.T) {
 	if worktree := gitRun(t, dir, "status", "--porcelain"); worktree != "" {
 		t.Fatalf("the tree did not clean after the stash: %q", worktree)
 	}
-	if !tr.HasText("0 of 0 selected") {
-		t.Errorf("the summary did not follow the emptied set: %v", tr.Texts())
+	// The emptied set drops the foot note entirely: the list's own
+	// "No changes" says the same thing.
+	if _, ok := tr.Find("0 of 0 staged"); ok {
+		t.Errorf("the emptied set kept a 0 of 0 foot: %v", tr.Texts())
 	}
 	// The header entry dies on an empty working set.
 	if _, ok := tr.Find("Stash all changes"); ok {
@@ -288,7 +291,9 @@ func TestStashFlow(t *testing.T) {
 		t.Fatalf("the stash list after the first pop: %q", order)
 	}
 
-	// Popping the picked stash empties the pane without a banner.
+	// Popping the picked stash empties the pick; the view then
+	// auto-reposes on the newest remaining stash (the list's tip), the
+	// way History and Graph converge on HEAD.
 	tr.RightClick("stash@{0}")
 	tr.Frame()
 	if err := tr.ChooseMenuItem("Pop"); err != nil {
@@ -298,8 +303,12 @@ func TestStashFlow(t *testing.T) {
 	if app.tab().selStash != -1 {
 		t.Fatalf("the pick survived its own stash: %d", app.tab().selStash)
 	}
-	if _, ok := tr.Find("No stash selected"); !ok {
-		t.Errorf("the pane did not answer its empty state: %v", tr.Texts())
+	if app.tab().pickedStash() != 0 {
+		t.Fatalf("the empty pick did not repose on the list's tip: %d", app.tab().pickedStash())
+	}
+	waitStashKey(t, tr, "stash@{0}")
+	if !tr.HasText("On main: last marker") {
+		t.Errorf("the pane did not follow the auto-reposed tip: %v", tr.Texts())
 	}
 	if tr.HasText("stash diff") {
 		t.Errorf("a stale stash banner stayed: %v", tr.Texts())
@@ -589,6 +598,7 @@ func TestTerminalSearch(t *testing.T) {
 	}
 	tv.SendText("printf 'needle here\\nfiller line\\nneedle again\\n'\r")
 	waitForTerm(t, tv, "needle here", 8*time.Second)
+	cols0, rows0 := tv.Surf.Dims()
 
 	// Open the bar and type; the debounce runs on the change hook.
 	if err := tr.Click("Search terminal bar"); err != nil {
@@ -597,6 +607,11 @@ func TestTerminalSearch(t *testing.T) {
 	pump(tr, 2)
 	if !tv.SearchOpenNow() {
 		t.Fatalf("the bar did not open")
+	}
+	// The find bar is a float: it must not take a layout row or resize
+	// the pty grid.
+	if cols1, rows1 := tv.Surf.Dims(); cols1 != cols0 || rows1 != rows0 {
+		t.Fatalf("the find float resized the pty: %dx%d -> %dx%d", cols0, rows0, cols1, rows1)
 	}
 	fi, ok := tr.Find("Terminal search text")
 	if !ok {
@@ -663,6 +678,42 @@ func TestTerminalSearch(t *testing.T) {
 	}
 	if _, ok := tr.Find("Terminal search text"); ok {
 		t.Errorf("the search input stayed after Esc: %v", tr.Texts())
+	}
+}
+
+// TestTerminalFindChord raises and lowers the find bar with the terminal's
+// chord while a pane owns the keyboard.
+func TestTerminalFindChord(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no shell on this machine")
+	}
+	resetAppState()
+	tr := ui.NewTester(app.view, 1100, 720)
+	tr.SetDark(true)
+	app.termOpen = true
+	app.termZoom = true
+	pump(tr, 10)
+	tv := app.ensureTermView()
+	if tv.Exited.Load() {
+		t.Skip("no shell")
+	}
+	t.Cleanup(func() { tv.Close() })
+
+	// The canvas takes the keyboard on a click, then the chord opens the
+	// same float the head's search button raises.
+	tr.ClickAt(120, 220)
+	pump(tr, 4)
+	tr.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	pump(tr, 4)
+	if !tv.SearchOpenNow() {
+		t.Fatalf("the find chord never raised the bar")
+	}
+	// The bar's input holds the keyboard now; the same chord lowers it
+	// instead of opening the worktree search behind it.
+	tr.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	pump(tr, 4)
+	if tv.SearchOpenNow() {
+		t.Errorf("the chord did not close the bar")
 	}
 }
 
@@ -1041,7 +1092,7 @@ func textCount(tr *ui.Tester, s string) int {
 
 // r4StashFixture lands the dump repo's stash card and returns the
 // tester with the per-file snapshot (two files: code.go, staged.go).
-func r4StashFixture(t *testing.T, dark bool) (*ui.Tester, []*stashFileDiff, ui.Rect) {
+func r4StashFixture(t *testing.T, dark bool) (*ui.Tester, []*git.StashFileDiff, ui.Rect) {
 	t.Helper()
 	tr := openStashCardProbe(t, dark)
 	files := app.tab().stashFilesSnapshot()
@@ -1056,12 +1107,12 @@ func r4StashFixture(t *testing.T, dark bool) (*ui.Tester, []*stashFileDiff, ui.R
 	return tr, files, card
 }
 
-// TestFixR4StashHeads pins D4: each diff block of the stash card opens
+// TestStashCardFileHeads pins D4: each diff block of the stash card opens
 // on a name head — the path spoken exactly once, the head's seat ABOVE
 // its block's first @@ row, the two blocks ordered (the second @@ row
 // whole below the first). Cross-theme: the head's voice rides both
 // appearances.
-func TestFixR4StashHeads(t *testing.T) {
+func TestStashCardFileHeads(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tr, files, card := r4StashFixture(t, dark)
 		t.Logf("dark=%v: card %s card w=%.0f", dark, pRect(card), card.W)
@@ -1115,11 +1166,11 @@ func TestFixR4StashHeads(t *testing.T) {
 	}
 }
 
-// TestFixR4StashUnified pins D1: the stash card's per-file viewers no
+// TestStashCardUnifiedLayout pins D1: the stash card's per-file viewers no
 // longer inherit the zero Layout's DiffSplit — the divider element and
 // the old text's a11y voice leave the paint (both appearances), and
 // every cached DiffState carries the pinned Unified word.
-func TestFixR4StashUnified(t *testing.T) {
+func TestStashCardUnifiedLayout(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tr, files, card := r4StashFixture(t, dark)
 		_ = card

@@ -35,6 +35,12 @@ func TestWatcherRefreshesTree(t *testing.T) {
 	if ix := tab.treeIndexNow(); ix == nil || !ix.Has("fresh.txt") {
 		t.Fatalf("the external file never reached the tree")
 	}
+	// The status reload rides the same debounced batch but lands on its
+	// own goroutine; poll rather than read the instant the tree rebuilds.
+	deadline = time.Now().Add(slowWait(10 * time.Second))
+	for time.Now().Before(deadline) && !hasPath(tab.unstagedSnapshot(), "fresh.txt") {
+		pump(tr, 2)
+	}
 	if !hasPath(tab.unstagedSnapshot(), "fresh.txt") {
 		t.Fatalf("the status never listed fresh.txt: %+v", tab.unstagedSnapshot())
 	}

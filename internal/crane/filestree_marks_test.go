@@ -8,17 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 )
 
 // TestTreeMarksProjection checks the letter fold and the directory dot.
 func TestTreeMarksProjection(t *testing.T) {
-	staged := []fileEntry{
+	staged := []git.FileEntry{
 		{Path: "src/a.go", Marks: "M "},
 		{Path: "src/new.go", Marks: "A "},
 		{Path: "conflict.txt", Marks: "UU"},
 	}
-	unstaged := []fileEntry{
+	unstaged := []git.FileEntry{
 		{Path: "src/a.go", Marks: " M"},
 		{Path: "conflict.txt", Marks: "UU"},
 		{Path: "notes.md", Marks: "??"},
@@ -55,8 +56,8 @@ func TestTreeMarksProjection(t *testing.T) {
 	}
 }
 
-// TestProbeFilesTreeMarks renders the decorated tree in both themes.
-func TestProbeFilesTreeMarks(t *testing.T) {
+// TestFilesTreeStatusMarks renders the decorated tree in both themes.
+func TestFilesTreeStatusMarks(t *testing.T) {
 	tr, tab, _, dir := openFilesFlow(t)
 	// One of each status: modified, staged-added, deleted, untracked.
 	if err := writeWorktreeFile(dir+"/src/one.go", "package one\n\n// edited in the worktree\n"); err != nil {

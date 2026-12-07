@@ -175,6 +175,28 @@ func TestArraySortingWithLargeIndices(t *testing.T) {
 	}
 }
 
+func TestParseOutValueWithSpaces(t *testing.T) {
+	// Some scutil fields can carry values that contain spaces, e.g. PAC URLs
+	// with query strings or human-readable descriptions. Ensure such values
+	// are preserved instead of being truncated to the last whitespace token.
+	input := `<dictionary> {
+  ProxyAutoConfigURLString : http://wpad.example.com/proxy.pac?foo=bar baz
+  HTTPProxy : 127.0.0.1
+}`
+	se := parseOut(input)
+	if se == nil {
+		t.Fatal("parseOut returned nil")
+	}
+	got := se.string("ProxyAutoConfigURLString")
+	want := "http://wpad.example.com/proxy.pac?foo=bar baz"
+	if got != want {
+		t.Errorf("ProxyAutoConfigURLString = %q, want %q", got, want)
+	}
+	if h := se.string("HTTPProxy"); h != "127.0.0.1" {
+		t.Errorf("HTTPProxy = %q, want %q", h, "127.0.0.1")
+	}
+}
+
 func TestParseOutEdgeCases(t *testing.T) {
 	tests := []struct {
 		name        string

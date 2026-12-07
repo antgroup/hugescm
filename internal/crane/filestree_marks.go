@@ -3,7 +3,12 @@ package crane
 // filestree_marks.go projects the status snapshots onto the Files tree:
 // one letter per changed file, a dot on every directory above one.
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
+)
 
 // treeMarks is one frame's flattened status decoration.
 type treeMarks struct {
@@ -13,7 +18,7 @@ type treeMarks struct {
 
 // treeStatusSnapshots reads the merged-ready status sections in one
 // critical section.
-func (t *workspaceTab) treeStatusSnapshots() (staged, unstaged []fileEntry) {
+func (t *workspaceTab) treeStatusSnapshots() (staged, unstaged []git.FileEntry) {
 	if t == nil {
 		return nil, nil
 	}
@@ -23,9 +28,9 @@ func (t *workspaceTab) treeStatusSnapshots() (staged, unstaged []fileEntry) {
 }
 
 // newTreeMarks folds the two status sections into the tree's decoration.
-func newTreeMarks(staged, unstaged []fileEntry) treeMarks {
+func newTreeMarks(staged, unstaged []git.FileEntry) treeMarks {
 	m := treeMarks{files: map[string]string{}, dirs: map[string]bool{}}
-	for _, e := range mergeChanges(staged, unstaged) {
+	for _, e := range files.MergeChanges(staged, unstaged) {
 		letter := treeMarkLetter(e)
 		if letter == "" {
 			continue
@@ -60,8 +65,8 @@ func (m treeMarks) mark(r *filesRow) {
 // treeMarkLetter folds a merged row's two marks into one letter, the
 // worktree side first: an unstaged change is the one the user sees on
 // disk. Untracked reads U, a conflict pair reads C.
-func treeMarkLetter(e fileEntry) string {
-	a, b := rawMark(e, 0), rawMark(e, 1)
+func treeMarkLetter(e git.FileEntry) string {
+	a, b := files.RawMark(e, 0), files.RawMark(e, 1)
 	if treeConflictMark(a, b) {
 		return "C"
 	}

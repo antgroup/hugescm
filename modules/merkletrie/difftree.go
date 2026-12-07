@@ -255,12 +255,7 @@ import (
 	"github.com/antgroup/hugescm/modules/merkletrie/noder"
 )
 
-var (
-	// ErrCanceled is returned whenever the operation is canceled.
-	ErrCanceled = errors.New("operation canceled")
-)
-
-// DiffTreeContext calculates the list of changes between two merkletries. It
+// DiffTreeContext calculates the list of changes between two merkletrie. It
 // uses the provided hashEqual callback to compare noders.
 // Error will be returned if context expires
 // Provided context must be non nil

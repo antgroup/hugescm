@@ -21,9 +21,10 @@ func ThemeNames() []string { return palette.Names() }
 
 // the search-match washes
 var (
-	termSearchFill       = ui.RGBA(0xff, 0xc2, 0x5e, 0.35)
-	termSearchActiveFill = ui.RGBA(0xff, 0xa8, 0x37, 0.5)
-	termSearchActiveEdge = ui.RGBA(0xd8, 0x8a, 0x0a, 0.9)
+	termSearchFill = ui.RGBA(0xff, 0xc2, 0x5e, 0.35)
+	// The active hit is a solid, deeper amber: no lighter middle and no
+	// contrasting outline, just a heavier block that reads at a glance.
+	termSearchActiveFill = ui.RGBA(0xd8, 0x8a, 0x0a, 0.85)
 )
 
 // PaletteSpecial resolves a dynamic-color slot, falling back to the theme.

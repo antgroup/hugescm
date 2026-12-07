@@ -7,6 +7,7 @@ package views
 
 import (
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 	"github.com/antgroup/hugescm/internal/icons"
 
@@ -38,6 +39,11 @@ type TreeHost struct {
 	// Pin opens path as a pinned tab (the double click).
 	Pin        func(path string)
 	AttachMenu func(row ui.Element, path string, dir bool)
+	// Chosen is the multi-row choice by path; Anchor names the row Shift
+	// ranges extend from. SetChoice receives each click's folded set.
+	Chosen    map[string]bool
+	Anchor    string
+	SetChoice func(chosen map[string]bool, anchor string)
 	// Row wires one row's keyboard handling and, when the app asks for
 	// it, moves the focus there. Nil leaves the row pointer-only.
 	Row func(row ui.Element, path string, dir bool)
@@ -64,8 +70,10 @@ func TreeBody(c *ui.Context, rows []TreeRow, loaded, busy bool, list *ui.ListSta
 			// row under the viewport where it was when a directory above
 			// it opens or closes.
 			list.Key = func(i int) any { return rows[i].Path }
+			// Shift ranges follow the visible rows in order; the frame's
+			// slice is read, not copied.
 			ui.List(c, list, len(rows), func(i int) {
-				treeRow(c, rows[i], h, ch, tk, sz)
+				treeRow(c, rows[i], rows, h, ch, tk, sz)
 			}).Grow(1).MinHeight(0)
 		}
 	})
@@ -75,7 +83,7 @@ func TreeBody(c *ui.Context, rows []TreeRow, loaded, busy bool, list *ui.ListSta
 func prompt(c *ui.Context, tk tokens.Theme, sz tokens.Metrics, text string) {
 	ui.Column(c).Fill().Grow(1).MinHeight(0).Center().
 		Padding(sz.Mid, sz.Pad).Gap(sz.Gap).Children(func() {
-		ui.Text(c, text).FontSize(sz.BodySize).TextColor(tk.Muted).
+		i18n.Text(c, text).FontSize(sz.BodySize).TextColor(tk.Muted).
 			TextAlign(ui.Center)
 	})
 }
@@ -97,21 +105,24 @@ func treeMarkColor(mark string, tk tokens.Theme) ui.Color {
 
 // treeRow renders one tree row; the folder glyph carries its open state
 // and directory rows only expand.
-func treeRow(c *ui.Context, r TreeRow, h TreeHost, ch TreeChrome, tk tokens.Theme, sz tokens.Metrics) {
+func treeRow(c *ui.Context, r TreeRow, rows []TreeRow, h TreeHost, ch TreeChrome, tk tokens.Theme, sz tokens.Metrics) {
 	// Indent one icon width per level so the glyphs share a column.
 	indent := float32(r.Level) * 2 * sz.Gap
 	nameVoice, icon := tk.Ink, icons.Slot(r.Path)
 	if r.Sparse {
 		nameVoice = tk.Muted
 	}
-	// Hover raises the row; selection keeps the shelf and the 2px mark.
+	// Hover raises the row; the cursor, the aimed file and every chosen
+	// row keep the 2px mark, so a multi-row set reads in both themes.
 	sel := h.Cursor == r.Path || (!r.Dir && h.Selected == r.Path)
+	chosen := h.Chosen[r.Path]
+	selected := sel || chosen
 	row := ui.ButtonBase(c.Key("trow " + r.Path)).
 		Height(sz.RowH).FillWidth().Shrink(0).
 		Radius(sz.RadiusS).PaddingX(sz.Gap).Gap(sz.Gap).
 		Label(r.Name)
-	row.Background(chrome.RowFace(row, sel, tk))
-	chrome.RowMark(row, sel, tk, sz)
+	row.Background(chrome.RowFace(row, selected, tk))
+	chrome.RowMark(row, selected, tk, sz)
 	if r.Level > 0 {
 		// One hairline per ancestor level, under that ancestor's icon, so
 		// the depth reads without a second colour.
@@ -140,44 +151,100 @@ func treeRow(c *ui.Context, r TreeRow, h TreeHost, ch TreeChrome, tk tokens.Them
 				}
 			}
 			chrome.IconEl(c, slot, sz.Icon, voice)
-			ui.Text(c, r.Name).FontSize(sz.BodySize).
+			i18n.Text(c, r.Name).FontSize(sz.BodySize).
 				TextColor(nameVoice).Shrink(1).MaxLines(1).MinWidth(sz.RowMinVis)
 			if r.Sparse {
 				// The sparse mark is data in the meta voice, not a second name.
-				ui.Text(c, "sparse").Font(ch.MonoFont).FontSize(sz.MonoSize).
+				i18n.Text(c, "sparse").Font(ch.MonoFont).FontSize(sz.MonoSize).
 					TextColor(tk.Faint).Shrink(0)
 			}
 			if r.Busy {
-				ui.Text(c, "···").FontSize(sz.BodySize).TextColor(tk.Faint).Shrink(0)
+				i18n.Text(c, "···").FontSize(sz.BodySize).TextColor(tk.Faint).Shrink(0)
 			}
 			ui.Spacer(c).Grow(1)
 			if r.Mark != "" {
 				// The status decoration rides the row's far edge in the
 				// meta voice: a letter for files, a dot for directories.
-				ui.Text(c, r.Mark).Font(ch.MonoFont).FontSize(sz.MonoSize).
+				i18n.Text(c, r.Mark).Font(ch.MonoFont).FontSize(sz.MonoSize).
 					TextColor(treeMarkColor(r.Mark, tk)).Shrink(0)
 			}
 		})
 	})
-	h.AttachMenu(row, r.Path, r.Dir)
 	if h.Row != nil {
 		h.Row(row, r.Path, r.Dir)
 	}
+	if row.RightClicked() && h.SetChoice != nil && !chosen {
+		// A context menu outside the choice acts on the row clicked alone,
+		// as Finder does; the menu reads the choice after this reset.
+		h.SetChoice(map[string]bool{r.Path: true}, r.Path)
+	}
+	// The menu attaches after the choice settles, so its verbs read the
+	// set the click just built.
+	h.AttachMenu(row, r.Path, r.Dir)
 	if !r.Dir && row.DoubleClicked() && h.Pin != nil {
-		// The double click pins the browse seat (the first click already
-		// previewed it, so the second need not select again).
+		// The double click re-activates the file's tab (the first click
+		// already opened it, so the second need not select again).
 		h.Pin(r.Path)
 		return
 	}
 	if row.Clicked() {
-		if r.Dir {
-			open := !h.Open(r.Path)
-			h.SetOpen(r.Path, open)
-			if open {
-				h.WantDir(r.Path) // first expansion asks for the listing
+		mods := row.ClickModifiers()
+		switch {
+		case mods&(ui.Ctrl|ui.Super) != 0 && h.SetChoice != nil:
+			// Toggle the row; keep choices a collapsed directory hides.
+			next := map[string]bool{}
+			for path, on := range h.Chosen {
+				if on {
+					next[path] = true
+				}
 			}
-		} else {
-			h.Select(r.Path)
+			if next[r.Path] {
+				delete(next, r.Path)
+			} else {
+				next[r.Path] = true
+			}
+			h.SetChoice(next, r.Path)
+		case mods&ui.Shift != 0 && h.Anchor != "" && h.SetChoice != nil:
+			h.SetChoice(treeRange(rows, h.Anchor, r.Path), h.Anchor)
+		default:
+			if h.SetChoice != nil {
+				h.SetChoice(map[string]bool{r.Path: true}, r.Path)
+			}
+			if r.Dir {
+				open := !h.Open(r.Path)
+				h.SetOpen(r.Path, open)
+				if open {
+					h.WantDir(r.Path) // first expansion asks for the listing
+				}
+			} else {
+				h.Select(r.Path)
+			}
 		}
 	}
+}
+
+// treeRange folds a Shift click into the choice: every visible row from
+// the anchor to the clicked row, inclusive. A stale anchor falls back to
+// the clicked row alone.
+func treeRange(rows []TreeRow, anchor, path string) map[string]bool {
+	lo, hi := -1, -1
+	for i := range rows {
+		if rows[i].Path == anchor {
+			lo = i
+		}
+		if rows[i].Path == path {
+			hi = i
+		}
+	}
+	if lo < 0 || hi < 0 {
+		return map[string]bool{path: true}
+	}
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	next := make(map[string]bool, hi-lo+1)
+	for _, r := range rows[lo : hi+1] {
+		next[r.Path] = true
+	}
+	return next
 }

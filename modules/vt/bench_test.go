@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"github.com/antgroup/hugescm/modules/vt/parser"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
 // bench_test.go: the ingest/scan benches the gates read.

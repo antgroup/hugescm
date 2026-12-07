@@ -192,7 +192,7 @@ func (r *Root) copyNode(src, dst string) error {
 			return err
 		}
 		names, err := f.Readdirnames(-1)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			return err
 		}
@@ -213,7 +213,7 @@ func (r *Root) copyNode(src, dst string) error {
 			return err
 		}
 		if _, err := io.Copy(out, in); err != nil {
-			out.Close()
+			_ = out.Close()
 			return err
 		}
 		if err := out.Close(); err != nil {

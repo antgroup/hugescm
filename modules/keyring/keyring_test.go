@@ -1,6 +1,7 @@
 package keyring
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -247,14 +248,22 @@ func TestBuildAndParseTargetName(t *testing.T) {
 }
 
 // TestStore tests setting a user and password in keyring.
+//
+// On platforms whose default storage backend is disabled (e.g. Linux, where
+// storage="auto" maps to ErrStorageDisabled) the test is skipped instead of
+// failing, otherwise CI without an interactive keychain would never pass.
 func TestStore(t *testing.T) {
 	cred := NewCredFromURL("https://" + service)
 	cred.UserName = testuser
 	cred.Password = password
 	err := Store(t.Context(), cred)
-	if err != nil {
-		t.Errorf("Should not fail, got: %s", err)
+	if err == nil {
+		return
 	}
+	if errors.Is(err, ErrStorageDisabled) {
+		t.Skipf("default keyring storage is disabled on this platform: %v", err)
+	}
+	t.Errorf("Should not fail, got: %s", err)
 }
 
 func TestEncodePassword(t *testing.T) {

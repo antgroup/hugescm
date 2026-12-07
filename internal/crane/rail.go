@@ -1,12 +1,14 @@
 package crane
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/views"
 )
 
@@ -35,7 +37,7 @@ func railStates(btn ui.Element, tk theme, sz metrics, active, off bool) {
 // rail is the 48px icon column: view slots, terminal toggle and settings.
 // It rides the window floor with no band face or seam.
 func (a *App) rail(c *ui.Context, tk theme, sz metrics) {
-	ui.Column(c).Width(sz.Rail).Shrink(0).Label("rail card").
+	ui.Column(c).Width(sz.Rail).Shrink(0).Label(i18n.T("rail card")).
 		Background(tk.Surface).BorderWidth(sz.HairlineW).BorderColor(tk.BlockEdge).
 		Radius(sz.CardRadius - 2).
 		PaddingY(sz.RailPad).Gap(sz.RailGap).AlignItems(ui.Center).
@@ -57,7 +59,7 @@ func (a *App) rail(c *ui.Context, tk theme, sz metrics) {
 					AccessSelected(selected).
 					Disabled(tab == nil)
 				if tab == nil {
-					btn.Tooltip("Open a repository first")
+					btn.Tooltip(i18n.T("Open a repository first"))
 				}
 				railStates(btn, tk, sz, selected, tab == nil)
 				btn.Children(func() { chrome.IconEl(c, rv.icon, sz.RailIcon, ic) })
@@ -76,7 +78,7 @@ func (a *App) rail(c *ui.Context, tk theme, sz metrics) {
 			}
 			termBtn := ui.ButtonBase(c.Key("terminal-toggle")).
 				Size(sz.RailBtn, sz.RailBtn).Shrink(0).
-				Role(ui.RoleToggleButton).Label("Terminal panel").
+				Role(ui.RoleToggleButton).Label(i18n.T("Terminal panel")).
 				Checked(a.termOpen && !a.termCollapsed) // the same face rule as the strip's and the status bar's mirrors
 			railStates(termBtn, tk, sz, a.termOpen && !a.termCollapsed, false)
 			termBtn.Children(func() { chrome.IconEl(c, "command-line", sz.RailIcon, termInk) })
@@ -107,19 +109,27 @@ func (a *App) listTailNote(c *ui.Context, tk theme, sz metrics) {
 	case viewChanges:
 		if a.repoRoot() != "" && t.statusLoadedNow() {
 			staged := t.stagedSnapshot()
-			rows := mergeChanges(staged, t.unstagedSnapshot())
-			note = fmt.Sprintf("%d of %d selected", len(staged), len(rows))
+			rows := files.MergeChanges(staged, t.unstagedSnapshot())
+			if len(rows) > 0 {
+				// The empty list's own "No changes" is the whole story; a
+				// "0 of 0 staged" foot would only repeat it.
+				note = i18n.Sprintf("%d of %d staged", len(staged), len(rows))
+			}
 		}
 	case viewHistory, viewGraph:
 		if strings.TrimSpace(t.historyFilter) != "" {
 			break // the History foot carries the match count
 		}
 		if n := len(t.commitsSnapshot()); n > 0 || loadedHistory() {
-			note = fmt.Sprintf("%d commits", n)
+			note = i18n.Sprintf("%d commits", n)
 		}
 	case viewStashes:
 		if n := len(t.stashesSnapshot()); n > 0 {
-			note = fmt.Sprintf("%d stash%s", n, plural(n))
+			word := "stashes"
+			if n == 1 {
+				word = "stash"
+			}
+			note = i18n.Sprintf("%d %s", n, i18n.T(word))
 		}
 	}
 	if note == "" {
@@ -127,7 +137,7 @@ func (a *App) listTailNote(c *ui.Context, tk theme, sz metrics) {
 	}
 	ui.Row(c).Shrink(0).FillWidth().
 		Padding(sz.XS, sz.Pad).Children(func() {
-		ui.Text(c, note).FontSize(sz.CapsSize).TextColor(tk.Muted)
+		i18n.Text(c, note).FontSize(sz.CapsSize).TextColor(tk.Muted)
 	})
 }
 
@@ -144,24 +154,26 @@ func (a *App) listHeader(c *ui.Context, tk theme, sz metrics) {
 	// dead space, and hover only adds the wash.
 	head.Children(func() {
 		// The title uses the small-caps family and the column's one left inset.
-		ui.Text(c, strings.ToUpper(title)).FontSize(sz.CapsSize).
+		i18n.Text(c, strings.ToUpper(i18n.T(title))).FontSize(sz.CapsSize).
 			FontWeight(600).LetterSpacing(0.10 * sz.CapsSize).
 			TextColor(tk.Ink).Shrink(0)
 		ui.Spacer(c).Grow(1)
 		if t == nil {
 			// No repository: the welcome state's honest note in sentence voice.
-			ui.Text(c, "no repository").FontSize(sz.BodySize).
+			i18n.Text(c, "no repository").FontSize(sz.BodySize).
 				TextColor(tk.Muted).Shrink(0)
 		} else if t.viewSel == viewChanges && a.repoRoot() != "" && t.statusLoadedNow() {
 			staged := t.stagedSnapshot()
-			rows := mergeChanges(staged, t.unstagedSnapshot())
+			rows := files.MergeChanges(staged, t.unstagedSnapshot())
 			if len(rows) > 0 {
+				a.reviewChangesButton(c, t, tk, sz)
 				a.masterCheck(c, len(staged), rows, tk, sz)
+				a.changesViewButton(c, t, tk, sz)
 				// Stash-all rides the head and hides when the backend lacks the verb.
 				if b := t.backend; b != nil && b.CanStashCreate() {
 					btn := ui.ButtonBase(c.Key("stash-all")).
 						Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-						Radius(sz.RadiusS).Label("Stash all changes")
+						Radius(sz.RadiusS).Label(i18n.T("Stash all changes"))
 					btn.Background(chrome.HoverFace(btn, btn.Hovered(), tk))
 					btn.Children(func() { chrome.IconEl(c, "archive-02", sz.Icon, tk.Muted) })
 					if btn.Clicked() {
@@ -178,7 +190,7 @@ func (a *App) listHeader(c *ui.Context, tk theme, sz metrics) {
 		// The collapse chevron points left; rail and status bar restore it.
 		col := ui.ButtonBase(c.Key("sidebar-collapse")).
 			Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-			Radius(sz.RadiusS).Label("Collapse sidebar")
+			Radius(sz.RadiusS).Label(i18n.T("Collapse sidebar"))
 		col.Background(chrome.HoverFace(col, col.Hovered(), tk))
 		col.Children(func() { chrome.IconEl(c, "chevron-left", sz.Icon, tk.Muted) })
 		if col.Clicked() {
@@ -201,7 +213,7 @@ func (a *App) refreshButton(c *ui.Context, tk theme, sz metrics) {
 	}
 	btn := ui.ButtonBase(c.Key("refresh")).
 		Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-		Radius(sz.RadiusS).Label("Refresh")
+		Radius(sz.RadiusS).Label(i18n.T("Refresh"))
 	btn.Background(chrome.HoverFace(btn, btn.Hovered(), tk))
 	btn.Children(func() { chrome.IconEl(c, "arrow-reload-horizontal", sz.Icon, tk.Muted) })
 	if btn.Clicked() {
@@ -218,7 +230,7 @@ func (a *App) refreshButton(c *ui.Context, tk theme, sz metrics) {
 }
 
 // masterCheck shows all-in, all-out or mixed across the rows.
-func (a *App) masterCheck(c *ui.Context, selected int, rows []fileEntry, tk theme, sz metrics) {
+func (a *App) masterCheck(c *ui.Context, selected int, rows []git.FileEntry, tk theme, sz metrics) {
 	t := a.tab()
 	// Bind a stable field: a stack value would alias across rebuilds.
 	state := ui.CheckOff
@@ -230,7 +242,7 @@ func (a *App) masterCheck(c *ui.Context, selected int, rows []fileEntry, tk them
 	}
 	a.masterState = state
 	// A real checkbox element provides the accessible role and state.
-	cb := ui.CheckboxStateBase(c.Key("select-all"), &a.masterState).Label("Select all")
+	cb := ui.CheckboxStateBase(c.Key("select-all"), &a.masterState).Label(i18n.T("Select all"))
 	cb.Children(func() { views.CheckFace(c, state, tk, sz) })
 	if cb.Changed() {
 		// The row entries ride along: a rename's Orig must unstage with it.
@@ -245,7 +257,7 @@ func (a *App) errorBanner(c *ui.Context, tk theme, sz metrics) {
 		Background(tk.DelRowBg).Children(func() {
 		// Use the icon family's warning glyph.
 		chrome.IconEl(c, "alert-02", sz.Icon, tk.DeleText)
-		ui.Text(c, a.errMsg()).FontSize(sz.BodySize).
+		i18n.Text(c, a.errMsg()).FontSize(sz.BodySize).
 			TextColor(tk.DeleText).Grow(1).MinWidth(0).MaxLines(2)
 		x := ui.ButtonBase(c.Key("dismiss-error")).
 			Size(sz.Check, sz.Check).Shrink(0).Radius(sz.RadiusS).Center()

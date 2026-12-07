@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +253,50 @@ func TestGoplsDiagnostics(t *testing.T) {
 	}
 }
 
+// TestGoplsCompletion checks completion against the real server; it
+// skips where gopls is not installed.
+func TestGoplsCompletion(t *testing.T) {
+	spec, _ := SpecFor("main.go")
+	if _, ok := resolve(spec); !ok {
+		t.Skip("gopls unavailable")
+	}
+	dir := t.TempDir()
+	text := "package main\n\nimport \"fmt\"\n\nfunc main() {\n\t_ = fmt.Pr\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/cmp\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{}
+	defer m.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	// The caret sits after "Pr" on line 5 (byte column 11).
+	items, err := m.Completion(ctx, dir, path, text, 5, 11)
+	if err != nil {
+		t.Fatalf("completion: %v", err)
+	}
+	var printlnItem *CompletionItem
+	for i := range items {
+		if items[i].Label == "Println" {
+			printlnItem = &items[i]
+			break
+		}
+	}
+	if printlnItem == nil {
+		t.Fatalf("gopls offered no Println: %+v", items)
+	}
+	if printlnItem.InsertText == "" {
+		t.Fatalf("Println carried no insertion text: %+v", *printlnItem)
+	}
+	if printlnItem.StartOffset != len("package main\n\nimport \"fmt\"\n\nfunc main() {\n\t_ = ")+len("fmt.") {
+		t.Fatalf("Println edit start = %d", printlnItem.StartOffset)
+	}
+}
+
 // TestGoplsDocumentSymbols is the integration check; it skips where
 // gopls is not installed, which is also the honest runtime state.
 func TestGoplsDocumentSymbols(t *testing.T) {
@@ -283,4 +328,71 @@ func TestGoplsDocumentSymbols(t *testing.T) {
 	if !names["main"] || !names["helper"] {
 		t.Fatalf("gopls returned no main/helper: %+v", syms)
 	}
+}
+
+// TestGoplsFormatting checks the whole-document format against the real
+// server; it skips where gopls is not installed.
+func TestGoplsFormatting(t *testing.T) {
+	spec, _ := SpecFor("main.go")
+	if _, ok := resolve(spec); !ok {
+		t.Skip("gopls unavailable")
+	}
+	dir := t.TempDir()
+	text := "package main\n\nfunc main() {\n\tx:=1\n\t_ = x\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fmt\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{}
+	defer m.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	edits, err := m.Format(ctx, dir, path, text)
+	if err != nil {
+		t.Fatalf("format: %v", err)
+	}
+	if len(edits) == 0 {
+		t.Fatal("gopls returned no formatting edits")
+	}
+	if got := applyWireEdits(text, edits); !strings.Contains(got, "x := 1") {
+		t.Fatalf("the formatted text lacks x := 1: %q", got)
+	}
+}
+
+// applyWireEdits splices protocol edits into text for the test's read.
+func applyWireEdits(text string, edits []TextEdit) string {
+	lines := strings.Split(text, "\n")
+	starts := make([]int, len(lines))
+	off := 0
+	for i, l := range lines {
+		starts[i] = off
+		off += len(l) + 1
+	}
+	byteAt := func(line, char int) int {
+		if line >= len(lines) {
+			return len(text)
+		}
+		return starts[line] + UTF16ColumnToByte(lines[line], char)
+	}
+	type span struct {
+		start, end int
+		text       string
+	}
+	spans := make([]span, 0, len(edits))
+	for _, e := range edits {
+		spans = append(spans, span{start: byteAt(e.StartLine, e.StartChar), end: byteAt(e.EndLine, e.EndChar), text: e.NewText})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	var b strings.Builder
+	last := 0
+	for _, s := range spans {
+		b.WriteString(text[last:s.start])
+		b.WriteString(s.text)
+		last = s.end
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }

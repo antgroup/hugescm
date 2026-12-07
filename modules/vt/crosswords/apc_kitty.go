@@ -82,7 +82,7 @@ func (t *Crosswords) ApcEnd() {
 	}
 	// a=T direct (no U=1): inline image at the cursor — the z= picks the draw tier (kitty layer table).
 	if rsp.graphicData != nil && rsp.display {
-		t.placeInlineImageLayer(*rsp.graphicData, rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
+		t.placeInlineImageLayer(t.placementGD(*rsp.graphicData, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
 	}
 	// a=t (and a=T,U=1's first half): store WITHOUT placing — the GPU upload is deferred to the placement; a=t alone must NOT queue pixels or the upload gate fires before any placement exists.
 	if rsp.storeOnly && rsp.graphicData != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 	"github.com/antgroup/hugescm/internal/diff"
 )
@@ -96,5 +97,5 @@ func DressDiffState(st *editor.DiffState, key string, pd *diff.Pair, th *editor.
 // DefaultStageLineButton builds the line-level staging button.
 func DefaultStageLineButton(c *ui.Context, btn ui.Element, r editor.DiffLineRange) {
 	editor.DefaultGutterButton(c, btn, r)
-	btn.Label("Stage line")
+	btn.Label(i18n.T("Stage line"))
 }

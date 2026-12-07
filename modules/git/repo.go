@@ -32,7 +32,6 @@ func NewRepo(ctx context.Context, repoPath, branch string, bare bool, shaFormat 
 	branch = strings.TrimPrefix(branch, refHeadPrefix)
 	stderr := command.NewStderr()
 	psArgs := []string{"init", "--initial-branch=" + branch, "--object-format=" + shaFormat.String()}
-
 	if bare {
 		psArgs = append(psArgs, "--bare")
 	}

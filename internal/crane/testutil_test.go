@@ -19,10 +19,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/term"
 	"github.com/antgroup/hugescm/internal/diff"
-	"github.com/antgroup/hugescm/internal/icons"
-	"github.com/antgroup/hugescm/pkg/zeta"
 )
 
 // slowWait stretches an in-test deadline under the race build: the
@@ -36,7 +34,7 @@ func slowWait(d time.Duration) time.Duration {
 }
 
 // waitTermText polls the shell's grid until text lands.
-func waitTermText(t *testing.T, tv *TermView, want string) {
+func waitTermText(t *testing.T, tv *term.View, want string) {
 	t.Helper()
 	deadline := time.Now().Add(slowWait(8 * time.Second))
 	for time.Now().Before(deadline) {
@@ -46,154 +44,6 @@ func waitTermText(t *testing.T, tv *TermView, want string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("the shell never showed %q:\n%s", want, tv.GridText())
-}
-
-// dumpGitRepo builds a scratch git worktree with history worth viewing.
-func dumpGitRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	run("init", "-q", "--initial-branch=main")
-	run("config", "user.name", "Charlie")
-	run("config", "user.email", "cha***@example.com")
-	run("config", "commit.gpgsign", "false")
-	for i := 1; i <= 6; i++ {
-		body := fmt.Sprintf("module zeta\n\n// commit %d of the scratch repository\nfunc f%d() {}\n", i, i)
-		if err := os.WriteFile(dir+"/code.go", []byte(body+fmt.Sprintf("// line %d\n", i)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		run("add", ".")
-		run("commit", "-q", "-m", fmt.Sprintf("commit %d: keep the sample history rolling", i))
-	}
-	run("checkout", "-qb", "feature/lane")
-	if err := os.WriteFile(dir+"/feature.go", []byte("package zeta\n\nfunc feature() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", ".")
-	run("commit", "-q", "-m", "feature: add the feature entry point")
-	run("checkout", "-q", "main")
-	if err := os.WriteFile(dir+"/main.go", []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", ".")
-	run("commit", "-q", "-m", "main: program entry alongside the feature work")
-	run("merge", "-q", "--no-ff", "-m", "merge feature/lane into main", "feature/lane")
-	if err := os.WriteFile(dir+"/code.go", []byte("module zeta\n\n// worktree edit, unstaged\nfunc dirty() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dir+"/untracked.txt", []byte("a brand new file\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dir+"/staged.go", []byte("package zeta\n\nfunc staged() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	run("add", "staged.go")
-	run("stash", "-q")
-	// leave dirty state again after the stash
-	if err := os.WriteFile(dir+"/code.go", []byte("module zeta\n\n// worktree edit, unstaged\nfunc dirty() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-// filesDumpRepo is the Files view's git fixture with four reader states.
-func filesDumpRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	gitRun(t, dir, "init", "-q", "--initial-branch=main")
-	gitRun(t, dir, "config", "user.name", "Charlie")
-	gitRun(t, dir, "config", "user.email", "cha***@example.com")
-	gitRun(t, dir, "config", "commit.gpgsign", "false")
-	files := map[string]string{
-		"code.go":                  "module files\n\n// the reader's first known line\nfunc f() {}\n\n// the tail line\n",
-		"src/main.go":              "package src\n\n// the nested reader's line\nfunc m() {}\n",
-		"src/日本語 dir/nihon.md":     "# cjk\n",
-		"docs/deep/book.md":        "# the docs tree\nline two\nline three\n",
-		"dir with space/spaced.md": "spaced text\n",
-		"empty.txt":                "",
-		"assets/logo.bin":          "PNG\x00\x01\x02payload",
-		"日本語/cjk.md":               "cjk root dir\n",
-		// A 40-line filler doc makes the goto shot actually scroll.
-		"scroll.log": strings.Join(func() []string {
-			lines := make([]string, 40)
-			for i := range lines {
-				lines[i] = fmt.Sprintf("filler line %d keeps the reader scrolling", i+1)
-			}
-			return lines
-		}(), "\n") + "\n",
-		// The highlight fixture fires every syntax voice the theme has.
-		"src/highlight.go": "package highlight\n\nimport \"fmt\"\n\n// scoreBallot weighs one ballot per voice over the lines.\nfunc scoreBallot(weights []float64, limit int) string {\n\ttotal := 0.0\n\tlabel := \"the playful drawer\"\n\tfor i := 0; i < limit; i++ {\n\t\ttotal += weights[i] * 3.14\n\t}\n\t// the tail comment, after the loop\n\treturn fmt.Sprintf(\"low %.2f\", total)\n}\n",
-	}
-	for name, body := range files {
-		if err := writeWorktreeFile(dir+"/"+name, body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// A 1200x800 raster exercises the image fit-to-pane scale.
-	if err := writeWorktreeFile(dir+"/assets/logo.png", string(testPNG(t, 1200, 800))); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, dir, "add", "-A")
-	gitRun(t, dir, "commit", "-q", "-m", "the files fixture")
-	big := strings.Repeat("over the reader's cap line\n", int(maxReaderBytes)/27+2)
-	if err := os.WriteFile(dir+"/big.log", []byte(big), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, dir, "add", "-A")
-	gitRun(t, dir, "commit", "-q", "-m", "the over-cap one")
-	// The change-bar fixture adds a dirty worktree line over the committed
-	// blob.
-	if err := writeWorktreeFile(dir+"/src/highlight.go",
-		files["src/highlight.go"]+"// a dirty line, only in the worktree\n"); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-// filesZetaSparseRepo exercises a zeta repository carrying a sparse
-// checkout config. The Files view now walks the worktree, where sparse
-// directories are physically absent, so the shot shows the plain tree.
-func filesZetaSparseRepo(t *testing.T) string {
-	t.Helper()
-	t.Setenv(zeta.ENV_ZETA_AUTHOR_NAME, "Tester")
-	t.Setenv(zeta.ENV_ZETA_AUTHOR_EMAIL, "tes***@example.com")
-	dir := newTestRepo(t)
-	commitFilesFixture(t, dir, func(msg string) { commitFilesZeta(t, dir, msg) })
-	appendZetaSparse(t, dir, []string{"src", "docs"})
-	return dir
-}
-
-// unbornGitRepo makes a git repository whose HEAD never lands.
-func unbornGitRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	gitRun(t, dir, "init", "-q", "--initial-branch=main")
-	gitRun(t, dir, "config", "user.name", "Charlie")
-	gitRun(t, dir, "config", "user.email", "cha***@example.com")
-	return dir
-}
-
-// fileHistZetaEmptyRepo was retired; the empty shot binds a path no
-// commit touched.
-
-// fileHistDumpRepo adds 201 tally.log commits to fill the lane's row
-// cap.
-func fileHistDumpRepo(t *testing.T) string {
-	t.Helper()
-	dir := filesDumpRepo(t)
-	for i := 1; i <= 201; i++ {
-		if err := os.WriteFile(dir+"/tally.log", []byte(fmt.Sprintf("tally line %d keeps the lane walking\n", i)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		gitRun(t, dir, "add", "tally.log")
-		gitRun(t, dir, "commit", "-q", "-m", fmt.Sprintf("tally %d", i))
-	}
-	return dir
 }
 
 // lanePickTip clicks the lane's tip row and waits for its changeset.
@@ -276,8 +126,8 @@ func TestDumpShell(t *testing.T) {
 	}{
 		// The before-everything shot: zero tabs, the welcome guide.
 		{"welcome", viewChanges, true, "no repository", ""},
-		{"shell-dark", viewChanges, true, "1 of 3 selected", ""},
-		{"shell-light", viewChanges, false, "1 of 3 selected", ""},
+		{"shell-dark", viewChanges, true, "1 of 3 staged", ""},
+		{"shell-light", viewChanges, false, "1 of 3 staged", ""},
 		{"view-history", viewHistory, true, "commit 6:", ""},
 		{"view-stashes", viewStashes, true, "stash@{0}", ""},
 		{"view-graph", viewGraph, true, "merge feature/lane into main", ""},
@@ -355,9 +205,9 @@ func TestDumpShell(t *testing.T) {
 				Tabs: []tabRecord{{
 					Path:     dirF,
 					View:     viewNames[viewFiles],
-					FilesSel: "top.go",
+					FilesSel: "src/main.go",
 					OpenFiles: []sessOpenFile{
-						{Kind: "code", Path: "top.go"},
+						{Kind: "code", Path: "src/main.go"},
 						{Kind: "code", Path: "src/highlight.go"},
 						{Kind: "diff", Path: diffKey("code.go", true)},
 					},
@@ -1051,13 +901,7 @@ func TestDumpShell(t *testing.T) {
 			featureX, featureY := featureRow.X+featureRow.W/2, featureRow.Y+featureRow.H/2
 			tr.ClickAt(featureX, featureY)
 			waitReaderDoc(t, tr, wt, "feature.go")
-			// The tree browses in one preview seat: the second click pins it,
-			// then main.go opens beside it.
-			tr.ClickAt(featureX, featureY)
-			pump(tr, 2)
-			if wt.openFiles[0].preview {
-				t.Fatalf("file-tabs: the double click did not pin feature.go")
-			}
+			// The next tree click opens its tab beside the first.
 			if err := tr.Click("main.go"); err != nil {
 				t.Fatalf("file-tabs: tree click: %v (texts %v)", err, tr.Texts())
 			}
@@ -1173,7 +1017,7 @@ func TestDumpShell(t *testing.T) {
 			}
 			pump(tr, 2)
 			// The tab row keeps three close controls and the active tab's facts.
-			if !tr.HasText("Close top.go") || !tr.HasText("Close highlight.go") ||
+			if !tr.HasText("Close main.go") || !tr.HasText("Close highlight.go") ||
 				!tr.HasText("Close M code.go") {
 				t.Errorf("session-restore: the tab row lost its close controls: %v", tr.Texts())
 			}
@@ -1336,15 +1180,18 @@ func TestDumpShell(t *testing.T) {
 			t.Errorf("%s: the welcome state leaked workspace furniture: %v", shot.name, tr.Texts())
 		}
 		if shot.name == "welcome" {
-			f, werr := os.Create(out + "/" + shot.name + ".png")
-			if werr != nil {
-				t.Fatal(werr)
-			}
-			if err := png.Encode(f, tr.Image()); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.Close(); err != nil {
-				t.Fatal(err)
+			if shotsEnabled() {
+				settleShot(tr)
+				f, werr := os.Create(out + "/" + shot.name + ".png")
+				if werr != nil {
+					t.Fatal(werr)
+				}
+				if err := png.Encode(f, tr.Image()); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			continue
 		}
@@ -1413,172 +1260,19 @@ func TestDumpShell(t *testing.T) {
 			}
 		}
 		// The sidebar chip's branch gate covers every shot.
-		f, err := os.Create(out + "/" + shot.name + ".png")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, tr.Image()); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// TestIconSlotsPin pins every vendored icon slot.
-func TestIconSlotsPin(t *testing.T) {
-	for _, rv := range railViews {
-		if s := chrome.Icon(rv.icon); s == nil {
-			t.Errorf("rail icon %s did not parse", rv.icon)
-		}
-	}
-	// The Files view's six type slots plus its fallback must resolve.
-	for _, name := range []string{"folder-01", "file-code", "document-code",
-		"book-02", "image-01", "file-archive", "file-02"} {
-		if s := chrome.Icon(name); s == nil {
-			t.Errorf("files icon %s did not parse", name)
-		}
-	}
-	// Every extension-map slot resolves against the vendored set.
-	seen := map[string]bool{"file-02": true}
-	for _, slot := range icons.Extensions {
-		seen[slot] = true
-	}
-	for slot := range seen {
-		if s := chrome.Icon(slot); s == nil {
-			t.Errorf("map slot %s did not parse", slot)
-		}
-	}
-	// The fold chevrons come in sidebar and terminal pairs.
-	for _, name := range []string{"chevron-left", "chevron-right", "chevron-up", "chevron-down"} {
-		if s := chrome.Icon(name); s == nil {
-			t.Errorf("R4 chevron %s did not parse", name)
-		}
-	}
-	for _, name := range []string{"command-line", "arrow-reload-horizontal", "folder-01", "git-branch", "arrow-expand-diagonal-01", "search-01",
-		"edit-02", "arrow-turn-backward", "clipboard-copy"} {
-		if s := chrome.Icon(name); s == nil {
-			t.Errorf("shell icon %s did not parse", name)
-		}
-	}
-	// An unknown icon name falls back to a spacer without panicking.
-	if s := chrome.Icon("no-such-icon"); s != nil {
-		t.Errorf("unknown icon name parsed: %v", s)
-	}
-	// The extension map routes types, documents, images and archives.
-	for path, want := range map[string]string{
-		"a.go": "file-code", "b.yaml": "document-code", "c.md": "book-02",
-		"d.png": "image-01", "e.zip": "file-archive", "f.mkv": "file-02",
-		".gitignore":       "file-02",
-		"src/nihon.MD":     "book-02", // the match folds case
-		"dir with space/x": "file-02",
-	} {
-		if got := icons.Slot(path); got != want {
-			t.Errorf("icons.Slot(%q) = %q, want %q", path, got, want)
-		}
-	}
-}
-
-// TestRepoWidgetPin pins the repository widget's geometry and glyph.
-func TestRepoWidgetPin(t *testing.T) {
-	resetAppState()
-	dir := dumpGitRepo(t)
-	if err := app.openTab(dir); err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	tr := ui.NewTester(app.view, 1100, 720)
-	tr.SetDark(true)
-	pump(tr, 10)
-	sz := sizes()
-
-	// The status bar is a card; the item seats one rim plus sectionPad
-	// inside.
-	statusRect, _ := tr.Find("status card")
-	r, ok := tr.Find("Switch repository")
-	if !ok {
-		t.Fatalf("the repo item never showed: %v", tr.Texts())
-	}
-	if d := int(r.X) - int(statusRect.X+sz.HairlineW+sz.SectionPad); d < -1 || d > 1 {
-		t.Errorf("the repo item starts at %.1f, want the status card's content line %.1f",
-			r.X, statusRect.X+sz.HairlineW+sz.SectionPad)
-	}
-	// The item is a full-height chip, not a floating pill.
-	if r.H != sz.StatusH {
-		t.Errorf("the repo widget is %.1f tall, want the %vpx full-height chip", r.H, sz.StatusH)
-	}
-	// The item ignores the title bar and uses the status band's
-	// centerline.
-	tr.SetTitleBar(ui.TitleBar{Height: 38, Left: 64})
-	pump(tr, 4)
-	r, ok = tr.Find("Switch repository")
-	if !ok {
-		t.Fatalf("the repo item never showed under the mac title bar: %v", tr.Texts())
-	}
-	if d := int(r.X) - int(statusRect.X+sz.HairlineW+sz.SectionPad); d < -1 || d > 1 {
-		t.Errorf("mac: the repo item starts at %.1f, want the status card's content line %.1f",
-			r.X, statusRect.X+sz.HairlineW+sz.SectionPad)
-	}
-	if !within(r.Y+r.H/2, statusRect.Y+statusRect.H/2, 1) {
-		t.Errorf("mac: the repo item's mid %.1f off the status card's %.1f",
-			r.Y+r.H/2, statusRect.Y+statusRect.H/2)
-	}
-	if r.Y < statusRect.Y-0.5 || r.Y+r.H > statusRect.Y+statusRect.H+0.5 {
-		t.Errorf("mac: the repo item rode past its card (y %.1f..%.1f of %.1f..%.1f)", r.Y, r.Y+r.H, statusRect.Y, statusRect.Y+statusRect.H)
-	}
-
-	// The folder glyph paints in the widget — the icon leads its row.
-	img := tr.Image()
-	iconX0, iconX1 := int(r.X)+2, int(r.X)+int(sz.Icon)
-	bestCol, bestRows := 0, 0
-	for x := iconX0; x <= iconX1; x++ {
-		rows := 0
-		for y := int(r.Y); y < int(r.Y+r.H); y++ {
-			c := img.RGBAAt(x, y)
-			if c.R >= 110 && c.R <= 205 && c.G >= 115 && c.G <= 205 && c.B >= 125 && c.B <= 210 {
-				rows++
+		if shotsEnabled() {
+			settleShot(tr)
+			f, err := os.Create(out + "/" + shot.name + ".png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tr.Image()); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if rows > bestRows {
-			bestCol, bestRows = x, rows
-		}
-	}
-	if bestCol == 0 || bestRows < 6 {
-		t.Fatalf("the folder glyph never painted in the icon zone x=%d..%d", iconX0, iconX1)
-	}
-	// The glyph's ink midpoint matches the widget's midpoint within 2px.
-	top, bottom := -1, -1
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		c := img.RGBAAt(bestCol, y)
-		if c.R >= 110 && c.R <= 205 && c.G >= 115 && c.G <= 205 && c.B >= 125 && c.B <= 210 {
-			if top < 0 {
-				top = y
-			}
-			bottom = y
-		}
-	}
-	if top < 0 {
-		t.Fatalf("the glyph's ink column went dark between frames")
-	}
-	mid := (top + bottom) / 2
-	if d := mid - int(r.Y+r.H/2); d < -2 || d > 2 {
-		t.Errorf("the glyph is not centered in the widget band: ink %d..%d (mid %d) of band mid %.1f",
-			top, bottom, mid, r.Y+r.H/2)
-	}
-	// The chevron's ink midline matches the band within 1px.
-	tk := tokens(true)
-	chevZone := ui.Rect{X: r.X + r.W - sz.Icon - 2, Y: r.Y, W: sz.Icon + 1, H: r.H}
-	cTop, cBot, _, _ := inkBox(img, chevZone, voice3(tk.Muted))
-	if cTop < 0 {
-		t.Fatalf("the chevron never painted in its slot x=%d..%d", int(chevZone.X), int(chevZone.X+chevZone.W))
-	}
-	if d := midOf(cTop, cBot) - int(r.Y+r.H/2); d < -1 || d > 1 {
-		t.Errorf("the chevron is not on the widget band's midline: ink %d..%d (mid %d) of band mid %.1f",
-			cTop, cBot, midOf(cTop, cBot), r.Y+r.H/2)
-	}
-	// The band seats flush and the centerline pin holds it.
-	if r.Y < statusRect.Y-0.5 || r.Y+r.H > statusRect.Y+statusRect.H+0.5 {
-		t.Errorf("the item rode past its card (y %.1f..%.1f of %.1f..%.1f)", r.Y, r.Y+r.H, statusRect.Y, statusRect.Y+statusRect.H)
 	}
 }
 
@@ -1601,48 +1295,6 @@ func floatShellPins(t *testing.T, tr *ui.Tester, name string, dark bool) ui.Rect
 		t.Errorf("%s: (3,12) misses the surface (%v) — radiusL is not the float tier", name, got)
 	}
 	return p
-}
-
-// TestFloatShadowCast pins the two cast shadows on a flat field.
-func TestFloatShadowCast(t *testing.T) {
-	for _, dark := range []bool{true, false} {
-		tr := ui.NewTester(func(c *ui.Context) {
-			tk := tokens(dark)
-			sz := sizes()
-			ui.Column(c).Background(tk.Sunken).Padding(80).Children(func() {
-				floatShell(c, tk, sz, "Probe float").Width(200).Height(96).Shrink(0)
-			})
-		}, 400, 300)
-		tr.SetDark(dark)
-		pump(tr, 6)
-		p, ok := tr.Find("Probe float")
-		if !ok {
-			t.Fatalf("dark=%v: the probe float never showed", dark)
-		}
-		img := tr.Image()
-		x0 := int(p.X)
-		lum := func(x, y int) float64 {
-			c := img.RGBAAt(x, y)
-			return 0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)
-		}
-		near, far, light := 0.0, 0.0, 0.0
-		rows := 0
-		for y := int(p.Y) + 12; y < int(p.Y+p.H)-12; y++ {
-			near += lum(x0-8, y)
-			far += lum(x0-48, y)
-			light += lum(x0+12, y)
-			rows++
-		}
-		near, far, light = near/float64(rows), far/float64(rows), light/float64(rows)
-		if near >= far*0.98 {
-			t.Errorf("dark=%v: the near edge reads %.2f light, far %.2f — the cast is not there", dark, near, far)
-		}
-		// The cast's near<far read proves elevation; the face sample only
-		// checks its ink.
-		if light <= 0 {
-			t.Errorf("dark=%v: the panel's face reads %.2f — the plate lost its ink", dark, light)
-		}
-	}
 }
 
 // focusReaderEditor clicks the reader body to give its editor focus.

@@ -66,6 +66,12 @@ func DialServerViaCONNECT(ctx context.Context, addr string, proxy *url.URL, forw
 	}
 	if res.StatusCode != 200 {
 		_ = c.Close()
+		if res.StatusCode == http.StatusProxyAuthRequired {
+			if proxy.User == nil {
+				return nil, fmt.Errorf("proxy %s: 407, missing credentials in proxy URL", proxyAddr)
+			}
+			return nil, fmt.Errorf("proxy %s: 407, bad credentials in proxy URL", proxyAddr)
+		}
 		return nil, fmt.Errorf("proxy error from %s while dialing %s: %v", proxyAddr, addr, res.Status)
 	}
 
@@ -75,8 +81,7 @@ func DialServerViaCONNECT(ctx context.Context, addr string, proxy *url.URL, forw
 	// no unbuffered data. But we can double-check.
 	if br.Buffered() > 0 {
 		_ = c.Close()
-		return nil, fmt.Errorf("unexpected %d bytes of buffered data from CONNECT proxy %q",
-			br.Buffered(), proxyAddr)
+		return nil, fmt.Errorf("unexpected %d bytes of buffered data from CONNECT proxy %q", br.Buffered(), proxyAddr)
 	}
 	return c, nil
 }

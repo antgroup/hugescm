@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +34,7 @@ func (a *App) composer(c *ui.Context, tk theme, sz metrics) {
 	case amending:
 		label = "Amend commit"
 	case n > 0:
-		label = fmt.Sprintf("Commit %d file%s", n, plural(n))
+		label = i18n.Sprintf("Commit %d file%s", n, plural(n))
 	}
 	// The box rides its content between four body lines and 40% of the
 	// window; the amend header adds a row.
@@ -59,12 +61,12 @@ func (a *App) composer(c *ui.Context, tk theme, sz metrics) {
 			}
 			head := ui.Row(c).Shrink(0).FillWidth().AlignItems(ui.Center).
 				Gap(sz.Gap).Padding(0, 0, sz.Gap, 0).Children(func() {
-				ui.Textf(c, "Amending %s", short).FontSize(sz.BodySize).
+				i18n.Textf(c, "Amending %s", short).FontSize(sz.BodySize).
 					TextColor(tk.Muted).Shrink(1).MinWidth(0)
 				ui.Spacer(c).Grow(1)
 				cancel := ui.ButtonBase(c.Key("amend-cancel")).
 					Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-					Radius(sz.RadiusS).Label("Amend cancel")
+					Radius(sz.RadiusS).Label(i18n.T("Amend cancel"))
 				if cancel.Hovered() {
 					cancel.Background(tk.Hairline)
 				}
@@ -92,7 +94,7 @@ func (a *App) composer(c *ui.Context, tk theme, sz metrics) {
 		})
 		box.Children(func() {
 			draft = ui.TextArea(c, &t.commitMsg).
-				Label("Commit message").Placeholder("Commit message…")
+				Label("Commit message").Placeholder(i18n.T("Commit message…"))
 			draft.Fill().Grow(1).MinHeight(0).Radius(sz.SheetRadius).
 				Background(tk.CodeBg).BorderWidth(0)
 			if a.focusComposer {
@@ -123,7 +125,7 @@ func (a *App) composer(c *ui.Context, tk theme, sz metrics) {
 				btn.Tooltip(reason)
 			}
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(sz.BodySize).FontWeight(600).
+				i18n.Text(c, label).FontSize(sz.BodySize).FontWeight(600).
 					TextColor(fg)
 			})
 			if btn.Clicked() {
@@ -156,7 +158,7 @@ func (a *App) lastCommitStrip(c *ui.Context, tk theme, sz metrics) {
 				note = "History could not be read"
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, note).FontSize(sz.BodySize).
+				i18n.Text(c, note).FontSize(sz.BodySize).
 					TextColor(tk.Muted)
 			})
 			return
@@ -164,7 +166,7 @@ func (a *App) lastCommitStrip(c *ui.Context, tk theme, sz metrics) {
 		// LAST COMMIT: small-caps label, subject, then hash and author in
 		// two tones.
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "LAST COMMIT").FontSize(sz.CapsSize).
+			i18n.Text(c, "LAST COMMIT").FontSize(sz.CapsSize).
 				FontWeight(600).LetterSpacing(0.10 * sz.CapsSize).
 				TextColor(tk.Faint)
 			ui.Text(c, cm.Message).FontSize(sz.BodySize).
@@ -172,7 +174,7 @@ func (a *App) lastCommitStrip(c *ui.Context, tk theme, sz metrics) {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(sz.XS).Children(func() {
 				ui.Text(c, cm.Hash[:min(7, len(cm.Hash))]).Font(diffFont).
 					FontSize(sz.MonoSize).TextColor(tk.Muted)
-				ui.Textf(c, "%s · %s", cm.Author, shortAgo(cm.When)).
+				i18n.Textf(c, "%s · %s", cm.Author, shortAgo(cm.When)).
 					FontSize(sz.CapsSize).TextColor(tk.Faint).Shrink(1).
 					MaxLines(1).MinWidth(0)
 			})
@@ -182,7 +184,7 @@ func (a *App) lastCommitStrip(c *ui.Context, tk theme, sz metrics) {
 		if b != nil && b.CanAmend() && !t.amendingNow() {
 			amend := ui.ButtonBase(c.Key("strip-amend")).
 				Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-				Radius(sz.RadiusS).Label("Amend")
+				Radius(sz.RadiusS).Label(i18n.T("Amend"))
 			// The wash chases; the edit glyph joins the icon family.
 			amend.Background(chrome.HoverFace(amend, amend.Hovered(), tk))
 			amend.Children(func() {
@@ -196,7 +198,7 @@ func (a *App) lastCommitStrip(c *ui.Context, tk theme, sz metrics) {
 		if b != nil && b.CanUndo() && t.undoable() && !t.amendingNow() {
 			undo := ui.ButtonBase(c.Key("strip-undo")).
 				Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
-				Radius(sz.RadiusS).Label("Undo last commit")
+				Radius(sz.RadiusS).Label(i18n.T("Undo last commit"))
 			undo.Background(chrome.HoverFace(undo, undo.Hovered(), tk))
 			undo.Children(func() {
 				// The backward arrow joins the icon family.
@@ -242,6 +244,9 @@ func (a *App) historyBody(c *ui.Context, tk theme, sz metrics) {
 		return
 	}
 	t.restoreHistoryScroll(sz)
+	// The checked-out branch wears the heavier chip weight; read it once
+	// for the whole list.
+	branch := t.branchName()
 	// Infinite scroll: the list asks for the next page as the rows in
 	// view come near the end.
 	t.historyList.NearEnd = 4
@@ -257,7 +262,7 @@ func (a *App) historyBody(c *ui.Context, tk theme, sz metrics) {
 		row.Background(chrome.RowFace(row, picked, tk))
 		chrome.RowMark(row, picked, tk, sz)
 		row.Children(func() {
-			refChips(c, cm.Refs, tk, sz)
+			refChips(c, cm.Refs, branch, tk, sz)
 			// The subject owns the row with a 120px floor; a chip row lowers it
 			// to 100 so the time cell still fits.
 			floor := float32(120)
@@ -305,7 +310,7 @@ func (a *App) historyFilterRow(c *ui.Context, t *workspaceTab, tk theme, sz metr
 			Height(sz.InputH).Shrink(0).
 			Children(func() {
 				in = ui.TextInput(c, &t.historyFilter).
-					Label("Search history").Placeholder("Search history").
+					Label("Search history").Placeholder(i18n.T("Search history")).
 					Fill().Radius(sz.RadiusS).Background(tk.Sunken).BorderWidth(0)
 			})
 		in.OnChange(func() {
@@ -343,12 +348,12 @@ func (a *App) historyFoot(c *ui.Context, t *workspaceTab, tk theme, sz metrics) 
 	case busy:
 		note = "Loading more…"
 	case end && query != "":
-		note = fmt.Sprintf("%d results", len(t.commitsSnapshot()))
+		note = i18n.Sprintf("%d results", len(t.commitsSnapshot()))
 	}
 	if note == "" {
 		return
 	}
-	ui.Text(c, note).FontSize(sz.CapsSize).TextColor(tk.Faint).
+	i18n.Text(c, note).FontSize(sz.CapsSize).TextColor(tk.Faint).
 		Padding(sz.XS, sz.Pad).Shrink(0)
 }
 
@@ -402,7 +407,7 @@ func (a *App) stashesBody(c *ui.Context, tk theme, sz metrics) {
 				chrome.RowMark(row, picked, tk, sz)
 				row.Children(func() {
 					// The reference is data in mono faint, not a verb.
-					ui.Textf(c, "stash@{%d}", s.Index).Font(diffFont).
+					i18n.Textf(c, "stash@{%d}", s.Index).Font(diffFont).
 						FontSize(sz.MonoSize).TextColor(tk.Faint).Shrink(0)
 					ui.Text(c, s.Message).FontSize(sz.BodySize).
 						TextColor(tk.Ink).Shrink(1).MaxLines(1).
@@ -425,14 +430,14 @@ func (a *App) stashesBody(c *ui.Context, tk theme, sz metrics) {
 					go t.loadStashDiff(s.Index)
 				}
 				row.PopoverMenu(func(m *ui.Menu) {
-					if m.Item("Apply").Chosen() {
+					if m.Item(i18n.T("Apply")).Chosen() {
 						go t.stashApplyApply(s.Index, false)
 					}
-					if m.Item("Pop").Chosen() {
+					if m.Item(i18n.T("Pop")).Chosen() {
 						go t.stashApplyApply(s.Index, true)
 					}
 					m.Separator()
-					if m.Item("Drop…").Chosen() {
+					if m.Item(i18n.T("Drop…")).Chosen() {
 						a.mu.Lock()
 						a.confirmDrop = true
 						a.confirmDropName = fmt.Sprintf("stash@{%d}", s.Index)
@@ -446,23 +451,34 @@ func (a *App) stashesBody(c *ui.Context, tk theme, sz metrics) {
 	})
 }
 
-// refChips paints a commit's branch and tag chips in the accent voice.
-func refChips(c *ui.Context, refs []string, tk theme, sz metrics) {
-	refChipsIn(c, refs, tk.AccentText, tk, sz)
+// refChips paints a commit's decorations in the History list: branches
+// in the text-safe accent, tags in the meta voice. headBranch names the
+// checked-out branch, which wears the heavier weight.
+func refChips(c *ui.Context, refs []git.Ref, headBranch string, tk theme, sz metrics) {
+	refChipsIn(c, refs, tk.AccentText, headBranch, tk, sz)
 }
 
-// refChipsIn paints chips in one voice; each is capped at refChipMax so
-// the subject's floor survives.
-func refChipsIn(c *ui.Context, refs []string, color ui.Color, tk theme, sz metrics) {
+// refChipsIn paints chips in one branch voice (the Graph passes its lane
+// color); a tag always takes the meta voice, so it never reads as a
+// branch. Each chip is capped at refChipMax so the subject's floor
+// survives.
+func refChipsIn(c *ui.Context, refs []git.Ref, branchVoice ui.Color, headBranch string, tk theme, sz metrics) {
 	for i, ref := range refs {
 		if i >= 3 {
 			break
 		}
-		fitted := tabLabelFit(c, ref, sz.BodySize, sz.RefChipMax)
+		fitted := tabLabelFit(c, ref.Name, sz.BodySize, sz.RefChipMax)
 		if fitted == "" {
 			continue
 		}
-		ui.Text(c, fitted).FontSize(sz.BodySize).
+		color, weight := branchVoice, 400
+		switch {
+		case ref.Kind == git.RefTag:
+			color = tk.Muted
+		case headBranch != "" && ref.Name == headBranch:
+			weight = 600
+		}
+		ui.Text(c, fitted).FontSize(sz.BodySize).FontWeight(weight).
 			TextColor(color).Shrink(0).MaxLines(1)
 	}
 }
@@ -501,6 +517,14 @@ func (a *App) graphBody(c *ui.Context, tk theme, sz metrics) {
 	laneStride := float32(9)
 	laneInk := float32(1.4)
 	dotR := float32(2.6)
+	// HEAD is the walk's tip, which a search can push out of view; the
+	// ring and label follow the hash, never the first visible row.
+	tip, tipOK := t.tipRow()
+	tipHash := ""
+	if tipOK {
+		tipHash = tip.Hash
+	}
+	branch := t.branchName()
 	// The lane head widens with the lanes but never past zoneMax, so the
 	// subject keeps its room.
 	zoneMax := float32(96)
@@ -518,6 +542,7 @@ func (a *App) graphBody(c *ui.Context, tk theme, sz metrics) {
 		}
 		row := g[i]
 		picked := t.selCommit == cm.Hash
+		head := tipHash != "" && cm.Hash == tipHash
 		// The text half is exactly History's chain; only the lane head differs.
 		rowEl := ui.ButtonBase(c.Key("graph " + cm.Hash)).
 			Height(sz.RowH).FillWidth().Shrink(0).
@@ -578,7 +603,6 @@ func (a *App) graphBody(c *ui.Context, tk theme, sz metrics) {
 				}
 				// The commit dot; the tip's row wears a ring and a punch.
 				if laneFits(row.lane) {
-					head := i == 0
 					r0 := dotR
 					if head {
 						r0 = dotR + 2.2
@@ -597,8 +621,15 @@ func (a *App) graphBody(c *ui.Context, tk theme, sz metrics) {
 					}
 				}
 			})
-			// The chips speak the lane's color.
-			refChipsIn(c, cm.Refs, laneColors[row.lane%len(laneColors)], tk, sz)
+			// The HEAD pointer speaks its own small-caps label, as git's
+			// decoration does; the checked-out branch then wears the
+			// heavier chip weight.
+			if head {
+				i18n.Text(c, "HEAD").FontSize(sz.CapsSize).FontWeight(600).
+					LetterSpacing(0.10 * sz.CapsSize).TextColor(tk.Muted).Shrink(0)
+			}
+			// The chips speak the lane's color; tags take the meta voice.
+			refChipsIn(c, cm.Refs, laneColors[row.lane%len(laneColors)], branch, tk, sz)
 			// History's chain minus the hash; the subject floor is 40 so the date
 			// cell never clips.
 			ui.Text(c, cm.Message).FontSize(sz.BodySize).

@@ -1,3 +1,6 @@
+// Copyright (c) 2016-present GitLab Inc.
+// Copyright ©️ Ant Group. All rights reserved.
+// SPDX-License-Identifier: MIT
 package git
 
 import (

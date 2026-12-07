@@ -8,7 +8,8 @@ func TestDefault(t *testing.T) {
 	if c.Terminal.Cursor != "beam" || c.Terminal.Theme != "default" ||
 		c.Terminal.FontSize != DefaultFontPt || c.Terminal.Scrollback != DefaultScrollback ||
 		c.Appearance.Zoom != DefaultZoomPct ||
-		c.Appearance.UISize != DefaultUIPt || c.Appearance.CodeSize != DefaultCodePt {
+		c.Appearance.UISize != DefaultUIPt || c.Appearance.CodeSize != DefaultCodePt ||
+		!c.Appearance.ProcessReadout {
 		t.Fatalf("defaults = %+v", c)
 	}
 }
@@ -47,6 +48,19 @@ func TestClampRanges(t *testing.T) {
 	}
 	if ClampZoom(0) != DefaultZoomPct || ClampZoom(50) != MinZoomPct || ClampZoom(999) != MaxZoomPct {
 		t.Errorf("zoom clamps failed")
+	}
+}
+
+// TestNormalizeLanguage pins the language vocabulary.
+func TestNormalizeLanguage(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "auto", "auto": "auto", "system": "auto", "nonsense": "auto",
+		"en": "en", "EN-US": "en", "english": "en",
+		"zh": "zh-CN", "zh-CN": "zh-CN", "zh-Hans": "zh-CN", "chinese": "zh-CN",
+	} {
+		if got := NormalizeLanguage(in); got != want {
+			t.Errorf("NormalizeLanguage(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

@@ -6,13 +6,13 @@ package views
 // own faces.
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
 	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 	"github.com/antgroup/hugescm/internal/diff"
 	"github.com/antgroup/hugescm/internal/icons"
@@ -46,7 +46,7 @@ type FileHistChrome struct {
 	MonoFont     string
 	Skeleton     func(c *ui.Context)
 	MainTabStrip func(c *ui.Context)
-	RefChips     func(c *ui.Context, refs []string)
+	RefChips     func(c *ui.Context, refs []git.Ref)
 	ChangeLane   func(c *ui.Context, key string, focused bool)
 	DiffViewer   func(c *ui.Context, d *diff.Pair, key string)
 }
@@ -82,10 +82,10 @@ func FileHistListPane(c *ui.Context, p FileHistParams, h FileHistHost, ch FileHi
 // fileHistHead is the lane's head row.
 func fileHistHead(c *ui.Context, path, backText, backLabel string, back func(), ch FileHistChrome, tk tokens.Theme, sz tokens.Metrics) {
 	ui.Row(c).Shrink(0).FillWidth().Height(sz.FileHeadH).AlignItems(ui.Center).
-		PaddingX(sz.Pad).Gap(sz.Gap).Label("The history of " + path).
+		PaddingX(sz.Pad).Gap(sz.Gap).Label(i18n.T("The history of ") + path).
 		Children(func() {
 			chrome.IconEl(c, icons.Slot(path), sz.Icon, tk.Muted)
-			ui.Text(c, path).Font(ch.MonoFont).
+			i18n.Text(c, path).Font(ch.MonoFont).
 				FontSize(sz.BodySize).TextColor(tk.Ink).
 				Shrink(1).MaxLines(1).MinWidth(0)
 			ui.Spacer(c).Grow(1)
@@ -95,7 +95,7 @@ func fileHistHead(c *ui.Context, path, backText, backLabel string, back func(), 
 				ui.Row(c).AlignItems(ui.Center).Gap(sz.XS).Children(func() {
 					// the back verb uses the icon family's chevron
 					chrome.IconEl(c, "chevron-left", sz.Icon, tk.Muted)
-					ui.Text(c, backText).FontSize(sz.BodySize).TextColor(tk.Muted)
+					i18n.Text(c, backText).FontSize(sz.BodySize).TextColor(tk.Muted)
 				})
 			})
 			if btn.Clicked() {
@@ -125,7 +125,7 @@ func FileHistRows(c *ui.Context, rows []git.CommitRow, sel string, h FileHistHos
 					ui.Text(c, cm.Hash[:min(7, len(cm.Hash))]).
 						Font(ch.MonoFont).FontSize(sz.MonoSize).
 						TextColor(tk.Faint).Shrink(0)
-					ui.Text(c, ShortAgo(cm.When)).
+					i18n.Text(c, ShortAgo(cm.When)).
 						Font(ch.MonoFont).FontSize(sz.MonoSize).
 						TextColor(tk.Faint).SingleLine().
 						Width(sz.TimeCol).TextAlign(ui.End).Shrink(0)
@@ -138,7 +138,7 @@ func FileHistRows(c *ui.Context, rows []git.CommitRow, sel string, h FileHistHos
 			if len(rows) == 200 {
 				ui.Row(c).FillWidth().PaddingY(sz.Gap).PaddingX(sz.Gap).
 					Children(func() {
-						ui.Text(c, "Only the 200 most recent commits touching this file are shown").
+						i18n.Text(c, "Only the 200 most recent commits touching this file are shown").
 							FontSize(sz.BodySize).TextColor(tk.Faint).Shrink(1).MinWidth(0)
 					})
 			}
@@ -169,11 +169,11 @@ func FileHistPatchPane(c *ui.Context, path, hash string, p FileHistParams, h Fil
 					ch.ChangeLane(c, "fh"+hash+"\x00"+path, head.Hovered() || head.FocusWithin())
 					if d := p.Patch; d != nil && !d.Binary {
 						if d.Adds > 0 {
-							ui.Textf(c, "+%d", d.Adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
+							i18n.Textf(c, "+%d", d.Adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
 								TextColor(tk.Success).Shrink(0)
 						}
 						if d.Dels > 0 {
-							ui.Textf(c, "−%d", d.Dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
+							i18n.Textf(c, "−%d", d.Dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
 								TextColor(tk.DeleText).Shrink(0)
 						}
 					}
@@ -202,13 +202,19 @@ func ShortAgo(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "now"
+		return i18n.T("now")
 	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
+		return i18n.Sprintf("%dm", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
+		return i18n.Sprintf("%dh", int(d.Hours()))
 	case d < 7*24*time.Hour:
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
+		return i18n.Sprintf("%dd", int(d.Hours()/24))
+	}
+	if i18n.Language() == "zh-CN" {
+		if t.Year() == time.Now().Year() {
+			return t.Format("1月2日")
+		}
+		return t.Format("2006年")
 	}
 	if t.Year() == time.Now().Year() {
 		return t.Format("Jan 2")

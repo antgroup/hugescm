@@ -65,6 +65,31 @@ func TestRunReportsWorktreeChanges(t *testing.T) {
 	waitEvent(t, ch, 3*time.Second, func(ev Event) bool { return ev.Worktree })
 }
 
+// TestRunReportsChangedPaths: a worktree batch carries the touched
+// root-relative paths so status can stay path-scoped.
+func TestRunReportsChangedPaths(t *testing.T) {
+	root := t.TempDir()
+	ch := start(t, root, nil)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ev := waitEvent(t, ch, 3*time.Second, func(ev Event) bool {
+		return ev.Worktree && len(ev.Changed) > 0
+	})
+	if ev.Overflow {
+		t.Fatal("one file must not overflow the path list")
+	}
+	found := false
+	for _, p := range ev.Changed {
+		if p == "a.txt" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("changed paths = %v, want a.txt", ev.Changed)
+	}
+}
+
 func TestRunReportsGitMeta(t *testing.T) {
 	root := t.TempDir()
 	git := filepath.Join(root, ".git")
@@ -130,21 +155,21 @@ func TestRunSkipsIgnoredDirs(t *testing.T) {
 
 func TestGitDirsResolvesLinkedWorktree(t *testing.T) {
 	root := t.TempDir()
-	real := filepath.Join(t.TempDir(), "gitdir")
-	if err := os.MkdirAll(real, 0o755); err != nil {
+	resolved := filepath.Join(t.TempDir(), "gitdir")
+	if err := os.MkdirAll(resolved, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+real+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: "+resolved+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gitDir, commonDir := gitDirs(root)
-	if gitDir != real || commonDir != real {
-		t.Fatalf("gitDirs = %q, %q, want %q twice", gitDir, commonDir, real)
+	if gitDir != resolved || commonDir != resolved {
+		t.Fatalf("gitDirs = %q, %q, want %q twice", gitDir, commonDir, resolved)
 	}
-	if err := os.WriteFile(filepath.Join(real, "commondir"), []byte("../common\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(resolved, "commondir"), []byte("../common\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, commonDir = gitDirs(root); commonDir != filepath.Join(filepath.Dir(real), "common") {
+	if _, commonDir = gitDirs(root); commonDir != filepath.Join(filepath.Dir(resolved), "common") {
 		t.Fatalf("common dir = %q", commonDir)
 	}
 }

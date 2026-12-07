@@ -11,12 +11,16 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 )
 
 // saveConflict is one refused write, captured for the dialog. The
 // pointer is guarded by App.mu; b is the backend that refused it.
 type saveConflict struct {
-	b       repoBackend
+	b       git.RepoBackend
 	ident   string // the code tab; "" for the reader face
 	reader  bool
 	key     string // the reader key when reader is true
@@ -36,8 +40,8 @@ type conflictReload struct {
 // raiseSaveConflict parks a moved-baseline refusal for the dialog. It
 // reports true when the error is a conflict, so the caller skips the
 // banner; another conflict already open still counts as handled.
-func (a *App) raiseSaveConflict(b repoBackend, ident string, reader bool, key, path string, content []byte, ver uint64, err error) bool {
-	if !errors.Is(err, errFileChanged) {
+func (a *App) raiseSaveConflict(b git.RepoBackend, ident string, reader bool, key, path string, content []byte, ver uint64, err error) bool {
+	if !errors.Is(err, git.ErrFileChanged) {
 		return false
 	}
 	a.mu.Lock()
@@ -77,13 +81,7 @@ func (a *App) saveConflictDialog(c *ui.Context) {
 	if !a.saveConflictOpen {
 		a.saveConflictOpen = true
 	}
-	msg := fmt.Sprintf("%v changed on disk after this tab read it. Overwrite it with your edits, reload the disk copy, or cancel.", sc.path)
-	r := ui.AlertDialogWith(c, &a.saveConflictOpen, "File changed on disk", msg,
-		ui.AlertButton{Label: "Cancel"},
-		// Reload also drops the buffer's edits: neither answer is the
-		// focus default, so Enter cancels instead of losing work.
-		ui.AlertButton{Label: "Reload from disk", Destructive: true},
-		ui.AlertButton{Label: "Overwrite", Destructive: true})
+	r := a.conflictDialog(c, sc.path)
 	if r == -1 {
 		return // still open
 	}
@@ -103,9 +101,14 @@ func (a *App) saveConflictDialog(c *ui.Context) {
 
 // overwriteConflict forces the captured buffer over the disk copy.
 func (a *App) overwriteConflict(sc *saveConflict) {
-	ctx, cancel := context.WithTimeout(context.Background(), repoWriteTimeout)
-	err := sc.b.WriteFileChecked(ctx, sc.path, sc.content, "")
-	cancel()
+	var err error
+	if sc.b == nil {
+		err = writeSimpleFile(sc.path, sc.content, "")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), repoWriteTimeout)
+		err = sc.b.WriteFileChecked(ctx, sc.path, sc.content, "")
+		cancel()
+	}
 	if err != nil {
 		a.setErr("save: %v", err)
 		a.invalidate()
@@ -116,16 +119,25 @@ func (a *App) overwriteConflict(sc *saveConflict) {
 
 // reloadConflict reads the disk copy; the frame resets the buffer.
 func (a *App) reloadConflict(sc *saveConflict) {
-	ctx, cancel := context.WithTimeout(context.Background(), repoReadTimeout)
-	content, missing, binary, truncated, _, err := sc.b.ReadBlobAt(ctx, "", sc.path, maxReaderBytes)
-	cancel()
+	var (
+		content                []byte
+		missing, binary, trunc bool
+		err                    error
+	)
+	if sc.b == nil {
+		content, missing, binary, trunc, err = readSimpleFile(sc.path)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), repoReadTimeout)
+		content, missing, binary, trunc, _, err = sc.b.ReadBlobAt(ctx, "", sc.path, git.MaxReaderBytes)
+		cancel()
+	}
 	res := &conflictReload{sc: *sc, content: content}
 	switch {
 	case err != nil:
 		res.err = err
 	case missing:
 		res.err = fmt.Errorf("%s is no longer on disk", sc.path)
-	case binary || truncated:
+	case binary || trunc:
 		res.err = fmt.Errorf("%s is no longer a text file", sc.path)
 	}
 	a.mu.Lock()
@@ -161,7 +173,7 @@ func (a *App) conflictReloadTick() {
 		}
 		t.readerEditor.Buffer.Reset(text)
 		atomic.StoreUint64(&t.readerSavedVer, t.readerEditor.Buffer.Version())
-		t.readerBase = fileStamp(res.content)
+		t.readerBase = git.Stamp(res.content)
 		t.readerBaseKey = res.sc.key
 	} else {
 		for i := range t.openFiles {
@@ -171,13 +183,13 @@ func (a *App) conflictReloadTick() {
 			}
 			ft.ed.Buffer.Reset(text)
 			ft.stampSaved(ft.ed.Buffer.Version())
-			ft.base = fileStamp(res.content)
+			ft.base = git.Stamp(res.content)
 			break
 		}
 	}
 	// The cached doc still holds the pre-reload text; the face rebuilds
 	// from the buffer, and a later reader read takes the disk copy.
-	t.forgetDoc(readerKey(t.treeHead, res.sc.path))
+	t.forgetDoc(files.Key(t.treeHead, res.sc.path))
 	a.invalidate()
 }
 
@@ -188,7 +200,7 @@ func (a *App) landSavedConflict(sc *saveConflict) {
 	if t == nil {
 		return
 	}
-	stamp := fileStamp(sc.content)
+	stamp := git.Stamp(sc.content)
 	if sc.reader {
 		t.mu.Lock()
 		if t.readerListKey == sc.key {
@@ -205,7 +217,7 @@ func (a *App) landSavedConflict(sc *saveConflict) {
 
 // noteFileBase seeds a code tab's disk baseline the first time its
 // editor exists and the buffer is clean.
-func (t *workspaceTab) noteFileBase(ft *fileTab, doc *readerDoc) {
+func (t *workspaceTab) noteFileBase(ft *fileTab, doc *files.Doc) {
 	if t == nil || ft == nil {
 		return
 	}
@@ -219,7 +231,7 @@ func (t *workspaceTab) noteFileBase(ft *fileTab, doc *readerDoc) {
 
 // noteReaderBase seeds the fallback reader's baseline when its buffer
 // first stands for a landed doc and is clean.
-func (t *workspaceTab) noteReaderBase(doc *readerDoc) {
+func (t *workspaceTab) noteReaderBase(doc *files.Doc) {
 	if t == nil {
 		return
 	}
@@ -250,23 +262,33 @@ func (a *App) checkActiveDisk() {
 	}
 	t.mu.Lock()
 	base, path, ident, b := ft.base, ft.path, fileTabIdent(ft), t.backend
+	simple := ft.simple
 	ver := ft.ed.Buffer.Version()
 	clean := !ft.dirty()
 	saving := ft.saving
 	t.mu.Unlock()
-	if base == "" || b == nil || saving {
+	if base == "" || (b == nil && !simple) || saving {
 		return
 	}
 	go func() {
-		ctx, cancel := t.readCtx()
-		disk, missing, binary, truncated, _, err := b.ReadBlobAt(ctx, "", path, maxReaderBytes)
-		cancel()
-		if err != nil || binary || truncated {
+		var (
+			disk                []byte
+			missing, bin, trunc bool
+			err                 error
+		)
+		if b == nil {
+			disk, missing, bin, trunc, err = readSimpleFile(path)
+		} else {
+			ctx, cancel := t.readCtx()
+			disk, missing, bin, trunc, _, err = b.ReadBlobAt(ctx, "", path, git.MaxReaderBytes)
+			cancel()
+		}
+		if err != nil || bin || trunc {
 			return
 		}
-		stamp := missingStamp
+		stamp := git.MissingStamp
 		if !missing {
-			stamp = fileStamp(disk)
+			stamp = git.Stamp(disk)
 		}
 		if stamp == base {
 			return
@@ -291,12 +313,12 @@ func (a *App) checkActiveDisk() {
 			curVer := cur.ed.Buffer.Version()
 			// The path is gone; the next save creates it rather than
 			// asking about a baseline that no longer exists.
-			cur.base = missingStamp
+			cur.base = git.MissingStamp
 			t.mu.Unlock()
 			if wasClean {
-				a.toast("error", path+" was deleted on disk")
+				a.toast("error", i18n.Sprintf("%s was deleted on disk", path))
 			} else {
-				a.raiseSaveConflict(b, ident, false, "", path, content, curVer, errFileChanged)
+				a.raiseSaveConflict(b, ident, false, "", path, content, curVer, git.ErrFileChanged)
 			}
 			return
 		}
@@ -315,6 +337,6 @@ func (a *App) checkActiveDisk() {
 		content := []byte(bufferString(cur.ed.Buffer))
 		ver = cur.ed.Buffer.Version()
 		t.mu.Unlock()
-		a.raiseSaveConflict(b, ident, false, "", path, content, ver, errFileChanged)
+		a.raiseSaveConflict(b, ident, false, "", path, content, ver, git.ErrFileChanged)
 	}()
 }

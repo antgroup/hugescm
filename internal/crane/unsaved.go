@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
 )
 
 // unsavedActionKind names what the gate guards.
@@ -28,7 +30,7 @@ type unsavedResult struct {
 // unsavedFile is one dirty buffer captured for the save-all path.
 type unsavedFile struct {
 	tab     *workspaceTab
-	backend repoBackend
+	backend git.RepoBackend
 	path    string
 	content []byte
 	ver     uint64
@@ -66,7 +68,7 @@ func (a *App) unsavedFiles() []unsavedFile {
 				ident := fileTabIdent(ft)
 				content := []byte(*ft.pendingDraft)
 				base := ft.pendingBase
-				stamp := fileStamp(content)
+				stamp := git.Stamp(content)
 				codePaths[ft.path] = true
 				out = append(out, unsavedFile{
 					tab: t, backend: b, path: ft.path,
@@ -95,7 +97,7 @@ func (a *App) unsavedFiles() []unsavedFile {
 			snap := ft.ed.Buffer.Snapshot()
 			ident, ver := fileTabIdent(ft), snap.Version()
 			content := bufferBytes(snap)
-			stamp := fileStamp(content)
+			stamp := git.Stamp(content)
 			codePaths[ft.path] = true
 			out = append(out, unsavedFile{
 				tab: t, backend: b, path: ft.path,
@@ -114,7 +116,7 @@ func (a *App) unsavedFiles() []unsavedFile {
 			snap := st.Buffer.Snapshot()
 			ver := snap.Version()
 			content := bufferBytes(snap)
-			stamp := fileStamp(content)
+			stamp := git.Stamp(content)
 			base := t.readerBase
 			out = append(out, unsavedFile{
 				tab: t, backend: b, path: t.selPath,
@@ -183,6 +185,9 @@ func (a *App) shouldBlockClose() bool { return a.unsavedGuard(unsavedQuit, "") }
 func (a *App) unsavedCancel() {
 	a.mu.Lock()
 	a.unsavedAction, a.unsavedRepo, a.unsavedN = unsavedNone, "", 0
+	// A canceled repository switch also drops its requested view: the next
+	// manual open must not land on the form the hand-off asked for.
+	a.pendingViewSet = false
 	a.mu.Unlock()
 }
 
@@ -203,6 +208,11 @@ func (a *App) unsavedAnswered(answer int) {
 		a.unsavedCancel()
 		return
 	}
+	// A save-all has no path to write an untitled buffer to, so ask for
+	// one first; a canceled chooser aborts the save and keeps the dialog.
+	if !a.adoptUntitledForSave() {
+		return
+	}
 	files := a.unsavedFiles()
 	if len(files) == 0 {
 		a.unsavedAnswered(1)
@@ -218,15 +228,21 @@ func (a *App) unsavedAnswered(answer int) {
 			if f.claim != nil && !f.claim() {
 				continue // a write was already in flight; the frame re-asks
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), repoWriteTimeout)
-			err := f.backend.WriteFileChecked(ctx, f.path, f.content, f.base)
-			cancel()
+			var err error
+			if f.backend == nil {
+				// A simple face outside any repository writes the disk itself.
+				err = writeSimpleFile(f.path, f.content, f.base)
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), repoWriteTimeout)
+				err = f.backend.WriteFileChecked(ctx, f.path, f.content, f.base)
+				cancel()
+			}
 			f.apply(err == nil)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
-				if errors.Is(err, errFileChanged) {
+				if errors.Is(err, git.ErrFileChanged) {
 					a.raiseSaveConflict(f.backend, f.ident, f.reader, f.key, f.path, f.content, f.ver, err)
 					break // one conflict at a time; the rest stay dirty
 				}
@@ -256,7 +272,7 @@ func (a *App) unsavedTick() {
 	if res != nil {
 		if res.err != nil {
 			a.setErr("save: %v", res.err)
-			if errors.Is(res.err, errFileChanged) {
+			if errors.Is(res.err, git.ErrFileChanged) {
 				// The conflict dialog owns the next move; re-asking the
 				// save-all now would only fail the same file again.
 				a.invalidate()

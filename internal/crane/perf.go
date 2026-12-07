@@ -14,9 +14,20 @@ var perfEnabled = true
 // perfTick is the sampler's period.
 const perfTick = 10 * time.Second
 
+// processReadoutOn reports whether the status bar's readout is wanted. The
+// setting is UI-thread state but the sampler goroutine reads it too.
+func (a *App) processReadoutOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.processReadout
+}
+
 // perfSample reads the process and publishes the formatted readout.
 // The first sample has no CPU baseline and shows "--".
 func (a *App) perfSample() {
+	if !a.processReadoutOn() {
+		return
+	}
 	st, ok := sysmon.Read()
 	if !ok {
 		return

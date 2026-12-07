@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/diff"
 )
 
@@ -44,8 +46,8 @@ func (m diffMode) resolve(included bool) diffMode {
 // was there before and the other side is there now: an explicitly opened
 // empty scope stays, a partially staged file stays on either side, and
 // All has no side to follow.
-func followDiffMode(prevStaged, prevUnstaged, staged, unstaged []fileEntry, path string, mode diffMode) diffMode {
-	var cur, prev, other []fileEntry
+func followDiffMode(prevStaged, prevUnstaged, staged, unstaged []git.FileEntry, path string, mode diffMode) diffMode {
+	var cur, prev, other []git.FileEntry
 	switch mode {
 	case diffWorktree:
 		cur, prev, other = unstaged, prevUnstaged, staged
@@ -73,6 +75,68 @@ func (m diffMode) key(path string) string {
 	default:
 		return diffKey(path, false)
 	}
+}
+
+// modeOfDiffKey reads a diff key's side back.
+func modeOfDiffKey(key string) diffMode {
+	switch {
+	case strings.HasPrefix(key, "S:"):
+		return diffStaged
+	case strings.HasPrefix(key, "A:"):
+		return diffAll
+	default:
+		return diffWorktree
+	}
+}
+
+// groupDiffPaths is the group review tab's set for one side, in status
+// order. A folder prefix narrows it to that subtree.
+func (t *workspaceTab) groupDiffPaths(mode diffMode, prefix string) []string {
+	if t == nil {
+		return nil
+	}
+	var rows []git.FileEntry
+	switch mode {
+	case diffStaged:
+		rows = t.stagedSnapshot()
+	case diffAll:
+		rows = files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
+	default:
+		rows = t.unstagedSnapshot()
+	}
+	paths := make([]string, 0, len(rows))
+	for _, f := range rows {
+		if prefix != "" && f.Path != prefix && !strings.HasPrefix(f.Path, prefix+"/") {
+			continue
+		}
+		paths = append(paths, f.Path)
+	}
+	return paths
+}
+
+// groupLand keeps a group tab's current file on its side: a vanished
+// file resumes at the same index, clamped to the new set; an empty set
+// leaves no file and the face says so. It returns the current diff key,
+// the set and the index (-1 when empty).
+func (t *workspaceTab) groupLand(ft *fileTab) (string, []string, int) {
+	paths := t.groupDiffPaths(ft.diffMode, ft.groupPrefix)
+	current := diffPathOf(ft.path)
+	if current != "" {
+		for i, p := range paths {
+			if p == current {
+				ft.groupIndex = i
+				return ft.path, paths, i
+			}
+		}
+	}
+	if len(paths) == 0 {
+		ft.path, ft.groupIndex = "", 0
+		return "", paths, -1
+	}
+	idx := min(max(ft.groupIndex, 0), len(paths)-1)
+	ft.groupIndex = idx
+	ft.path = ft.diffMode.key(paths[idx])
+	return ft.path, paths, idx
 }
 
 // label is the header chip's word.
@@ -130,7 +194,7 @@ func (t *workspaceTab) loadDiff(path string, mode diffMode) {
 		oldRev, newRev = "HEAD", ""
 	}
 	read := func(rev string) blobSide {
-		c, miss, bin, tr, size, err := b.ReadBlobAt(ctx, rev, path, maxReaderBytes)
+		c, miss, bin, tr, size, err := b.ReadBlobAt(ctx, rev, path, git.MaxReaderBytes)
 		return blobSide{content: c, missing: miss, binary: bin, trunc: tr, size: size, err: err}
 	}
 	var oldS, newS blobSide

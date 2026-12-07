@@ -13,8 +13,12 @@ import (
 
 // filesChrome builds the injected rendering for one reader frame.
 func (a *App) filesChrome(c *ui.Context, t *workspaceTab, tk theme, sz metrics) views.Chrome {
+	refMods, refKey := a.keyParts("find_references")
 	return views.Chrome{
-		MonoFont: diffFont,
+		MonoFont:       diffFont,
+		EditorBindings: a.editorBindings(),
+		ReferencesMods: refMods,
+		ReferencesKey:  refKey,
 		CodeTheme: func(c *ui.Context) *editor.Theme {
 			return a.codeTheme(c, tk)
 		},
@@ -23,6 +27,9 @@ func (a *App) filesChrome(c *ui.Context, t *workspaceTab, tk theme, sz metrics) 
 		},
 		Skeleton: func(c *ui.Context) {
 			a.diffSkeleton(c, tk, sz)
+		},
+		SkeletonDue: func(key string) bool {
+			return a.docSkeletonDue(t, key)
 		},
 		Markdown: func(c *ui.Context, text string) {
 			a.readerMarkdownText(c, t, text, tk, sz)

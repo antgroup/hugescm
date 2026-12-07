@@ -50,13 +50,14 @@
 
 | 文档 | 描述 |
 |------|------|
-| [desktop/README.md](desktop/README.md) | Crane 概览（实验性） - 能力、构建、快捷键 |
-| [desktop/architecture.md](desktop/architecture.md) | 架构 - 窗口与状态模型、内部包、后端抽象、加载线程 |
-| [desktop/session.md](desktop/session.md) | 会话恢复 - 保存内容、恢复时序、失败策略、分阶段计划 |
+| [desktop/README.md](desktop/README.md) | Crane 概览（实验性） - 能力、构建、启动形态、快捷键 |
+| [desktop/architecture.md](desktop/architecture.md) | 架构 - 进程与包结构、窗口与状态模型、后端抽象、数据流 |
+| [desktop/modules.md](desktop/modules.md) | 代码结构 - 分层、模块归属与依赖门禁 |
+| [desktop/session.md](desktop/session.md) | 会话恢复 - 保存内容、schema、恢复时序、失败策略 |
 | [desktop/ui.md](desktop/ui.md) | 界面与设计语言 - 布局、面层、字体、状态语法、组件规则 |
 | [desktop/features.md](desktop/features.md) | 功能 - 文件、编辑器、diff、历史、doctor、终端、设置 |
-| [desktop/quality.md](desktop/quality.md) | 质量 - 三道门禁、评审标准、缺陷分级 |
-| [desktop/roadmap.md](desktop/roadmap.md) | 路线图 - 定位、里程碑、非目标、开放问题 |
+| [desktop/quality.md](desktop/quality.md) | 质量 - 测试与 CI、界面证据、实机验收、缺陷分级 |
+| [desktop/roadmap.md](desktop/roadmap.md) | 路线图 - 定位、现状、近期方向、非目标 |
 
 ---
 
@@ -207,7 +208,7 @@ enable_cdc = true      # 启用 CDC 分片
 ## 获取帮助
 
 - **命令帮助**：`zeta <command> -h`
-- **问题反馈**：提交 Issue 到内部代码仓库
+- **问题反馈**：在项目的 GitHub Issues 提交
 - **技术支持**：联系 Zeta 团队
 
 ---

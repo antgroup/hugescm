@@ -1,10 +1,58 @@
 package crane
 
 import (
-	"fmt"
+	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
 )
+
+// docSkeletonDelay is how long a doc-less reader face keeps the bare
+// paper before it paints the skeleton. The quality gate shows a loading
+// face only past 300ms, and a worktree read lands well inside the window:
+// opening a file paints its text on the frame after the click instead of
+// flashing gray bars for one frame.
+const docSkeletonDelay = 300 * time.Millisecond
+
+// docSkeletonDue reports whether key's wait has run past the skeleton
+// window. It starts the clock on a key's first miss and arms one timer
+// that repaints the frame opening the skeleton, so a slow read still
+// tells its story. The timer is per key: a new aim starts a new window.
+func (a *App) docSkeletonDue(t *workspaceTab, key string) bool {
+	if t == nil || t.closed.Load() {
+		return true
+	}
+	now := time.Now()
+	t.mu.Lock()
+	if t.docWaitKey != key {
+		t.clearDocWait()
+		t.docWaitKey, t.docWaitSince = key, now
+	}
+	wait := now.Sub(t.docWaitSince)
+	due := wait >= docSkeletonDelay
+	if !due && t.docWaitTimer == nil {
+		t.docWaitTimer = time.AfterFunc(docSkeletonDelay-wait, func() {
+			t.mu.Lock()
+			t.docWaitTimer = nil
+			t.mu.Unlock()
+			t.invalidate()
+		})
+	}
+	t.mu.Unlock()
+	return due
+}
+
+// endDocWait retires the skeleton clock once key's doc lands, so a later
+// re-read of the same key gets its own window instead of a stale one.
+// The caller holds tab.mu.
+func (t *workspaceTab) endDocWait(key string) {
+	if t.docWaitKey == key {
+		t.clearDocWait()
+	}
+}
 
 // ---- Files view: the reader ----
 // parkReaderEdits flushes the fallback reader's dirty buffer before
@@ -34,7 +82,7 @@ func (a *App) writeReaderBuffer(t *workspaceTab, next string, moving bool) {
 	t.mu.Lock()
 	st := t.readerEditor
 	key := t.readerListKey
-	old := readerKeyPath(key)
+	old := files.KeyPath(key)
 	if key == "" || old == "" || st == nil || st.ReadOnly ||
 		st.Buffer.Version() == t.readerSavedAt() || key == t.readerFlushKey ||
 		(moving && old == next) || (!moving && old != next) {
@@ -79,7 +127,7 @@ func (a *App) writeReaderBuffer(t *workspaceTab, next string, moving bool) {
 		}
 		if t.readerEditor == st && t.readerListKey == key {
 			atomic.StoreUint64(&t.readerSavedVer, ver)
-			t.readerBase = fileStamp(content)
+			t.readerBase = git.Stamp(content)
 			// The cached doc still holds the pre-save text; drop it and
 			// let the frame rebuild a clean code tab on the same path (the
 			// face mutates its editor on the UI thread, so only a path
@@ -124,8 +172,9 @@ func (a *App) wantReader(t *workspaceTab, path string) {
 	// The aim-and-occupy read is one locked look.
 	t.mu.Lock()
 	head := t.treeHead
-	key := readerKey(head, path)
-	occupied := t.readerKey == key || t.readerBusy != ""
+	key := files.Key(head, path)
+	stale := t.readerStale
+	occupied := (t.readerKey == key && !stale) || t.readerBusy != ""
 	failed := t.readerFailed == key
 	t.mu.Unlock()
 	if head == "" {
@@ -145,7 +194,7 @@ func (t *workspaceTab) readerFailedKey() string {
 }
 
 // readerSnapshot hands the pane the landed doc for the current pick.
-func (t *workspaceTab) readerSnapshot(head, path string) *readerDoc {
+func (t *workspaceTab) readerSnapshot(head, path string) *files.Doc {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.docFor(head, path)
@@ -169,7 +218,7 @@ func (t *workspaceTab) loadReaderDoc(head string) {
 	t.mu.Lock()
 	b := t.backend
 	path := t.selPath
-	key := readerKey(head, path)
+	key := files.Key(head, path)
 	if b == nil || path == "" {
 		t.mu.Unlock()
 		return
@@ -200,38 +249,41 @@ func (t *workspaceTab) loadReaderDoc(head string) {
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			wt.content, wt.missing, wt.binary, wt.trunc, wt.size, wt.err =
-				b.ReadBlobAt(ctx, "", path, maxReaderBytes)
+				b.ReadBlobAt(ctx, "", path, git.MaxReaderBytes)
 		})
 		// An unborn HEAD has no committed side to ask for.
 		if head != "" {
 			wg.Go(func() {
 				hd.content, hd.missing, hd.binary, hd.trunc, hd.size, hd.err =
-					b.ReadBlobAt(ctx, "HEAD", path, maxReaderBytes)
+					b.ReadBlobAt(ctx, "HEAD", path, git.MaxReaderBytes)
 			})
 		}
 		wg.Wait()
 		if wt.err == nil && wt.missing {
+			// The banner already names the path; the detail only says
+			// which side missed it.
 			switch {
 			case head == "":
-				wt.err = fmt.Errorf("%s: not a file in the worktree", path)
+				wt.err = errors.New("not a file in the worktree")
 			case hd.err != nil:
 				wt.err = hd.err
 			case hd.missing:
-				wt.err = fmt.Errorf("%s: not a file in the HEAD tree", path)
+				wt.err = errors.New("not a file in the HEAD tree")
 			}
 		}
 		if wt.err != nil {
 			t.mu.Lock()
 			t.readerBusy = ""
 			t.readerFailed = key
+			t.endDocWait(key)
 			t.mu.Unlock()
 			t.repoErr("Cannot read "+path, wt.err)
 			return
 		}
 		if wt.missing {
-			doc = newReaderDoc(path, head, hd.content, hd.binary, hd.trunc, hd.size)
+			doc = files.NewDoc(path, head, hd.content, hd.binary, hd.trunc, hd.size)
 		} else {
-			doc = newReaderDoc(path, head, wt.content, wt.binary, wt.trunc, wt.size)
+			doc = files.NewDoc(path, head, wt.content, wt.binary, wt.trunc, wt.size)
 			doc.FromWorktree = true
 			// HEAD's text rides along for the gutter; a failure just skips bars.
 			// The raw text (line endings included) matches the buffer's own
@@ -245,10 +297,11 @@ func (t *workspaceTab) loadReaderDoc(head string) {
 		if wt.missing {
 			rawRev = "HEAD"
 		}
-		if merr := attachMediaDoc(ctx, b, doc, rawRev); merr != nil {
+		if merr := files.AttachMediaDoc(ctx, b, doc, rawRev); merr != nil {
 			t.mu.Lock()
 			t.readerBusy = ""
 			t.readerFailed = key
+			t.endDocWait(key)
 			t.mu.Unlock()
 			t.repoErr("Cannot read "+path, merr)
 			return
@@ -259,12 +312,14 @@ func (t *workspaceTab) loadReaderDoc(head string) {
 	}
 	t.mu.Lock()
 	if t.treeDocs == nil {
-		t.treeDocs = map[string]*readerDoc{}
+		t.treeDocs = map[string]*files.Doc{}
 	}
 	t.treeDocs[key] = doc
+	t.endDocWait(key)
 	// Land only while the aim still holds.
 	if t.selPath == path && t.treeHead == head {
 		t.readerDoc, t.readerKey, t.readerFailed = doc, key, ""
+		t.readerStale = false
 	}
 	t.readerBusy = ""
 	t.mu.Unlock()

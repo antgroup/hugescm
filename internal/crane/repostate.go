@@ -7,6 +7,10 @@ package crane
 // one seam of its own. The tab's mu guards every field here.
 
 import (
+	"context"
+	"time"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/diff"
 )
 
@@ -14,9 +18,11 @@ import (
 // read by the view snapshots.
 type repoState struct {
 	// The working set's last status answer.
-	staged, unstaged []fileEntry
+	staged, unstaged []git.FileEntry
 	statusBusy       bool
 	statusAgain      bool // a refresh asked while one was in flight
+	statusCancel     context.CancelFunc
+	statusStarted    time.Time // when the in-flight read began
 	statusLoaded     bool
 	statusFailed     bool // the last status read failed; the pane offers retry
 
@@ -45,31 +51,31 @@ type repoState struct {
 	historyQuery string
 	historySkip  int
 	historyBusy  bool
-	historyEnd   bool                // a short page ended the walk
-	historyRefs  map[string][]string // the walk's ref decorations, fetched once
-	historyGen   int                 // drops a page a reset superseded
+	historyEnd   bool                 // a short page ended the walk
+	historyRefs  map[string][]git.Ref // the walk's ref decorations, fetched once
+	historyGen   int                  // drops a page a reset superseded
 
 	// The walk's tip, kept apart from the visible rows: a search pages
 	// matches, while Amend, Undo and the LAST COMMIT strip need HEAD's
 	// commit whatever the filter shows.
-	tip   commitRow
+	tip   git.CommitRow
 	tipOK bool
 
 	// The stash list, the landed stash's per-file slices and hunk totals.
-	stashes              []stashRow
-	stashFiles           []*stashFileDiff
+	stashes              []git.StashRow
+	stashFiles           []*git.StashFileDiff
 	stashAdds, stashDels int    // the title row's ± from the hunk lines
 	stashKey             string // the stash key the landed files answer for
 	stashBusy            string
 	stashFailed          string // the stash key whose read failed; no per-frame retry
 
 	// The picked commit's changeset and the detail card's opened patch.
-	commitFiles          []commitFile // the detail card's stat rows
-	commitFilesFor       string       // the pick the loader is running for
-	commitFilesLoadedFor string       // the pick the landed rows answer for
-	commitPatch          *diff.Pair   // that file's landed patch
-	commitPatchBusy      string       // the "hash\x00path" the loader is running for
-	commitPatchKey       string       // the key the landed patch answers for
+	commitFiles          []git.CommitFile // the detail card's stat rows
+	commitFilesFor       string           // the pick the loader is running for
+	commitFilesLoadedFor string           // the pick the landed rows answer for
+	commitPatch          *diff.Pair       // that file's landed patch
+	commitPatchBusy      string           // the "hash\x00path" the loader is running for
+	commitPatchKey       string           // the key the landed patch answers for
 
 	// The current branch and its upstream drift.
 	syncUpstream string // the current branch's upstream

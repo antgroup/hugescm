@@ -78,13 +78,17 @@ func (l *procAttrList) asStartupInfoEx() *windows.ProcThreadAttributeList {
 // workspace reset while the shell is still streaming), the same shape
 // pty_unix.go guards with.
 type PTY struct {
-	mu     sync.Mutex
-	hpc    windows.Handle
-	outR   *os.File // conhost → us (our read end of the output pipe)
-	inW    *os.File // us → conhost (our write end of the input pipe)
-	attr   *procAttrList
-	proc   *os.Process
-	exited atomic.Bool
+	mu   sync.Mutex
+	hpc  windows.Handle
+	outR *os.File // conhost → us (our read end of the output pipe)
+	inW  *os.File // us → conhost (our write end of the input pipe)
+	attr *procAttrList
+	proc *os.Process
+	// procEvents carries a job-object hint that the process tree changed
+	// (nil = no job watcher; the persona beat polls).
+	procEvents chan struct{}
+	procStop   func()
+	exited     atomic.Bool
 }
 
 // copyOut snapshots the handles the transport calls use, under the mutex.
@@ -126,6 +130,7 @@ func (p *PTY) Close() {
 	if !p.exited.CompareAndSwap(false, true) {
 		return
 	}
+	p.stopProcWatch()
 	go func() {
 		p.mu.Lock()
 		hpc, outR, inW, attr, proc := p.hpc, p.outR, p.inW, p.attr, p.proc
@@ -231,6 +236,8 @@ func (p *PTY) Start(cmd *exec.Cmd) error {
 		return err
 	}
 	p.proc, _ = os.FindProcess(int(procInfo.ProcessId))
+	// Bind the shell to a job so child births/exits nudge the persona beat.
+	p.startProcWatch(int(procInfo.ProcessId))
 	_ = windows.CloseHandle(procInfo.Process)
 	_ = windows.CloseHandle(procInfo.Thread)
 	return nil

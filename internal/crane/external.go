@@ -6,7 +6,6 @@ package crane
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 
@@ -14,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/views"
 )
 
@@ -61,8 +62,8 @@ func (a *App) ensureExternalDoc(ft *fileTab) {
 		ft.extErr = err.Error()
 		return
 	}
-	if info.Size() > maxReaderBytes {
-		ft.extErr = fmt.Sprintf("%s is %s — too large to open", ft.path, files.HumanSize(info.Size()))
+	if info.Size() > git.MaxReaderBytes {
+		ft.extErr = i18n.Sprintf("%s is %s — too large to open", ft.path, files.HumanSize(info.Size()))
 		return
 	}
 	content, err := os.ReadFile(ft.path)

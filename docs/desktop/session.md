@@ -1,213 +1,120 @@
-# Session restore
+# 会话恢复
 
-How Crane remembers a workspace across launches: what is saved, when it
-is restored, and what is deliberately never persisted.
+Crane 用 `<user-data>/session.json` 记住工作区，让下次启动回到离开时的样子。
 
-## 1. Goals
+## 1. 范围
 
-- Reopen the last repository with the same view (Changes / Files /
-  History / Graph / Stashes / Doctor), sidebar width, terminal panel
-  state and open file tabs.
-- Restore the tree's open directories, each list's scroll position and
-  the active editor's caret and vertical scroll.
-- Restore unsaved code and Files-reader buffers as dirty tabs after a
-  crash, with the disk baseline they were edited from.
-- Restore silently. A missing repository or file never blocks startup
-  with a dialog.
-- Keep the file local, small and crash-safe.
+保存：仓库、视图、列表列宽度、选中项、文件 tab、提交草稿、展开目录、列表
+滚动、活动编辑器光标、终端布局与各 pane 的 scrollback、未保存 draft。
 
-## 2. Non-goals
+不保存：终端进程；对话框、浮层、通知等临时界面；窗口几何（由 mygo 的
+`window-state.json` 负责）；多仓库窗口（`tabs` 数组保留形状，只恢复第一条）。
 
-- Unsaved editor buffers ride the session as drafts and come back as
-  dirty tabs after a crash (hot exit). See §5 and §8 P3.
-- Terminal processes, scrollback and working directories. See §8 P2.
-- Transient UI: dialogs, confirms, branch/repository pickers, the
-  Command Center, search overlays, notifications, in-flight Doctor
-  sweeps, hover and pointer state.
-- Window geometry. mygo's `WindowOptions.StateKey` already restores
-  position, size, maximized and full-screen through
-  `window-state.json`, including off-screen clamping.
-- Multiple repositories per window. The window currently holds one
-  workspace tab; the `tabs` array stays in the schema for a future
-  multi-repo tab bar, and only the first record is restored.
+## 2. 存储与边界
 
-## 3. Layers
+缩进 JSON，整数 `version`，未知字段忽略，较新版本保留已知字段。权限
+`0600`；语义变化后 500 ms 防抖写入，退出时同步落盘；临时文件 + `rename`。
+JSON 损坏时改名为 `.bak` 并从空会话启动；其他读取错误保留原文件。
 
-| Layer | Lifetime | Examples |
-|---|---|---|
-| Window | per window, mygo | position, size, maximized |
-| Workspace | per repository | view, sidebar width, open dirs, list scroll, open file tabs, caret/scroll, commit draft, selections, unsaved drafts |
-| Process | never persisted | dialogs, overlays, terminal processes, Doctor sweeps |
+| 边界 | 值 |
+|---|---|
+| 工作区 tab / 每个 tab 的打开文件 | 32 / 24 |
+| 展开目录 / 最近仓库 | 128 / 20 |
+| 列表列宽度 | 240–360 DIP |
+| History 搜索框 / 搜索历史 | 200 字符 / 20 条 |
+| 单个 draft / 整份 draft | 2 MiB / 8 MiB |
+| 终端 pane / 嵌套深度 | 4 / 3 |
 
-The workspace layer is keyed by the repository path inside the current
-session file. A future P2 moves it to a `workspaces` map keyed by the
-canonicalized path so switching back to a repository restores its own
-state even after it left the window.
-
-## 4. Storage
-
-- Path: `<user-data>/session.json` (`mygo.App.Path(PathUserData)`).
-- Format: indented JSON, schema `version` integer, unknown fields
-  ignored, forward-incompatible versions still parse known fields.
-- Mode: `0600`; repository paths are private. The temp file is chmodded
-  before the atomic rename.
-- Write: 500 ms debounce after a semantic change, plus a synchronous
-  flush on quit; temp file + `rename`. Never on every frame.
-- Corrupt file: rename to `session.json.bak` and start from an empty
-  session. A read error other than malformed JSON is not corruption and
-  keeps the file.
-- Bounds: `MaxTabs=32`, `MaxOpenFiles=24`, `TopRepos=20`, sidebar
-  `240..360`, scroll offsets `>= 0`, open-dir lists capped and sorted,
-  drafts `MaxDraftBytes=2 MiB` each and `MaxDraftTotal=8 MiB` per file.
-
-## 5. Schema
-
-P1 fields are marked; the rest is the target shape.
+## 3. 文件格式
 
 ```jsonc
 {
   "version": 1,
-
   "active": 0,
   "recentRepos": ["/Users/me/dev/crane"],
+  "searchHistory": ["needle"],
 
   "termTabs": 1, "termTab": 0, "termOpen": true, "termH": 260,
   "termCollapsed": false, "termZoomed": false, "sideCollapsed": false,
+  // axis: columns（并排）/ rows（上下）；ratio 为第一个子节点的 10–90%
+  "termPanes": {"axis": "columns", "ratio": 50, "first": {}, "second": {}},
+  "termFocus": 0,
 
   "tabs": [{
     "path": "/Users/me/dev/crane",
-    "view": "changes",
-    "sidebarW": 280,
+    "view": "Changes",
+    "sidebarW": 292,
     "commitDraft": "",
 
-    // selections (existing)
     "selFile": "cmd/crane/main.go",
-    "selStaged": "", "selCommit": "3ae6b9e…", "selStash": "stash@{0}",
-    "diffStaged": false, "filesSel": "cmd/crane",
-    // the reader's inline line blame toggle
-    "blame": true,
-    // the Files reader's unsaved buffer (nil when clean)
-    "filesDraft": "…", "filesDraftBase": "sha256…",
+    "selStaged": "", "selCommit": "3ae6b9e", "selStash": "stash@{0}",
+    "diffStaged": false, "filesSel": "cmd/crane", "blame": true,
 
-    // P1: expanded trees
+    "changesFlat": false, "changesSort": 0,
     "changesOpen": ["cmd", "cmd/crane"],
-    "filesOpen": ["cmd", "cmd/crane", "docs"],
-
-    // P1: list scroll, DIPs
+    "filesOpen": ["cmd", "docs"],
     "changesScroll": 0, "filesScroll": 120,
     "historyScroll": 0, "graphScroll": 0, "stashesScroll": 0,
+    "historyFilter": "",
 
-    // open file tabs; P1 adds the caret/scroll of the active reader.
-    // draft is the unsaved text a crash left; draftBase is the disk
-    // stamp it was edited from.
+    "filesDraft": "…", "filesDraftBase": "sha256…",
+
     "openFiles": [
       {"kind": "code", "path": "cmd/crane/main.go",
        "cursorLine": 42, "cursorCol": 8, "scrollY": 320,
-       "draft": "…", "draftBase": "sha256…"}
+       "draft": "…", "draftBase": "sha256…"},
+      {"kind": "diff", "path": "README.md",
+       "group": true, "groupPrefix": "docs"},
+      {"kind": "code", "path": "/usr/local/go/src/fmt/print.go",
+       "external": true}
     ],
     "activeFile": 0
-  }]
+  }],
+
+  // 旧版读取器的兼容镜像；新记录以 tabs[active] 为准
+  "view": "Changes", "sidebarW": 292,
+  "selFile": "cmd/crane/main.go", "selStaged": "",
+  "selCommit": "3ae6b9e", "selStash": "stash@{0}",
+  "commitDraft": "", "diffStaged": false
 }
 ```
 
-Only the *active* reader has live editor state; `cursorLine`,
-`cursorCol` and `scrollY` are therefore written on at most one entry per
-record (the file `readerListKey` names). Other open tabs restore as
-tabs, not as caret positions.
+- `kind` 为 `code` / `diff` / `preview`；`rev` 已退役，读取时丢弃。
+- `external` 标记仓库外文件（标准库、模块缓存），以只读 tab 打开；`group` +
+  `groupPrefix` 标记整组比较面。
+- 只有活动阅读器带 `cursorLine` / `cursorCol` / `scrollY`；其他 tab 只恢复
+  为 tab。`draft` 只在脏 code tab 出现，`filesDraft` 由 `filesSel` 定位。
+- draft 文本等于磁盘副本时丢弃；顶层镜像只在没有 `tabs` 的旧会话里读取。
 
-`draft` is present only for a dirty `code` tab; `filesDraft` is the
-Files reader's buffer keyed by `filesSel`. A draft whose text equals the
-disk copy is dropped. Drafts are written 500 ms after the last edit
-(the session debounce), so a crash inside that window loses the last
-keystrokes. Quitting normally with Save or Discard leaves no draft; a
-Discard marks the buffers clean before the final session write.
+## 4. 恢复顺序
 
-`kind` remains `code`, `diff` or `preview`. `rev` is retired and dropped
-on load.
+1. 解析并 clamp；损坏的 JSON 移到 `.bak`，旧形状夹到当前边界。
+2. 先读终端历史，再读会话；终端历史独立，会话坏了也能回放。
+3. 打开仓库；命令行显式路径优先，不被会话替换（`loadSessionFor(explicit)`）。
+4. 应用视图、宽度、草稿、选中项、展开目录与文件 tab；立即绘制。
+5. 列表数据到达时应用一次滚动位置，`restorePending` 防止首帧 0 高度把偏移
+   夹成 0。
+6. 阅读器首次创建 `editor.State` 时应用光标与滚动，消费后不重复应用。
+7. 仓库 / 文件 / 目录不存在时静默丢弃；非法视图回退 Changes，非法活动文件
+   回退最近的 tab 或空。
 
-## 6. Restore sequence
+## 5. 失败策略
 
-1. Parse and clamp. Any malformed JSON moves the file to `.bak`; a
-   valid-but-old shape is clamped into the current bounds.
-2. Open the repository. An explicit CLI path wins and the session does
-   not replace it (`loadSessionFor(explicit)`).
-3. Apply the workspace record: view, sidebar, draft, selections,
-   expanded directories and the open file tab set.
-4. Draw immediately. Lists may still be loading.
-5. When a list's data lands, apply its saved scroll **once**. Guard
-   with `restorePending`: a zero-height first frame must not clamp the
-   saved offset to 0 and forget it.
-6. When a reader document first creates its `editor.State`, apply the
-   saved caret (`GoTo`, which clamps out-of-range lines/columns) and
-   then `SetScrollY`. Consume the pending value; never re-apply it on a
-   later rebuild of the same file.
-7. Missing repositories, files and directories are dropped silently.
-   An invalid active view falls back to Changes; an invalid active file
-   falls back to the nearest tab or no tab. The window shows its normal
-   empty/loading state, never a modal.
-
-## 7. Failure policy
-
-| Failure | Behavior |
+| 失败 | 行为 |
 |---|---|
-| `session.json` unreadable | keep it; start empty |
-| malformed JSON | rename `.bak`; start empty |
-| repository gone | drop the record; welcome state |
-| open file gone | drop the tab (a dirty draft keeps it, so a save can recreate the file) |
-| open directory gone | drop the entry |
-| caret past the file's end | clamp (editor's `offsetOf` already does) |
-| saved view unknown | fall back to Changes |
-| write fails | keep the previous file; retry on the next tick/quit |
+| 文件不可读 | 保留文件，从空会话启动 |
+| JSON 损坏 | 改名 `.bak`，从空会话启动 |
+| 仓库不存在 | 丢弃记录，进入欢迎态 |
+| 打开的文件不存在 | 丢弃 tab；带脏 draft 则保留，保存时重建 |
+| 目录不存在 | 丢弃该条目 |
+| 光标越界 / 视图未知 | clamp；回退 Changes |
+| 写入失败 | 保留上一份文件，下个节拍或退出时重试 |
 
-## 8. Phases
+## 6. 验收
 
-### P1 — this change
-
-- `version`, `0600`, malformed-JSON `.bak`.
-- Expanded directories for Changes and Files.
-- Scroll restore for Changes, Files, History, Graph and Stashes.
-- Active reader caret and vertical scroll.
-- Tests: round trip, clamping, corrupt file, one-shot scroll after a
-  late load, caret restore after the reader doc lands.
-
-### P2
-
-- Per-repository workspace map so a repository that left the window
-  restores its open files and layout when reopened.
-- Terminal tabs: working directory (shell integration / OSC 7 on Unix)
-  and scrollback optionally.
-- Exact horizontal scroll and diff-side scroll.
-
-### P3 — hot exit (landed)
-
-- Dirty `code` tabs and the Files reader's buffer ride the session as
-  `draft`/`filesDraft`; no separate backup tree.
-- Restore is silent: the buffers come back with dirty dots and the disk
-  baseline they were edited from. A save then uses the existing
-  file-changed-on-disk conflict if the disk moved while Crane was away.
-- `draftBase` is the save baseline; a missing baseline falls back to the
-  freshly read disk stamp. A restored draft tab reads as dirty before its
-  editor is built, so closing it asks and Save-all writes its text.
-- External read-only tabs (standard library/module cache) persist with an
-  `external` flag and their absolute path; a missing external file drops
-  its tab like a repository file.
-- Drafts are bounded per buffer and per file; an oversized buffer is
-  left out (the disk copy is still there).
-- Clean Save/Discard clears the drafts; a crash preserves the last
-  debounced write.
-
-## 9. Acceptance
-
-- Quit with two files open, a scrolled History, folded Changes folders
-  and an editor caret in the middle of a file; relaunch: same view,
-  same open tabs, same expanded folders, same scroll, same caret.
-- Kill the process with a dirty code tab and a dirty Files reader;
-  relaunch: both come back dirty with their text; saving either writes
-  the buffer, discarding leaves the disk copy.
-- Delete one of the open files between launches: the tab disappears,
-  everything else restores, no dialog; a dirty draft for a deleted file
-  still restores and a save recreates it.
-- Corrupt `session.json`: Crane starts clean, writes a `.bak`, and the
-  next session saves normally.
-- `session.json` is mode `0600`; any buffer text it carries is bounded
-  by `MaxDraftBytes`/`MaxDraftTotal`.
+- 两个文件、滚动的 History、折叠目录与文件中部光标，重启后全部一致。
+- 脏 code tab 与脏 Files 阅读器强杀后重启回到脏态；保存写回，Discard 保留
+  磁盘副本。
+- 两次启动间删除打开的文件：tab 消失，其余照常；脏 draft 仍恢复并可重建。
+- `session.json` 为 `0600`，buffer 文本受 `MaxDraftBytes` / `MaxDraftTotal`
+  约束。

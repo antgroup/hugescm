@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/term"
 	"github.com/antgroup/hugescm/internal/crane/views"
 	"github.com/antgroup/hugescm/internal/icons"
 	"github.com/antgroup/hugescm/modules/vt"
@@ -219,9 +220,9 @@ func TestAppTheme(t *testing.T) {
 
 func TestTerminalPaletteStaysDark(t *testing.T) {
 	// The terminal theme is per instance and never shared.
-	def := ThemeByName("default")
-	tva := &TermView{Theme: def}
-	tvb := &TermView{Theme: ThemeByName("solarized-dark")}
+	def := term.ThemeByName("default")
+	tva := &term.View{Theme: def}
+	tvb := &term.View{Theme: term.ThemeByName("solarized-dark")}
 	rs := &vt.RenderState{}
 	defFG := tva.ResolveColor(grid.Color{Kind: grid.ColorDefault}, true, rs)
 	if defFG != ui.RGB(0xcc, 0xcc, 0xcc) {
@@ -241,17 +242,17 @@ func TestTerminalPaletteStaysDark(t *testing.T) {
 // TestTerminalThemes pins the three presets and the clamp: the config
 // word resolves to a whole theme, anything unknown answers default.
 func TestTerminalThemes(t *testing.T) {
-	def := ThemeByName("default")
+	def := term.ThemeByName("default")
 	if def.BG != ui.RGB(0x1e, 0x1e, 0x1e) || def.FG != ui.RGB(0xcc, 0xcc, 0xcc) {
 		t.Errorf("default theme drifted: %v / %v", def.BG, def.FG)
 	}
-	if got := ThemeByName("solarized-dark"); got.BG != ui.RGB(0x00, 0x2b, 0x36) {
+	if got := term.ThemeByName("solarized-dark"); got.BG != ui.RGB(0x00, 0x2b, 0x36) {
 		t.Errorf("solarized-dark bg = %v", got.BG)
 	}
-	if got := ThemeByName("one-dark"); got.FG != ui.RGB(0xab, 0xb2, 0xbf) {
+	if got := term.ThemeByName("one-dark"); got.FG != ui.RGB(0xab, 0xb2, 0xbf) {
 		t.Errorf("one-dark fg = %v", got.FG)
 	}
-	if got := ThemeByName("nonsense"); got.Name != "default" {
+	if got := term.ThemeByName("nonsense"); got.Name != "default" {
 		t.Errorf("unknown theme word = %s, want the default", got.Name)
 	}
 }
@@ -268,32 +269,32 @@ func TestOSC11DynamicBackground(t *testing.T) {
 	rs := surf.NewRenderState()
 	rs.Update()
 
-	th := ThemeByName("default")
+	th := term.ThemeByName("default")
 	want := ui.RGB(0x11, 0x22, 0x33)
-	if got := PaletteSpecial(rs, th.BG, grid.NamedBackground); got != want {
+	if got := term.PaletteSpecial(rs, th.BG, grid.NamedBackground); got != want {
 		t.Errorf("override bg = %v, want %v", got, want)
 	}
-	if got := ResolveColorTh(th, grid.Color{Kind: grid.ColorDefault}, false, rs); got != want {
+	if got := term.ResolveColorTh(th, grid.Color{Kind: grid.ColorDefault}, false, rs); got != want {
 		t.Errorf("default bg under override = %v, want %v", got, want)
 	}
-	if got := ResolveColorTh(th, grid.Color{Kind: grid.ColorNamed, Named: grid.NamedBackground}, false, rs); got != want {
+	if got := term.ResolveColorTh(th, grid.Color{Kind: grid.ColorNamed, Named: grid.NamedBackground}, false, rs); got != want {
 		t.Errorf("NamedBackground under override = %v, want %v", got, want)
 	}
 	// No override for the fg: the theme value answers.
-	if got := ResolveColorTh(th, grid.Color{Kind: grid.ColorDefault}, true, rs); got != th.FG {
+	if got := term.ResolveColorTh(th, grid.Color{Kind: grid.ColorDefault}, true, rs); got != th.FG {
 		t.Errorf("default fg = %v, want the theme's %v", got, th.FG)
 	}
 
 	// A reset drops the override: the theme value answers again.
 	surf.Inject([]byte("\x1b]111\x07"))
 	rs.Update()
-	if got := PaletteSpecial(rs, th.BG, grid.NamedBackground); got != th.BG {
+	if got := term.PaletteSpecial(rs, th.BG, grid.NamedBackground); got != th.BG {
 		t.Errorf("post-reset bg = %v, want the theme's %v", got, th.BG)
 	}
 
 	// The query readback (no override): the resolver echoes the theme's
 	// own bg for slot 257.
-	tv := &TermView{Theme: th}
+	tv := &term.View{Theme: th}
 	c := tv.ColorSlotResolver(int(grid.NamedBackground))
 	if c == nil || c.R != 0x1e || c.G != 0x1e || c.B != 0x1e {
 		t.Errorf("resolver slot 257 = %+v, want the default theme bg", c)
@@ -304,7 +305,7 @@ func TestOSC11DynamicBackground(t *testing.T) {
 // the drag's wash, a reset restores the theme's, and the render gap for
 // OSC 19 is honest (stored, not painted).
 func TestSpecialColorSelection(t *testing.T) {
-	tv := &TermView{Theme: ThemeByName("default")}
+	tv := &term.View{Theme: term.ThemeByName("default")}
 	tv.ApplySpecialColor(vt.SpecialColorAction{Kind: vt.SpecialHighlightBackground, Set: true,
 		Color: crosswords.ColorRGB{R: 0x44, G: 0x55, B: 0x66}})
 	if got := tv.SelPaint(); got != (ui.RGB(0x44, 0x55, 0x66)) {
@@ -511,8 +512,11 @@ var wantIcons = map[string]bool{
 	"alert-02":                 true,
 	"archive-02":               true,
 	"arrow-expand-diagonal-01": true,
+	"arrow-left-01":            true,
 	"arrow-reload-horizontal":  true,
+	"arrow-right-01":           true,
 	"arrow-turn-backward":      true,
+	"arrow-up-down":            true,
 	"book-02":                  true,
 	"chevron-down":             true,
 	"chevron-left":             true,
@@ -522,6 +526,7 @@ var wantIcons = map[string]bool{
 	"clipboard-copy":           true,
 	"clock-05":                 true,
 	"command-line":             true,
+	"delete-put-back":          true,
 	"document-code":            true,
 	"edit-02":                  true,
 	"file-02":                  true,
@@ -533,6 +538,9 @@ var wantIcons = map[string]bool{
 	"git-compare":              true,
 	"heart-pulse":              true,
 	"image-01":                 true,
+	"layout-2-column":          true,
+	"layout-2-row":             true,
+	"minus-sign":               true,
 	"plus-sign":                true,
 	"search-01":                true,
 	"settings-01":              true,

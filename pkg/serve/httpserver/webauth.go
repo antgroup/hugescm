@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/antgroup/hugescm/pkg/serve/argon2id"
@@ -80,7 +82,7 @@ func (s *Server) webAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if !u.LockedAt.IsZero() {
-			clearSessionCookie(w)
+			clearSessionCookie(w, r)
 			redirectToLogin(w, r)
 			return
 		}
@@ -208,38 +210,68 @@ func (s *Server) handleWebLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set HTTP-only cookie
+	// Set HTTP-only cookie. The session token is a full account credential,
+	// so it is marked Secure whenever the browser-facing scheme is HTTPS.
+	// The Go server speaks plain HTTP; TLS usually ends at a reverse proxy,
+	// hence resolveScheme's forwarded headers. Secure on a plain-HTTP
+	// deployment would make browsers drop the cookie, so it stays false there.
 	http.SetCookie(w, &http.Cookie{
 		Name:     webSessionCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   webSessionExpiry,
 		HttpOnly: true,
+		Secure:   secureRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	// Redirect to return path or repos list
-	returnPath := r.URL.Query().Get("return")
-	if returnPath == "" {
-		returnPath = "/"
+	// Redirect to the return path or repos list. Only same-site paths are
+	// honoured: an absolute or protocol-relative URL would turn login into
+	// an open redirect.
+	redirectAfterLogin(w, r)
+}
+
+// redirectAfterLogin sends the user to the requested same-site path, or to
+// the repository list. The shape mirrors CodeQL's recognised safe pattern:
+// parse the value, then redirect inside a guard that the host is empty, so
+// the analyser sees the validation rather than an opaque helper call.
+func redirectAfterLogin(w http.ResponseWriter, r *http.Request) {
+	// Browsers treat "\" like "/" in http(s) URLs, so normalise before the
+	// host check: "/\host" is as much a cross-site redirect as "//host".
+	returnPath := strings.ReplaceAll(r.URL.Query().Get("return"), `\`, "/")
+	target, err := url.Parse(returnPath)
+	if err == nil && target.Hostname() == "" && target.Scheme == "" &&
+		// WHATWG skips extra slashes: "///host" is "//host" to a browser,
+		// even though Go's parser leaves the host empty.
+		!strings.HasPrefix(returnPath, "//") &&
+		strings.HasPrefix(target.Path, "/") {
+		http.Redirect(w, r, target.String(), http.StatusSeeOther)
+		return
 	}
-	http.Redirect(w, r, returnPath, http.StatusSeeOther)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// secureRequest reports whether the browser reached the server over HTTPS,
+// directly or through a TLS-terminating proxy.
+func secureRequest(r *http.Request) bool {
+	return strings.EqualFold(resolveScheme(r), "https")
 }
 
 // handleWebLogout clears the session cookie and redirects to login.
 func (s *Server) handleWebLogout(w http.ResponseWriter, r *http.Request) {
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // clearSessionCookie deletes the web session cookie.
-func clearSessionCookie(w http.ResponseWriter) {
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     webSessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   secureRequest(r),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -250,5 +282,5 @@ func redirectToLogin(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	http.Redirect(w, r, "/login?return="+path, http.StatusFound)
+	http.Redirect(w, r, "/login?return="+url.QueryEscape(path), http.StatusFound)
 }

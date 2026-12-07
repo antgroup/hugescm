@@ -64,7 +64,7 @@ func draftOf(d sessionData, path string) *sessOpenFile {
 // TestDraftSurvivesRestart is the hot-exit round trip: a dirty code
 // buffer reaches the session, then comes back as a dirty tab.
 func TestDraftSurvivesRestart(t *testing.T) {
-	tr, tab, dir := dirtyCodeTab(t)
+	_, tab, dir := dirtyCodeTab(t)
 	cleanSession(t)
 	ft := tab.activeFileTab()
 	want := ft.ed.Buffer.String()
@@ -86,7 +86,7 @@ func TestDraftSurvivesRestart(t *testing.T) {
 	if err := app.openTab(dir); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	tr = ui.NewTester(app.view, 1100, 720)
+	tr := ui.NewTester(app.view, 1100, 720)
 	pump(tr, 4)
 	app.loadSession()
 	pump(tr, 12)

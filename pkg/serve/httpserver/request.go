@@ -6,6 +6,7 @@ package httpserver
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/antgroup/hugescm/pkg/serve"
 	"github.com/antgroup/hugescm/pkg/serve/database"
@@ -23,14 +24,21 @@ func (r *Request) W(message string) string {
 }
 
 func resolveScheme(r *http.Request) string {
-	if scheme := r.Header.Get("X-Forwarded-Proto"); len(scheme) != 0 {
-		return scheme
+	if r.TLS != nil {
+		return "https"
 	}
-	if scheme := r.Header.Get("X-Real-Scheme"); len(scheme) != 0 {
-		return scheme
-	}
-	if scheme := r.Header.Get("X-Client-Scheme"); len(scheme) != 0 {
-		return scheme
+	for _, header := range []string{"X-Forwarded-Proto", "X-Real-Scheme", "X-Client-Scheme"} {
+		value := strings.TrimSpace(r.Header.Get(header))
+		if value == "" {
+			continue
+		}
+		// A chain of proxies may append its own hop: "https,http".
+		if i := strings.IndexByte(value, ','); i >= 0 {
+			value = strings.TrimSpace(value[:i])
+		}
+		if value != "" {
+			return value
+		}
 	}
 	return "http"
 }

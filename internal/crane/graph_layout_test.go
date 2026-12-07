@@ -1,10 +1,14 @@
 package crane
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/antgroup/hugescm/internal/crane/git"
+)
 
 func TestLayoutGraphLaneReuse(t *testing.T) {
 	// A root frees its lane and the next tip claims the freed lane 0.
-	rows := []commitRow{
+	rows := []git.CommitRow{
 		{Hash: "R", Parents: []string{"P"}},
 		{Hash: "P"},
 		{Hash: "Q", Parents: []string{"Q0"}},
@@ -24,7 +28,7 @@ func TestLayoutGraphLaneReuse(t *testing.T) {
 }
 
 func TestLayoutGraphDiamondZombie(t *testing.T) {
-	rows := []commitRow{
+	rows := []git.CommitRow{
 		{Hash: "M", Parents: []string{"A", "B"}},
 		{Hash: "B", Parents: []string{"Z"}},
 		{Hash: "A", Parents: []string{"Z"}},
@@ -42,7 +46,7 @@ func TestLayoutGraphDiamondZombie(t *testing.T) {
 		t.Errorf("the walk freed %d slots, want both of the diamond's two", reclaimed)
 	}
 	// Every hash drops out, so a later tip reopens lane 0.
-	rows = append(rows, commitRow{Hash: "T", Parents: []string{"T0"}}, commitRow{Hash: "T0"})
+	rows = append(rows, git.CommitRow{Hash: "T", Parents: []string{"T0"}}, git.CommitRow{Hash: "T0"})
 	g = layoutGraph(rows)
 	if g[4].lane != 0 {
 		t.Errorf("the post-diamond tip claimed lane %d, want the recycled slot 0", g[4].lane)
@@ -54,7 +58,7 @@ func TestLayoutGraphDiamondZombie(t *testing.T) {
 
 func TestLayoutGraphMergeParents(t *testing.T) { // Two merges sharing the first parent; the second merge's extra
 	// parent must still join its lane — the review's finding 5.
-	rows := []commitRow{
+	rows := []git.CommitRow{
 		{Hash: "M2", Parents: []string{"A", "C"}},
 		{Hash: "M1", Parents: []string{"A", "B"}},
 		{Hash: "C", Parents: []string{"A"}},

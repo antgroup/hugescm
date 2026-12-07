@@ -7,6 +7,7 @@ package crane
 import (
 	"github.com/egoist/mygo/ui"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/crane/views"
 	"github.com/antgroup/hugescm/internal/tree"
 )
@@ -36,6 +37,7 @@ func (a *App) filesBody(c *ui.Context, tk theme, sz metrics) {
 		if t.treeCursor != "" && !t.treeOrderHas(t.treeCursor) {
 			t.treeCursor = "" // the row left the tree (closed, renamed, gone)
 		}
+		t.pruneFilesChoice()
 		// Every open directory earns its listing; wantTreeDir caches answers.
 		for _, r := range flat {
 			if r.Dir && t.treeIsOpen(r.Path) {
@@ -62,7 +64,7 @@ func (t *workspaceTab) restoreFilesScroll(sz metrics, ready bool) {
 }
 
 // flattenTree folds open directories' listings into render rows.
-func (t *workspaceTab) flattenTree(prefix string, entries []treeEntry, level int, out *[]filesRow) {
+func (t *workspaceTab) flattenTree(prefix string, entries []git.TreeEntry, level int, out *[]filesRow) {
 	if t == nil {
 		return
 	}
@@ -127,14 +129,16 @@ func (a *App) filesTreeHost(t *workspaceTab) views.TreeHost {
 			t.treeCursor = path
 			a.pinFileTab(t, path)
 		},
+		Chosen:     t.filesSel,
+		Anchor:     t.filesAnchor,
+		SetChoice:  func(chosen map[string]bool, anchor string) { a.setFilesChoice(t, chosen, anchor) },
 		AttachMenu: a.attachFilesMenu,
 		Row:        a.filesTreeRow(t),
 	}
 }
 
-// filesSelect aims the reader and the code tab at a picked file. A moved
-// pick resets the file-history lane; a dirty reader buffer is flushed
-// before it loses its aim.
+// filesSelect aims the reader and the code tab at a picked file. Every
+// pick keeps its own tab: browsing the tree never replaces an open file.
 func (a *App) filesSelect(t *workspaceTab, path string) {
 	if t == nil {
 		return
@@ -147,9 +151,9 @@ func (a *App) filesSelect(t *workspaceTab, path string) {
 		t.fileHistPath, t.fileHistSel, t.fileHistPatchOpen = "", "", false
 	}
 	t.mu.Unlock()
-	// The tree click previews the file in the single preview seat; a double
-	// click pins it.
-	a.openCodePreview(t, path)
+	// The tree click opens (or re-activates) the file's own tab; a double
+	// click is the same explicit open.
+	a.openCodeTabAt(t, path, false)
 	// The tree keeps the keyboard: browsing with the arrows must not hand
 	// the pen to the editor and strand the next key there.
 	if ft := t.activeFileTab(); ft != nil && ft.path == path {

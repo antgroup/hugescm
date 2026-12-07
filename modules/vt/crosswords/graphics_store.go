@@ -219,7 +219,7 @@ func (t *Crosswords) placeInlineImageAt(gd graphics.GraphicData, move uint8, anc
 // placeInlineImageAtLayer: + z= + draw tier threaded through.
 func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8, anchorRow, anchorCol int, z int32, layer graphics.ImageLayer) {
 	// logical display dims match cell footprint; else image ignores DPI.
-	advanceRows := 0
+	advanceRows, advanceCols := 0, 0
 	if t.cellWPx > 0 && t.cellHPx > 0 && gd.Width > 0 && gd.Height > 0 {
 		viewW, viewH := 0, 0
 		if t.viewWPx > 0 && t.viewHPx > 0 {
@@ -243,9 +243,13 @@ func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8
 		if dw, dh := gd.ComputeDisplayDimensions(int(t.cellWPx), int(t.cellHPx), viewW, viewH, t.gfxScale); dw > 0 && dh > 0 {
 			gd.DisplayWidth = &dw
 			gd.DisplayHeight = &dh
-			if move == cursorRightOfImage || move == cursorBesideImage {
+			if move == cursorRightOfImage || move == cursorBesideImage || move == cursorKittyAdvance {
 				ch := int(t.cellHPx)
 				advanceRows = (dh + ch - 1) / ch // ceil to whole cells
+			}
+			if move == cursorKittyAdvance {
+				cw := int(t.cellWPx)
+				advanceCols = (dw + cw - 1) / cw
 			}
 		}
 	}
@@ -275,7 +279,9 @@ func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8
 	t.evictKittyPool(kittyPlacementKey(placed.ID.Get()), kittyStoreCapBytes)
 	t.markFullyDamaged()
 	// Retransmitted id refreshes pixels in place; 2nd advance doubles rows.
-	if advanceRows > 0 && !replaced {
+	if move == cursorKittyAdvance && advanceRows > 0 && !replaced {
+		t.advanceKittyCursor(advanceCols, advanceRows)
+	} else if advanceRows > 0 && !replaced {
 		t.advanceFootprintRows(advanceRows)
 		// ?8452: cursor under the raster's last-right cell, re-read from store.
 		if move == cursorBesideImage {
@@ -299,6 +305,36 @@ func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8
 	}
 }
 
+// advanceKittyCursor lands after a direct placement: x+=cols (wrap at the edge) and y+=rows-1, scrolling at the bottom margin.
+func (t *Crosswords) advanceKittyCursor(cols, rows int) {
+	pos := t.grid.CursorPos()
+	targetX := int(pos.Col) + cols
+	wraps := targetX >= t.grid.Columns()
+	down := rows - 1
+	if wraps {
+		down++
+	}
+	// Bound the work like Ghostty: reach the scroll-region bottom, then at most one screen of scroll.
+	rowsBefore := 0
+	if int(pos.Row) >= int(t.scrollStart) && int(pos.Row) < int(t.scrollEnd) &&
+		int(pos.Col) >= int(t.marginLeft) && int(pos.Col) < int(t.marginRightEx) {
+		rowsBefore = int(t.scrollEnd) - 1 - int(pos.Row)
+	}
+	down = min(down, rowsBefore+t.grid.ScreenLines())
+	t.damageCursor()
+	for range down {
+		t.linefeed()
+	}
+	cursor := t.grid.CursorPos()
+	col := targetX
+	if wraps {
+		col = 0
+	}
+	t.grid.SetCursorPos(grid.NewPos(cursor.Row, grid.Column(min(col, t.grid.Columns()-1))))
+	t.grid.SetCursorShouldWrap(false)
+	t.damageCursor()
+}
+
 // advanceFootprintRows: LF + CR per row so the footprint is real rows.
 func (t *Crosswords) advanceFootprintRows(rows int) {
 	for range rows {
@@ -315,14 +351,44 @@ func (t *Crosswords) placedFootprintRows(p graphics.PlacedImage) int {
 	return (*p.Data.DisplayHeight + int(t.cellHPx) - 1) / int(t.cellHPx)
 }
 
-// SetCellSize: cell/viewport px + scale; zero cell dims disable advance.
+// SetCellSize feeds cell/view px + scale; a metrics change re-fits explicit placements.
 func (t *Crosswords) SetCellSize(cellW, cellH, viewW, viewH, scale float64) {
-	t.cellWPx, t.cellHPx = cellW, cellH
-	t.viewWPx, t.viewHPx = viewW, viewH
 	if scale < 1 {
 		scale = 1
 	}
+	changed := cellW != t.cellWPx || cellH != t.cellHPx || viewW != t.viewWPx || viewH != t.viewHPx || scale != t.gfxScale
+	t.cellWPx, t.cellHPx = cellW, cellH
+	t.viewWPx, t.viewHPx = viewW, viewH
 	t.gfxScale = scale
+	if changed {
+		t.refitPlacedImages()
+	}
+}
+
+// refitPlacedImages re-derives explicit cell/percent/px placements; implied images keep their placement-time fit.
+func (t *Crosswords) refitPlacedImages() {
+	if t.cellWPx <= 0 || t.cellHPx <= 0 {
+		return
+	}
+	changed := false
+	for _, pl := range []*[]graphics.PlacedImage{&t.graphics, &t.inactiveGraphicsScreen.graphics} {
+		for i := range *pl {
+			p := &(*pl)[i]
+			if p.Data.Width <= 0 || p.Data.Height <= 0 || p.Data.Resize == nil || p.Data.IsImpliedSize() {
+				continue
+			}
+			dw, dh := p.Data.ComputeDisplayDimensions(int(t.cellWPx), int(t.cellHPx), int(t.viewWPx), int(t.viewHPx), t.gfxScale)
+			if p.Data.DisplayWidth != nil && *p.Data.DisplayWidth == dw &&
+				p.Data.DisplayHeight != nil && *p.Data.DisplayHeight == dh {
+				continue
+			}
+			p.Data.DisplayWidth, p.Data.DisplayHeight = &dw, &dh
+			changed = true
+		}
+	}
+	if changed {
+		t.markFullyDamaged()
+	}
 }
 
 // ReadGraphics: the placed inline-images; slice aliases the live store.

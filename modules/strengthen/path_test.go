@@ -24,7 +24,3 @@ func TestExpandPath(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "%s --> %s\n", d, ExpandPath(d))
 	}
 }
-
-func TestPathCut(t *testing.T) {
-
-}

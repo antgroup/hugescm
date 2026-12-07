@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -111,7 +112,7 @@ func TestSaveWithoutConflictKeepsBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ft.base != fileStamp(body) {
+	if ft.base != git.Stamp(body) {
 		t.Fatalf("save left base %q, want the written stamp", ft.base)
 	}
 	if app.saveConflictActive() {

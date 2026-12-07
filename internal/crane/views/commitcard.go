@@ -9,6 +9,7 @@ import (
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
 	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 )
 
@@ -62,7 +63,7 @@ func CommitCard(c *ui.Context, cm git.CommitRow, files []git.CommitFile, watched
 							})
 						ui.Text(c, cm.Author).FontSize(sz.BodySize).
 							TextColor(tk.Ink).Shrink(0)
-						ui.Textf(c, "%s · %s", ShortAgo(cm.When),
+						i18n.Textf(c, "%s · %s", ShortAgo(cm.When),
 							cm.When.Format("Jan 2, 2006 15:04")).FontSize(sz.BodySize).
 							TextColor(tk.Muted).Shrink(1).MaxLines(1).MinWidth(0)
 					})
@@ -78,17 +79,17 @@ func CommitCard(c *ui.Context, cm git.CommitRow, files []git.CommitFile, watched
 					ui.Row(c).Shrink(0).FillWidth().Gap(sz.Gap).
 						AlignItems(ui.Center).Children(func() {
 						// The count row: the changeset tally, plus the watched note.
-						ui.Textf(c, "%d file%s changed%s",
-							len(files), map[bool]string{true: "", false: "s"}[len(files) == 1],
+						i18n.Textf(c, "%d file%s changed%s",
+							len(files), map[bool]string{true: "", false: i18n.T("s")}[len(files) == 1],
 							map[bool]string{true: " in this commit", false: ""}[watched != ""]).
 							FontSize(sz.BodySize).TextColor(tk.Muted).Shrink(0)
 						if watched == "" {
 							if adds > 0 {
-								ui.Textf(c, "+%d", adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
+								i18n.Textf(c, "+%d", adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
 									TextColor(tk.Success).Shrink(0)
 							}
 							if dels > 0 {
-								ui.Textf(c, "−%d", dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
+								i18n.Textf(c, "−%d", dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
 									TextColor(tk.DeleText).Shrink(0)
 							}
 						}
@@ -125,7 +126,7 @@ func commitFileRow(c *ui.Context, f git.CommitFile, picked bool, openFile func(p
 					TextColor(tk.Muted).Shrink(0)
 			}
 			if f.Old != "" {
-				ui.Textf(c, "%s →", f.Old).FontSize(sz.BodySize).
+				i18n.Textf(c, "%s →", f.Old).FontSize(sz.BodySize).
 					TextColor(tk.Faint).Shrink(1).MaxLines(1).MinWidth(0)
 			}
 			ui.Text(c, f.Path).Font(ch.MonoFont).FontSize(sz.MonoSize).
@@ -133,11 +134,11 @@ func commitFileRow(c *ui.Context, f git.CommitFile, picked bool, openFile func(p
 			// The counts are the row's trailing cluster.
 			ui.Spacer(c).Grow(1)
 			if f.Adds > 0 {
-				ui.Textf(c, "+%d", f.Adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
+				i18n.Textf(c, "+%d", f.Adds).Font(ch.MonoFont).FontSize(sz.MonoSize).
 					TextColor(tk.Success).Shrink(0)
 			}
 			if f.Dels > 0 {
-				ui.Textf(c, "−%d", f.Dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
+				i18n.Textf(c, "−%d", f.Dels).Font(ch.MonoFont).FontSize(sz.MonoSize).
 					TextColor(tk.Deletion).Shrink(0)
 			}
 		})

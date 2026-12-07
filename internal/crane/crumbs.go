@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 )
 
 // statusCrumbs prints the active document's directory trail, folded to
@@ -19,7 +20,7 @@ import (
 func (a *App) statusCrumbs(c *ui.Context, t *workspaceTab, file string, tk theme, sz metrics) {
 	if filepath.IsAbs(file) {
 		// An external reader has no repository tree to browse.
-		ui.Text(c, file).FontSize(sz.StatusText).TextColor(tk.Faint).
+		i18n.Text(c, file).FontSize(sz.StatusText).TextColor(tk.Faint).
 			Shrink(1).MaxLines(1).MinWidth(0).Ellipsis("…")
 		return
 	}
@@ -43,7 +44,7 @@ func (a *App) statusCrumbs(c *ui.Context, t *workspaceTab, file string, tk theme
 	ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(sz.XS).
 		Label("path breadcrumb").Children(func() {
 		if folded {
-			ui.Text(c, "…").FontSize(sz.StatusText).TextColor(tk.Faint).Shrink(0)
+			i18n.Text(c, "…").FontSize(sz.StatusText).TextColor(tk.Faint).Shrink(0)
 			chrome.IconEl(c, "chevron-right", sz.Icon, tk.Faint)
 		}
 		for i, seg := range shown {
@@ -54,10 +55,10 @@ func (a *App) statusCrumbs(c *ui.Context, t *workspaceTab, file string, tk theme
 			target := parent + strings.Join(shown[:i+1], "/")
 			b := ui.ButtonBase(c.Key("crumb "+target)).
 				Radius(sz.RadiusS).Padding(0, sz.XS).
-				Label("Browse " + target)
+				Label(i18n.T("Browse ") + target)
 			b.Background(chrome.HoverFace(b, b.Hovered(), tk))
 			b.Children(func() {
-				ui.Text(c, seg).FontSize(sz.StatusText).
+				i18n.Text(c, seg).FontSize(sz.StatusText).
 					TextColor(tk.Muted).Shrink(1).MaxLines(1).MinWidth(0)
 			})
 			if b.Clicked() {
@@ -66,7 +67,7 @@ func (a *App) statusCrumbs(c *ui.Context, t *workspaceTab, file string, tk theme
 			chrome.IconEl(c, "chevron-right", sz.Icon, tk.Faint)
 		}
 		// The file name closes the trail in the ink voice.
-		ui.Text(c, path.Base(file)).FontSize(sz.StatusText).
+		i18n.Text(c, path.Base(file)).FontSize(sz.StatusText).
 			TextColor(tk.Ink).Shrink(1).MaxLines(1).MinWidth(0)
 	})
 }

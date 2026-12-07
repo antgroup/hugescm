@@ -97,9 +97,8 @@ func TestTreeKeyboardNavigation(t *testing.T) {
 	}
 	pump(tr, 4)
 	tr.Key(ui.Cmd, ui.KeyBackspace)
-	pump(tr, 3)
-	if !app.confirmDelete || app.confirmDeletePath != "top.go" {
-		t.Fatalf("Cmd+Backspace asked %v %q", app.confirmDelete, app.confirmDeletePath)
-	}
+	pumpUntil(t, tr, func() bool {
+		return app.confirmDelete && len(app.confirmDeletePaths) == 1 && app.confirmDeletePaths[0] == "top.go"
+	}, "Cmd+Backspace to ask the confirm")
 	app.confirmDelete = false
 }

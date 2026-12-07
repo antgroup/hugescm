@@ -10,23 +10,24 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 )
 
 // perfBackend is a do-nothing backend: the frame reads landed state, so
 // only Close is ever called.
-type perfBackend struct{ repoBackend }
+type perfBackend struct{ git.RepoBackend }
 
 func (perfBackend) Close() error { return nil }
 
-func (perfBackend) CommitFiles(ctx context.Context, hash, firstParent string) ([]commitFile, error) {
+func (perfBackend) CommitFiles(ctx context.Context, hash, firstParent string) ([]git.CommitFile, error) {
 	return nil, nil
 }
 
-func perfRows(n int) []commitRow {
-	rows := make([]commitRow, n)
+func perfRows(n int) []git.CommitRow {
+	rows := make([]git.CommitRow, n)
 	for i := range rows {
-		rows[i] = commitRow{
+		rows[i] = git.CommitRow{
 			Hash:    fmt.Sprintf("%040d", n-1-i),
 			Message: fmt.Sprintf("commit %d: a subject that is long enough to measure", i),
 			Author:  "Tester",

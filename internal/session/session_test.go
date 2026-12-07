@@ -96,6 +96,44 @@ func TestClampHistoryFilter(t *testing.T) {
 	}
 }
 
+// TestClampKeepsGroupFields pins the group review tab's persisted
+// identity through the clamp's open-file rebuild.
+func TestClampKeepsGroupFields(t *testing.T) {
+	d := Clamp(Data{
+		Tabs: []TabRecord{{
+			Path:        "/repo",
+			ChangesSort: 9,
+			OpenFiles: []OpenFile{
+				{Kind: "diff", Path: "W:a.go", Group: true, GroupPrefix: "src"},
+				{Kind: "code", Path: "/usr/local/go/src/fmt/print.go", External: true},
+			},
+		}},
+		SearchHistory: []string{"needle", " needle ", "", "alpha", "needle"},
+	}, testOptions())
+	rec := d.Tabs[0]
+	if rec.ChangesSort != 0 {
+		t.Errorf("changes sort = %d, want the clamp's 0", rec.ChangesSort)
+	}
+	if len(rec.OpenFiles) != 2 {
+		t.Fatalf("open files = %d", len(rec.OpenFiles))
+	}
+	if got := rec.OpenFiles[0]; !got.Group || got.GroupPrefix != "src" || got.Path != "W:a.go" {
+		t.Errorf("group tab = %+v", got)
+	}
+	if !rec.OpenFiles[1].External {
+		t.Errorf("the external flag was dropped")
+	}
+	want := []string{"needle", "alpha"}
+	if len(d.SearchHistory) != len(want) {
+		t.Fatalf("search history = %v", d.SearchHistory)
+	}
+	for i := range want {
+		if d.SearchHistory[i] != want[i] {
+			t.Errorf("search history = %v, want %v", d.SearchHistory, want)
+		}
+	}
+}
+
 // TestClampDrafts keeps hot-exit text only where it can be restored.
 func TestClampDrafts(t *testing.T) {
 	draft := func(s string) *string { return &s }
@@ -154,5 +192,45 @@ func TestClampDraftTotal(t *testing.T) {
 	}
 	if total > MaxDraftTotal {
 		t.Fatalf("draft total = %d, want <= %d", total, MaxDraftTotal)
+	}
+}
+
+// countTermLeaves counts the tree's leaves.
+func countTermLeaves(p *TermPane) int {
+	if p == nil {
+		return 0
+	}
+	if p.Axis != "columns" && p.Axis != "rows" {
+		return 1
+	}
+	return countTermLeaves(p.First) + countTermLeaves(p.Second)
+}
+
+// TestClampTermPanes flattens a deep tree, keeps four leaves, normalizes
+// ratios and clamps the focus index.
+func TestClampTermPanes(t *testing.T) {
+	tree := &TermPane{}
+	for range 6 {
+		tree = &TermPane{Axis: "columns", Ratio: 120, First: &TermPane{}, Second: tree}
+	}
+	d := Clamp(Data{TermPanes: tree, TermFocus: 99}, testOptions())
+	if got := countTermLeaves(d.TermPanes); got != MaxTermPanes {
+		t.Fatalf("leaves = %d, want %d", got, MaxTermPanes)
+	}
+	if d.TermPanes == nil || d.TermPanes.Ratio != 50 {
+		t.Fatalf("ratio = %v, want 50", d.TermPanes)
+	}
+	if d.TermFocus != MaxTermPanes-1 {
+		t.Fatalf("focus = %d, want %d", d.TermFocus, MaxTermPanes-1)
+	}
+
+	// A split missing one child collapses into the child that remains.
+	d = Clamp(Data{TermPanes: &TermPane{Axis: "rows",
+		First: &TermPane{Axis: "bogus", First: &TermPane{}}}}, testOptions())
+	if d.TermPanes == nil || d.TermPanes.Axis != "" || d.TermFocus != 0 {
+		t.Fatalf("collapsed tree = %+v focus=%d", d.TermPanes, d.TermFocus)
+	}
+	if got := countTermLeaves(d.TermPanes); got != 1 {
+		t.Fatalf("collapsed leaves = %d, want 1", got)
 	}
 }

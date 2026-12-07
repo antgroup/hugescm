@@ -228,7 +228,9 @@ func (m FileMode) MarshalJSON() ([]byte, error) {
 
 func (m *FileMode) UnmarshalJSON(b []byte) error {
 	s := string(b)
-	v, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(s, "\""), "\""), 8, 64)
+	// Parse as unsigned 32-bit, like New: a signed 64-bit parse would let
+	// negative or oversized values truncate silently on the uint32 cast.
+	v, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(s, "\""), "\""), 8, 32)
 	if err != nil {
 		return err
 	}

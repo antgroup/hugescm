@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/lsp"
 )
 
@@ -39,11 +40,31 @@ type hoverLanding struct {
 	markdown bool
 }
 
+type completionLanding struct {
+	gen      uint64
+	tab      *workspaceTab
+	st       *editor.State
+	version  uint64
+	offset   int
+	start    int
+	items    []editor.Completion
+	err      error
+	explicit bool
+}
+
 // codeHooks builds the editor hooks for a code tab by path, so a frame
 // that rebuilds the tab never carries a stale editor pointer.
 func (a *App) codeHover(t *workspaceTab, path string, r editor.HoverRequest) {
 	if st := t.codeEditor(path); st != nil {
 		a.requestHover(t, path, st, r)
+	}
+}
+
+// codeCompletion answers the editor's completion hook for a code tab by
+// path, so the request never carries a stale editor pointer.
+func (a *App) codeCompletion(t *workspaceTab, path string, r editor.CompletionRequest) {
+	if st := t.codeEditor(path); st != nil {
+		a.requestCompletion(t, path, st, r)
 	}
 }
 
@@ -100,7 +121,7 @@ func (a *App) requestLocations(t *workspaceTab, path string, st *editor.State, o
 		verb = "find references"
 	}
 	if len(text) > lsp.MaxDocumentBytes {
-		a.toast("info", "This file is too large for "+verb)
+		a.toast("info", i18n.Sprintf("This file is too large for %s", verb))
 		return
 	}
 	pos := st.Buffer.Pos(offset)
@@ -162,9 +183,9 @@ func (a *App) definitionTick() {
 	}
 	if land.err != nil {
 		if land.refs {
-			a.toast("error", "Find references: "+land.err.Error())
+			a.toast("error", i18n.Sprintf("Find references: %s", land.err.Error()))
 		} else {
-			a.toast("error", "Go to definition: "+land.err.Error())
+			a.toast("error", i18n.Sprintf("Go to definition: %s", land.err.Error()))
 		}
 		return
 	}
@@ -265,12 +286,16 @@ func (a *App) jumpToEntry(t *workspaceTab, e symbolEntry) {
 		if e.Path == "" {
 			return
 		}
+		a.rememberNavCursor(t)
 		ft := a.openExternalTab(t, e.Path)
 		if ft == nil {
 			return
 		}
 		ft.pendingGoto = &editorRestore{line: e.Line, col: e.Col, utf16: e.UTF16}
 		ft.focusEd = true
+		if t != nil {
+			t.nav.open(navVisit{path: e.Path, external: true, line: e.Line, col: e.Col})
+		}
 		a.invalidate()
 		return
 	}
@@ -299,6 +324,8 @@ func (a *App) jumpToEntry(t *workspaceTab, e symbolEntry) {
 	}
 	ft.pendingGoto = &editorRestore{line: e.Line, col: e.Col, utf16: e.UTF16}
 	ft.focusEd = true
+	// The stop carries the target, not the tab's stale caret.
+	t.nav.cursor(navVisit{path: e.Path, line: e.Line, col: e.Col})
 	a.invalidate()
 }
 
@@ -381,8 +408,163 @@ func (a *App) hoverTick() {
 	land.st.ShowHover(land.start, land.end, land.text, nil)
 }
 
-// resetEditorLSP cancels definition/hover work when the window's
-// repository goes away.
+// requestCompletion asks the server what may complete the word at the
+// caret. Typing keeps the menu's existing list filtered locally; a new
+// request goes out only when that list runs out or Ctrl+Space asks.
+func (a *App) requestCompletion(t *workspaceTab, path string, st *editor.State, r editor.CompletionRequest) {
+	if t == nil || st == nil {
+		return
+	}
+	src := a.symbolSource()
+	if note, hint, ok := src.Ready(path); !ok {
+		if r.Explicit {
+			a.toastDesc("info", note, hint)
+		}
+		return
+	}
+	snap := st.Buffer.Snapshot()
+	text := snap.String()
+	if len(text) > lsp.MaxDocumentBytes {
+		if r.Explicit {
+			a.toast("info", "This file is too large for code completion")
+		}
+		return
+	}
+	pos := st.Buffer.Pos(r.Offset)
+	if a.completionCancel != nil {
+		a.completionCancel()
+		a.completionCancel = nil
+	}
+	a.mu.Lock()
+	a.completionGen++
+	gen := a.completionGen
+	a.completionLanding = nil
+	a.mu.Unlock()
+
+	base := context.Background()
+	if t.ctx != nil {
+		base = t.ctx
+	}
+	ctx, cancel := context.WithCancel(base)
+	a.completionCancel = cancel
+	abs := repoAbsPath(t.root, path)
+	fallback := max(r.Offset-len(r.Prefix), 0)
+	go func() {
+		defer cancel()
+		items, err := src.Completion(ctx, t.root, abs, text, pos.Line, pos.Col)
+		if ctx.Err() != nil {
+			return
+		}
+		conv, start := completionItems(items, fallback, r.Offset)
+		a.mu.Lock()
+		if a.completionGen == gen {
+			a.completionLanding = &completionLanding{
+				gen: gen, tab: t, st: st, version: snap.Version(), offset: r.Offset,
+				start: start, items: conv, err: err, explicit: r.Explicit,
+			}
+		}
+		a.mu.Unlock()
+		a.invalidate()
+	}()
+}
+
+// completionTick shows the landed list on the frame, dropping it when the
+// buffer or the caret moved while the request was out. Failures stay
+// silent unless the user asked explicitly: typing must not toast.
+func (a *App) completionTick() {
+	a.mu.Lock()
+	land := a.completionLanding
+	a.completionLanding = nil
+	gen := a.completionGen
+	a.mu.Unlock()
+	if land == nil || land.gen != gen {
+		return
+	}
+	if land.tab == nil || land.tab.closed.Load() || a.tab() != land.tab {
+		return
+	}
+	if land.st == nil || land.st.Buffer.Version() != land.version {
+		return // the text moved under the answer
+	}
+	if land.st.Cursor() != land.offset {
+		return // the caret left the word being completed
+	}
+	if land.err != nil {
+		if land.explicit {
+			a.toast("error", i18n.Sprintf("Code completion: %s", land.err.Error()))
+		}
+		return
+	}
+	if len(land.items) == 0 {
+		return
+	}
+	land.st.ShowCompletions(land.start, land.items)
+}
+
+// completionItems maps the protocol's items to the editor's list. The
+// anchor is the server's edit start when it reaches back from the caret,
+// else the typed word's start; snippets the editor cannot parse fall back
+// to their plain label.
+func completionItems(items []lsp.CompletionItem, fallback, offset int) ([]editor.Completion, int) {
+	start := fallback
+	for _, it := range items {
+		if it.StartOffset >= 0 && it.StartOffset <= offset {
+			start = it.StartOffset
+			break
+		}
+	}
+	out := make([]editor.Completion, 0, len(items))
+	for _, it := range items {
+		c := editor.Completion{
+			Label:         it.Label,
+			Detail:        it.Detail,
+			Documentation: it.Documentation,
+			Kind:          completionKind(it.Kind),
+			FilterText:    it.FilterText,
+		}
+		if it.InsertTextFormat == 2 {
+			if snip, err := editor.ParseSnippet(it.InsertText); err == nil {
+				c.Snippet = snip
+			} else {
+				c.Insert = it.Label
+			}
+		} else {
+			c.Insert = it.InsertText
+		}
+		if c.Insert == "" && c.Snippet == nil {
+			c.Insert = it.Label
+		}
+		out = append(out, c)
+	}
+	return out, start
+}
+
+// completionKind maps LSP's CompletionItemKind to the editor's icons.
+func completionKind(kind int) editor.CompletionKind {
+	switch kind {
+	case 2, 3, 4: // method, function, constructor
+		return editor.CompletionFunction
+	case 5, 10: // field, property
+		return editor.CompletionField
+	case 6: // variable
+		return editor.CompletionVariable
+	case 7, 8, 22, 25: // class, interface, struct, type parameter
+		return editor.CompletionType
+	case 9: // module
+		return editor.CompletionModule
+	case 12, 20, 21: // value, enum member, constant
+		return editor.CompletionConstant
+	case 14: // keyword
+		return editor.CompletionKeyword
+	case 15: // snippet
+		return editor.CompletionSnippet
+	default:
+		return editor.CompletionText
+	}
+}
+
+// resetEditorLSP cancels definition/hover/completion work when the
+// window's repository goes away.
 func (a *App) resetEditorLSP() {
 	if a.defCancel != nil {
 		a.defCancel()
@@ -392,11 +574,23 @@ func (a *App) resetEditorLSP() {
 		a.hoverCancel()
 		a.hoverCancel = nil
 	}
+	if a.completionCancel != nil {
+		a.completionCancel()
+		a.completionCancel = nil
+	}
+	if a.formatCancel != nil {
+		a.formatCancel()
+		a.formatCancel = nil
+	}
 	a.mu.Lock()
 	a.defGen++
 	a.defLanding = nil
 	a.hoverGen++
 	a.hoverLanding = nil
+	a.completionGen++
+	a.completionLanding = nil
+	a.formatGen++
+	a.formatLanding = nil
 	a.mu.Unlock()
 }
 

@@ -51,19 +51,42 @@ func (a *App) filesTreeKey(t *workspaceTab, ev ui.InputEvent, path string, dir b
 		a.askRename(t, path)
 		return true
 	case ev.Mods == ui.Cmd && ev.Key == ui.KeyC:
-		a.copyFiles([]string{path}, false)
+		a.copyFiles(t.filesChoiceRows(path), false)
 		return true
 	case ev.Mods == ui.Cmd && ev.Key == ui.KeyX:
-		a.copyFiles([]string{path}, true)
+		a.copyFiles(t.filesChoiceRows(path), true)
 		return true
 	case ev.Mods == ui.Cmd && ev.Key == ui.KeyV:
 		a.pasteInto(t, pasteDir(path, dir))
 		return true
 	case ev.Mods == ui.Cmd && ev.Key == ui.KeyBackspace:
-		a.askDelete(t, path)
+		a.askDeleteMany(t, t.filesChoiceRows(path))
+		return true
+	case ev.Mods == ui.Cmd && ev.Key == ui.KeyA:
+		a.selectAllFiles(t, path)
+		return true
+	case ev.Mods == 0 && ev.Key == ui.KeyEscape:
+		t.clearFilesChoice()
+		a.invalidate()
 		return true
 	}
 	return false
+}
+
+// selectAllFiles chooses every visible tree row; anchor keeps the row
+// the keyboard stands on so a following Shift click extends from there.
+func (a *App) selectAllFiles(t *workspaceTab, anchor string) {
+	if t == nil || len(t.treeOrder) == 0 {
+		return
+	}
+	chosen := make(map[string]bool, len(t.treeOrder))
+	for _, r := range t.treeOrder {
+		chosen[r.Path] = true
+	}
+	if !chosen[anchor] {
+		anchor = t.treeOrder[0].Path
+	}
+	a.setFilesChoice(t, chosen, anchor)
 }
 
 // treeMoveCursor walks the frame's flattened rows by delta. The stored
@@ -130,6 +153,7 @@ func (a *App) treeCursorLeft(t *workspaceTab, path string, dir bool) bool {
 
 // treeActivate is the row's Enter: a directory toggles, a file opens.
 func (a *App) treeActivate(t *workspaceTab, path string, dir bool) {
+	a.setFilesChoice(t, map[string]bool{path: true}, path)
 	if dir {
 		open := !t.treeIsOpen(path)
 		t.treeSetOpen(path, open)
@@ -145,12 +169,15 @@ func (a *App) treeActivate(t *workspaceTab, path string, dir bool) {
 
 // treeSetCursor parks the keyboard cursor on path and asks the next frame
 // to move the focus there. The list scrolls the row into view first: an
-// offscreen row is never built, so it could not take the focus.
+// offscreen row is never built, so it could not take the focus. The
+// cursor is a choice of one row: arrow navigation replaces a multi-row
+// set, as list navigation does everywhere else.
 func (a *App) treeSetCursor(t *workspaceTab, path string) {
 	if t == nil {
 		return
 	}
 	t.treeCursor, t.treeCursorFocus = path, true
+	t.filesSel, t.filesAnchor = map[string]bool{path: true}, path
 	for i, r := range t.treeOrder {
 		if r.Path == path {
 			t.treeList.ScrollIntoView(i)

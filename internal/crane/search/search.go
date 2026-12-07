@@ -86,15 +86,40 @@ func resolve() (string, bool) {
 	return "", false
 }
 
+// MatchOptions is the query grammar Search and Replace share. The zero
+// value is the historical rule: a smart-case literal (case-insensitive
+// unless the query holds an uppercase rune).
+type MatchOptions struct {
+	CaseSensitive bool // force case sensitivity; false keeps smart case
+	WholeWord     bool // matches must sit on word boundaries
+	Regex         bool // the query is an RE2 pattern, not a literal
+}
+
+// Options narrow one search: the hit ceiling, ripgrep globs and the
+// query grammar. Include and Exclude are comma-separated; empty means no
+// filter.
+type Options struct {
+	Max     int
+	Include string
+	Exclude string
+	Match   MatchOptions
+}
+
 // Search runs a literal, smart-case search under root and returns at
-// most max hits, ordered by path, line and column. capped reports that
+// most limit hits, ordered by path, line and column. capped reports that
 // the scan stopped at the cap. A canceled context returns its error.
-func Search(ctx context.Context, root, query string, max int) ([]Hit, bool, error) {
+func Search(ctx context.Context, root, query string, limit int) ([]Hit, bool, error) {
+	return SearchWith(ctx, root, query, Options{Max: limit})
+}
+
+// SearchWith is Search with glob filters.
+func SearchWith(ctx context.Context, root, query string, opt Options) ([]Hit, bool, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, false, nil
 	}
-	if max <= 0 {
-		max = DefaultMaxHits
+	limit := opt.Max
+	if limit <= 0 {
+		limit = DefaultMaxHits
 	}
 	rg, found := resolve()
 	if !found {
@@ -103,11 +128,28 @@ func Search(ctx context.Context, root, query string, max int) ([]Hit, bool, erro
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	args := []string{
-		"--json", "--no-config", "--color=never",
-		"--smart-case", "--fixed-strings",
-		"--", query, ".",
+	args := []string{"--json", "--no-config", "--color=never"}
+	// Case sensitivity is Replace's rule, spelled out, so the writer can
+	// never act on a different set: the toggles first, then the query's
+	// own uppercase literals (smart case).
+	if opt.Match.CaseSensitive || CaseSensitiveFor(query, opt.Match.Regex) {
+		args = append(args, "--case-sensitive")
+	} else {
+		args = append(args, "--ignore-case")
 	}
+	if !opt.Match.Regex {
+		args = append(args, "--fixed-strings")
+	}
+	if opt.Match.WholeWord {
+		args = append(args, "--word-regexp")
+	}
+	for _, g := range ParseGlobs(opt.Include) {
+		args = append(args, "-g", g)
+	}
+	for _, g := range ParseGlobs(opt.Exclude) {
+		args = append(args, "-g", "!"+g)
+	}
+	args = append(args, "--", query, ".")
 	cmd := exec.CommandContext(ctx, rg, args...)
 	cmd.Dir = root
 	// A killed rg can leave its children holding the pipe; the delay
@@ -132,7 +174,7 @@ func Search(ctx context.Context, root, query string, max int) ([]Hit, bool, erro
 			continue
 		}
 		hits = append(hits, h)
-		if len(hits) >= max {
+		if len(hits) >= limit {
 			capped = true
 			cancel() // stop the scan; the wait below is expected to fail
 			break
@@ -200,7 +242,9 @@ func parseMatch(line []byte) (Hit, bool) {
 	text = strings.TrimSuffix(text, "\r")
 	spans := make([]Span, 0, len(msg.Data.Submatches))
 	for _, s := range msg.Data.Submatches {
-		if s.End > len(text) {
+		// A zero-width match is not a visible span; Replace skips it too,
+		// so the two stay in step.
+		if s.End <= s.Start || s.End > len(text) {
 			continue
 		}
 		spans = append(spans, Span{Start: s.Start, End: s.End})

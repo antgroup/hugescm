@@ -16,6 +16,7 @@ import (
 	"github.com/antgroup/hugescm/internal/crane/chrome"
 	"github.com/antgroup/hugescm/internal/crane/files"
 	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 )
 
 const (
@@ -128,7 +129,7 @@ func (a *App) blameTick(t *workspaceTab, path, head string, st *editor.State, ca
 }
 
 // runBlame debounces, reads one line and publishes the label.
-func (t *workspaceTab) runBlame(b repoBackend, path string, line int, ver, gen uint64, text string) {
+func (t *workspaceTab) runBlame(b git.RepoBackend, path string, line int, ver, gen uint64, text string) {
 	select {
 	case <-time.After(blameDelay):
 	case <-t.baseCtx().Done():
@@ -242,13 +243,13 @@ func blameCacheKey(key string, line int, ver uint64) string {
 // canBlameDoc reports whether the face is a source editor: media and
 // truncated faces have no line to annotate. Markdown source still
 // qualifies; the preview face is excluded by the caller.
-func canBlameDoc(doc *readerDoc) bool {
+func canBlameDoc(doc *files.Doc) bool {
 	return doc != nil && doc.Media == files.MediaText && !doc.Binary && !doc.Truncated
 }
 
 // canBlamePreview excludes the rendered Markdown face, which has no
 // editor state to hang an inlay on.
-func canBlamePreview(doc *readerDoc) bool {
+func canBlamePreview(doc *files.Doc) bool {
 	return canBlameDoc(doc) && !doc.Markdown
 }
 
@@ -256,7 +257,7 @@ func canBlamePreview(doc *readerDoc) bool {
 // source of truth; the editor already built for this (head, path) still
 // can while the doc cache is dropped for a status refresh, so the label
 // does not blink away and back on every reload.
-func codeBlameCan(doc *readerDoc, ft *fileTab, head, path string) bool {
+func codeBlameCan(doc *files.Doc, ft *fileTab, head, path string) bool {
 	if ft != nil && ft.external {
 		return false // no repository line to attribute
 	}
@@ -270,14 +271,14 @@ func codeBlameCan(doc *readerDoc, ft *fileTab, head, path string) bool {
 
 // readerBlameCan is the Files fallback's counterpart. The hex face's key
 // carries a suffix, so a dump never claims the text annotation.
-func readerBlameCan(t *workspaceTab, doc *readerDoc, head, path string) bool {
+func readerBlameCan(t *workspaceTab, doc *files.Doc, head, path string) bool {
 	if canBlamePreview(doc) {
 		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.readerEditor != nil && t.readerListKey != "" &&
-		readerKeyPath(t.readerListKey) == path
+		files.KeyPath(t.readerListKey) == path
 }
 
 // blameToggle is the status bar's Blame chip; the active face is the
@@ -292,14 +293,14 @@ func (a *App) blameToggle(c *ui.Context, t *workspaceTab, tk theme, sz metrics, 
 	btn := ui.ButtonBase(c.Key("status-blame")).
 		Height(sz.StatusH).Shrink(0).Center().Radius(sz.RadiusM).
 		Label("Toggle line blame").AccessSelected(on).
-		Tooltip("Show the cursor line's last commit")
+		Tooltip(i18n.T("Show the cursor line's last commit"))
 	btn.Background(chrome.HoverFace(btn, btn.Hovered() || on, tk))
 	ink := tk.Muted
 	if on {
 		ink = tk.Ink
 	}
 	btn.Children(func() {
-		ui.Text(c, "Blame").FontSize(sz.CapsSize).TextColor(ink)
+		i18n.Text(c, "Blame").FontSize(sz.CapsSize).TextColor(ink)
 	})
 	if btn.Clicked() {
 		a.toggleBlame(t)

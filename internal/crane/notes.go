@@ -1,12 +1,12 @@
 package crane
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/views"
 )
 
@@ -18,10 +18,10 @@ func (a *App) emptyOpenChanges(c *ui.Context, t *workspaceTab, tk theme, sz metr
 		return
 	}
 	btn := ui.ButtonBase(c.Key("empty-open-changes")).Radius(sz.RadiusS).
-		Padding(sz.XS, sz.Gap).Label("Open Changes")
+		Padding(sz.XS, sz.Gap).Label(i18n.T("Open Changes"))
 	btn.Background(chrome.HoverFace(btn, btn.Hovered(), tk))
 	btn.Children(func() {
-		ui.Text(c, "Open Changes").FontSize(sz.BodySize).TextColor(tk.Muted)
+		i18n.Text(c, "Open Changes").FontSize(sz.BodySize).TextColor(tk.Muted)
 	})
 	if btn.Clicked() {
 		t.viewSel = viewChanges
@@ -34,17 +34,20 @@ func relTime(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "just now"
+		return i18n.T("just now")
 	case d < time.Hour:
 		if m := int(d.Minutes()); m == 1 {
-			return "a minute ago"
+			return i18n.T("a minute ago")
 		}
-		return fmt.Sprintf("%d minutes ago", int(d.Minutes()))
+		return i18n.Sprintf("%d minutes ago", int(d.Minutes()))
 	case d < 24*time.Hour:
 		if h := int(d.Hours()); h == 1 {
-			return "an hour ago"
+			return i18n.T("an hour ago")
 		}
-		return fmt.Sprintf("%d hours ago", int(d.Hours()))
+		return i18n.Sprintf("%d hours ago", int(d.Hours()))
+	}
+	if i18n.Language() == "zh-CN" {
+		return t.Format("1月2日")
 	}
 	return t.Format("Jan 2")
 }
@@ -71,5 +74,5 @@ func plural(n int) string {
 	if n == 1 {
 		return ""
 	}
-	return "s"
+	return i18n.T("s")
 }

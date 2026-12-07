@@ -3,6 +3,7 @@ package crane
 import (
 	"strings"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/diff"
 )
 
@@ -19,9 +20,9 @@ func (t *workspaceTab) fileHistState() (path, sel string, patchOpen bool) {
 }
 
 // fileHistRowByHash reads the walk's rows for one hash.
-func (t *workspaceTab) fileHistRowByHash(hash string) (commitRow, bool) {
+func (t *workspaceTab) fileHistRowByHash(hash string) (git.CommitRow, bool) {
 	if t == nil || hash == "" {
-		return commitRow{}, false
+		return git.CommitRow{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -30,7 +31,7 @@ func (t *workspaceTab) fileHistRowByHash(hash string) (commitRow, bool) {
 			return r, true
 		}
 	}
-	return commitRow{}, false
+	return git.CommitRow{}, false
 }
 
 // bindFileHistory plants the lane for the reader's current pick.
@@ -157,7 +158,7 @@ func (t *workspaceTab) loadFileHistPatch(hash, path string) {
 	var oldSize int64
 	if parent != "" {
 		var oerr error
-		if oldC, oldMiss, oldBin, oldTr, oldSize, oerr = b.ReadBlobAt(ctx, parent, path, maxReaderBytes); oerr != nil {
+		if oldC, oldMiss, oldBin, oldTr, oldSize, oerr = b.ReadBlobAt(ctx, parent, path, git.MaxReaderBytes); oerr != nil {
 			// One banner; the pane's body keeps its skeleton.
 			t.repoErr("file history diff "+path, oerr)
 			return
@@ -165,7 +166,7 @@ func (t *workspaceTab) loadFileHistPatch(hash, path string) {
 	} else {
 		oldMiss = true
 	}
-	newC, newMiss, newBin, newTr, newSize, nerr := b.ReadBlobAt(ctx, hash, path, maxReaderBytes)
+	newC, newMiss, newBin, newTr, newSize, nerr := b.ReadBlobAt(ctx, hash, path, git.MaxReaderBytes)
 	if nerr != nil {
 		t.repoErr("file history diff "+path, nerr)
 		return

@@ -221,13 +221,14 @@ func (a *App) loadSession() { a.loadSessionFor(false) }
 
 // loadSessionFor restores the session; explicit protects a CLI repo.
 func (a *App) loadSessionFor(explicit bool) {
+	// The terminal's displays ride beside the session and stand alone: a
+	// missing or broken session.json (a crashed run, a first launch) must
+	// not cost the shells their scrollback, which saves on its own beat.
+	a.pendingTermHistories = readTermHistories()
 	d, err := readSession()
 	if err != nil {
 		return
 	}
-	// The terminal's display rides beside the session; the first shell
-	// this run builds replays it.
-	a.pendingTermHistory = readTermHistory()
 	d = clampSession(d)
 	if body, err := json.Marshal(d); err == nil {
 		a.mu.Lock()
@@ -266,12 +267,15 @@ func (a *App) loadSessionFor(explicit bool) {
 	termOpen, termH := d.TermOpen, d.TermH
 	termCollapsed, termZoomed, sideCollapsed := d.TermCollapsed, d.TermZoomed, d.SideCollapsed
 	recents := append([]string(nil), d.RecentRepos...)
+	searchHistory := append([]string(nil), d.SearchHistory...)
 	a.mu.Unlock()
 	a.termSessionTabs, a.termSessionSel = termTabs, termSel
 	a.termOpen, a.midH = termOpen, termH
 	a.termCollapsed, a.termZoom = termCollapsed, termZoomed
+	a.restoreTermPanes(d)
 	a.sidebarCollapsed = sideCollapsed
 	a.recentRepos = recents
+	a.searchHistory = searchHistory
 
 	// the selections land on the active tab; a legacy view and
 	// sidebar size apply only to a legacy single-repo session
@@ -316,6 +320,8 @@ func (a *App) applySessionTab(t *workspaceTab, rec tabRecord) {
 	t.historyQuery = t.historyFilter
 	t.applySession(rec)
 	t.openDirs = openDirSet(rec.ChangesOpen)
+	t.changesTree = !rec.ChangesFlat
+	t.changesSort = rec.ChangesSort
 	t.restoreChangesY = rec.ChangesScroll
 	t.restoreHistoryY = rec.HistoryScroll
 	t.restoreGraphY = rec.GraphScroll
@@ -355,8 +361,13 @@ func (a *App) applySessionTab(t *workspaceTab, rec tabRecord) {
 		t.openFiles = append(t.openFiles, fileTab{
 			kind: kind, path: o.Path, lastUse: t.fileUse,
 			external:     o.External || filepath.IsAbs(o.Path),
+			group:        o.Group,
+			groupPrefix:  o.GroupPrefix,
 			pendingDraft: o.Draft, pendingBase: o.DraftBase, draftCaret: caret,
 		})
+		if kind == fileDiff && o.Group {
+			t.openFiles[len(t.openFiles)-1].diffMode = modeOfDiffKey(o.Path)
+		}
 		if i == active {
 			active = kept
 		}
@@ -470,6 +481,8 @@ func (a *App) snapshotSession(drafts bool) sessionData {
 			SelStash:      t.selStashID,
 			DiffStaged:    t.diffStaged,
 			ChangesOpen:   openDirList(t.openDirs),
+			ChangesFlat:   !t.changesTree,
+			ChangesSort:   t.changesSort,
 			ChangesScroll: listScrollNow(&t.changesSc, &t.changesList, t.restoreChangesY),
 			HistoryScroll: listScrollNow(&t.historySc, &t.historyList, t.restoreHistoryY),
 			GraphScroll:   listScrollNow(&t.graphSc, &t.graphList, t.restoreGraphY),
@@ -498,6 +511,9 @@ func (a *App) snapshotSession(drafts bool) sessionData {
 			ft := &t.openFiles[i]
 			if name, ok := sessKindName(ft.kind); ok {
 				f := sessOpenFile{Kind: name, Path: ft.path, External: ft.external}
+				if ft.group && ft.kind == fileDiff {
+					f.Group, f.GroupPrefix = true, ft.groupPrefix
+				}
 				if readerPath != "" && f.Path == readerPath {
 					f.CursorLine, f.CursorCol, f.ScrollY = readerLine, readerCol, readerScrollY
 				} else if v, ok := t.viewRestore[f.Path]; ok {
@@ -534,9 +550,11 @@ func (a *App) snapshotSession(drafts bool) sessionData {
 		t.mu.Unlock()
 	}
 	d.TermTabs, d.TermTab = termTabs, termSel
+	a.snapshotTermPanes(&d)
 	d.TermOpen, d.TermH = termOpen, termH
 	d.TermCollapsed, d.TermZoomed = termCollapsed, termZoomed && termOpen
 	d.SideCollapsed = sideCollapsed
+	d.SearchHistory = append([]string(nil), a.searchHistory...)
 	return d
 }
 
@@ -592,6 +610,10 @@ func (a *App) persistTick() {
 // flushSession writes the session synchronously, unsaved drafts included,
 // and seals later timer writes behind it.
 func (a *App) flushSession() {
+	// A single-face launch must not overwrite the workbench's session.
+	if a.surface != surfaceFull {
+		return
+	}
 	if a.sessTimer != nil {
 		a.sessTimer.Stop()
 	}

@@ -19,6 +19,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +32,20 @@ import (
 
 // credentialStorage implements encrypted file-based credential storage.
 // Credentials are stored in TOML format with each field encrypted separately.
+//
+// Filesystem requirements:
+//   - The storage path MUST reside on a local filesystem that provides POSIX
+//     semantics for O_CREAT|O_EXCL and atomic rename(2) within the same
+//     directory (ext4, xfs, btrfs, APFS, HFS+, NTFS, etc.).
+//   - Networked filesystems such as NFS, SMB/CIFS, SSHFS, FUSE-based overlays
+//     and similar are NOT a supported configuration. The lockfile-based
+//     cross-process synchronization in acquireFileLock relies on atomic
+//     O_EXCL creation and trustworthy mtime, neither of which is guaranteed
+//     on those filesystems. Using a non-local path may lead to concurrent
+//     writers clobbering each other's credentials.
+//   - Supporting NFS/SMB is an explicit non-goal; users who need shared
+//     credential storage should use the platform-native backend (macOS
+//     Keychain, Windows Credential Manager, Secret Service) instead.
 type credentialStorage struct {
 	mu          sync.Mutex
 	configDir   string
@@ -53,7 +69,12 @@ const (
 	defaultCredentialsFileName = "credentials"
 	nonceSize                  = 12
 	lockRetryInterval          = 20 * time.Millisecond
-	lockStaleAfter             = 2 * time.Minute
+	// lockStaleAfter is the upper bound used to garbage-collect lock files
+	// whose owner cannot be probed (e.g. another host). It is intentionally
+	// conservative: any legitimate Store/Erase should complete well under this
+	// limit, and crashed owners on the same host are detected much earlier via
+	// pid liveness checks (see isLockOwnerAlive).
+	lockStaleAfter = 30 * time.Minute
 )
 
 // newCredentialStorage creates a new file-based credential storage.
@@ -336,21 +357,52 @@ func (s *credentialStorage) writeCredentials(credentials map[string]*Cred) error
 }
 
 // acquireFileLock acquires a cross-process lock by creating an exclusive lock file.
+//
+// This implementation assumes the storage directory lives on a local POSIX
+// filesystem (see the doc comment on credentialStorage). Specifically it
+// requires:
+//
+//   - Atomic O_CREAT|O_EXCL semantics so that only one process can create
+//     the lockfile at a time.
+//   - A trustworthy mtime so that the fallback stale-lock detection based on
+//     the local clock vs. the file mtime is meaningful.
+//
+// The lock file body is "<hostname>\n<pid>\n". When another process appears
+// to own the lock we first try to verify liveness:
+//
+//   - Same hostname: use isLockOwnerAlive to probe the pid. If the pid is
+//     gone the lock is considered stale and removed immediately.
+//   - Different hostname (or unreadable lock file): fall back to the
+//     lockStaleAfter timeout based on mtime.
+//
+// NFS, SMB/CIFS and similar networked filesystems do not reliably provide
+// O_EXCL atomicity or trustworthy mtime, and cross-host liveness cannot be
+// verified. Running on such a filesystem is unsupported and may cause
+// concurrent writers to overwrite each other.
 func (s *credentialStorage) acquireFileLock(ctx context.Context) (func(), error) {
 	lockPath := s.storagePath + ".lock"
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown"
+	}
 
 	for {
 		lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
-			_, _ = io.WriteString(lockFile, fmt.Sprintf("%d\n", os.Getpid()))
-			_ = lockFile.Close()
+			// Best-effort write of identity for the stale-lock heuristic.
+			// Failure here is non-fatal: the mtime-based fallback still works.
+			_, _ = io.WriteString(lockFile, fmt.Sprintf("%s\n%d\n", hostname, os.Getpid()))
+			if closeErr := lockFile.Close(); closeErr != nil {
+				_ = os.Remove(lockPath)
+				return nil, fmt.Errorf("failed to finalize lock file: %w", closeErr)
+			}
 			return func() { _ = os.Remove(lockPath) }, nil
 		}
 		if !os.IsExist(err) {
 			return nil, fmt.Errorf("failed to acquire file lock: %w", err)
 		}
 
-		if staleInfo, statErr := os.Stat(lockPath); statErr == nil && time.Since(staleInfo.ModTime()) > lockStaleAfter {
+		if s.lockOwnerIsDead(lockPath, hostname) {
 			_ = os.Remove(lockPath)
 			continue
 		}
@@ -359,8 +411,53 @@ func (s *credentialStorage) acquireFileLock(ctx context.Context) (func(), error)
 			return nil, err
 		}
 
-		time.Sleep(lockRetryInterval)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(lockRetryInterval):
+		}
 	}
+}
+
+// lockOwnerIsDead reports whether the existing lockfile can be safely
+// considered abandoned. It prefers a pid liveness probe (when the lock was
+// taken on the same host) and otherwise falls back to a conservative
+// mtime-based timeout.
+func (s *credentialStorage) lockOwnerIsDead(lockPath, currentHost string) bool {
+	staleInfo, statErr := os.Stat(lockPath)
+	if statErr != nil {
+		// Either the lock was just released or we cannot inspect it;
+		// the next OpenFile attempt will resolve the race.
+		return false
+	}
+
+	lockHost, lockPid, ok := readLockFile(lockPath)
+	if ok && lockHost == currentHost && lockPid > 0 && !isLockOwnerAlive(lockPid) {
+		return true
+	}
+
+	// Fallback: lock file is from another host, or unreadable. Use the mtime
+	// timeout as the last resort.
+	return time.Since(staleInfo.ModTime()) > lockStaleAfter
+}
+
+// readLockFile parses the "<hostname>\n<pid>\n" body written by
+// acquireFileLock. Empty / malformed files return ok=false so callers fall
+// back to the mtime heuristic.
+func readLockFile(lockPath string) (host string, pid int, ok bool) {
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		return "", 0, false
+	}
+	lines := strings.SplitN(strings.TrimRight(string(data), "\n"), "\n", 2)
+	if len(lines) != 2 {
+		return "", 0, false
+	}
+	parsedPid, err := strconv.Atoi(strings.TrimSpace(lines[1]))
+	if err != nil || parsedPid <= 0 {
+		return "", 0, false
+	}
+	return strings.TrimSpace(lines[0]), parsedPid, true
 }
 
 // encryptCredentialEntry encrypts a credential entry
@@ -387,10 +484,26 @@ func (s *credentialStorage) encryptCredentialEntry(target string, cred *Cred) (c
 	}, nil
 }
 
-// Get retrieves credentials from the file storage
+// cloneCred returns a defensive copy of a Cred so that internal storage and
+// external callers do not share the same pointer.
+func cloneCred(c *Cred) *Cred {
+	if c == nil {
+		return nil
+	}
+	dup := *c
+	return &dup
+}
+
+// Get retrieves credentials from the file storage. The returned *Cred is
+// always a fresh copy so the caller may freely mutate it without affecting
+// other callers or the on-disk state.
 func (s *credentialStorage) Get(ctx context.Context, cred *Cred) (*Cred, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+
+	if cred == nil {
+		return nil, errors.New("credential cannot be nil")
 	}
 
 	s.mu.Lock()
@@ -407,51 +520,70 @@ func (s *credentialStorage) Get(ctx context.Context, cred *Cred) (*Cred, error) 
 		return nil, ErrNotFound
 	}
 
-	return stored, nil
+	return cloneCred(stored), nil
 }
 
-// Store saves credentials to the file storage
+// Store saves credentials to the file storage.
+//
+// Lock ordering: the cross-process file lock is acquired FIRST and only then
+// the in-process mutex is taken. The opposite order would let a single
+// goroutine that is sleeping inside acquireFileLock starve every other
+// goroutine sharing the same credentialStorage instance, since they would
+// all be blocked on s.mu without ever being able to observe ctx
+// cancellation.
 func (s *credentialStorage) Store(ctx context.Context, cred *Cred) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	if cred == nil || cred.UserName == "" || cred.Password == "" {
-		return errors.New("invalid credential")
+	if err := validateCredForStore(cred); err != nil {
+		return err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	releaseLock, err := s.acquireFileLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseLock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	credentials, err := s.readCredentials()
 	if err != nil {
 		return err
 	}
 
-	credentials[buildTargetName(cred)] = cred
+	// Defensive copy: the caller retains ownership of cred and may mutate
+	// it after Store returns. Without this copy a later mutation would
+	// silently change what subsequent in-memory Get calls observe (until
+	// the file is re-read).
+	credentials[buildTargetName(cred)] = cloneCred(cred)
 	return s.writeCredentials(credentials)
 }
 
-// Erase removes credentials from the file storage
+// Erase removes credentials from the file storage. The same lock-ordering
+// invariant as Store applies: file lock first, in-process mutex second.
 func (s *credentialStorage) Erase(ctx context.Context, cred *Cred) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if cred == nil {
+		return errors.New("credential cannot be nil")
+	}
+	if cred.Server == "" {
+		return errors.New("server cannot be empty")
+	}
 
 	releaseLock, err := s.acquireFileLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseLock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	credentials, err := s.readCredentials()
 	if err != nil {
@@ -465,6 +597,29 @@ func (s *credentialStorage) Erase(ctx context.Context, cred *Cred) error {
 
 	delete(credentials, target)
 	return s.writeCredentials(credentials)
+}
+
+// validateCredForStore performs defense-in-depth validation of credentials
+// before they are written. The platform-level Store functions already
+// validate inputs, but credentialStorage may be reached through other
+// entry points in the future, so the checks are duplicated here.
+func validateCredForStore(cred *Cred) error {
+	if cred == nil {
+		return errors.New("credential cannot be nil")
+	}
+	if cred.UserName == "" {
+		return errors.New("username cannot be empty")
+	}
+	if cred.Password == "" {
+		return errors.New("password cannot be empty")
+	}
+	if cred.Server == "" {
+		return errors.New("server cannot be empty")
+	}
+	if strings.ContainsRune(cred.UserName, '\x00') {
+		return errors.New("invalid username: contains null byte")
+	}
+	return nil
 }
 
 // Name returns the storage name

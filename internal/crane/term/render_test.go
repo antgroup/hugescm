@@ -5,6 +5,7 @@ package term
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -144,30 +145,26 @@ func shapedOf(text string, perRune float32) []ui.Glyph {
 	return out
 }
 
-// TestSnapGlyphsColumnMapping checks the cluster column mapping.
+// TestSnapGlyphsColumnMapping checks the cluster column mapping: each
+// group's ink centers in the cells it spans.
 func TestSnapGlyphsColumnMapping(t *testing.T) {
 	const cw = 8.0
 	text := "中文ab"
 	shaped := []ui.Glyph{
-		{Cluster: 0, X: 0, Advance: 15.5},
-		{Cluster: 1, X: 15.5, Advance: 15.5},
-		{Cluster: 2, X: 31, Advance: 8},
-		{Cluster: 3, X: 39, Advance: 8},
+		{Cluster: 0, Runes: 1, X: 0, Advance: 15.5},
+		{Cluster: 1, Runes: 1, X: 15.5, Advance: 15.5},
+		{Cluster: 2, Runes: 1, X: 31, Advance: 8},
+		{Cluster: 3, Runes: 1, X: 39, Advance: 8},
 	}
-	cols := []int16{0, 2, 3, 4}
-	gs := SnapGlyphs(text, shaped, cols, 5, 10, cw)
-	want := (2*cw - float32(15.5)) / 2
-	if gs[0].X != want {
-		t.Errorf("中 X = %v, want the 2-cell span center %v", gs[0].X, want)
-	}
-	if gs[1].X != 2*cw {
-		t.Errorf("文 X = %v, want cell 7's edge %v", gs[1].X, 2*cw)
-	}
-	if gs[2].X != 3*cw {
-		t.Errorf("a X = %v, want cell 8's edge %v", gs[2].X, 3*cw)
-	}
-	if gs[3].X != 4*cw {
-		t.Errorf("b X = %v, want cell 9's edge %v", gs[3].X, 4*cw)
+	cols := []int16{0, 2, 4, 5}
+	gs := SnapGlyphs(text, shaped, cols, 0, 6, cw)
+	// 中 and 文 each span two cells; their 0.25-DIP centering snaps to the
+	// cell edge, as PlaceRun's half-device-pixel threshold does.
+	want := []float32{0, 2 * cw, 4 * cw, 5 * cw}
+	for i := range gs {
+		if gs[i].X != want[i] {
+			t.Errorf("glyph %d X = %v, want the cell edge %v", i, gs[i].X, want[i])
+		}
 	}
 	if shaped[0].X != 0 || shaped[1].X != 15.5 {
 		t.Errorf("snapGlyphs moved the caller's slice: %v %v", shaped[0].X, shaped[1].X)
@@ -186,14 +183,100 @@ func TestSnapGlyphsWideTail(t *testing.T) {
 	}
 }
 
-// TestSnapGlyphsASCIIFastPath: an ASCII run returns the shaped slice
-// itself — no copy, no movement (the mono advance is the cell).
+// TestSnapGlyphsASCIIFastPath: an ASCII run already on the grid returns
+// the shaped slice itself — no copy, no movement.
 func TestSnapGlyphsASCIIFastPath(t *testing.T) {
 	text := "ls -la 200"
 	shaped := shapedOf(text, 8)
-	gs := SnapGlyphs(text, shaped, nil, 0, len(text), 8.4)
+	gs := SnapGlyphs(text, shaped, nil, 0, len(text), 8)
 	if len(gs) != len(shaped) || &gs[0] != &shaped[0] {
 		t.Fatal("the ASCII fast path copied or moved the glyphs")
+	}
+}
+
+// TestSnapGlyphsASCIIDrift: a shaper whose advance differs from the
+// device-rounded cell re-spaces the run onto the grid, so the text ends
+// at the cursor's column instead of a cell behind it.
+func TestSnapGlyphsASCIIDrift(t *testing.T) {
+	text := "abcd"
+	shaped := shapedOf(text, 8.4)
+	gs := SnapGlyphs(text, shaped, nil, 3, 7, 8.5)
+	for i := range gs {
+		want := float32(i) * 8.5
+		if gs[i].X != want {
+			t.Errorf("glyph %d X = %v, want the cell edge %v", i, gs[i].X, want)
+		}
+	}
+	// The caller's shaped slice must survive the snap.
+	if d := shaped[3].X - 25.2; d > 0.001 || d < -0.001 {
+		t.Errorf("snapASCII moved the caller's slice: %v", shaped[3].X)
+	}
+}
+
+// TestSnapGlyphsASCIILigature: a ligature's cluster keeps its column and
+// is not centered over the runes it swallowed.
+func TestSnapGlyphsASCIILigature(t *testing.T) {
+	text := "a->b"
+	shaped := []ui.Glyph{
+		{Cluster: 0, Runes: 1, X: 0, Advance: 8.4},
+		{Cluster: 1, Runes: 2, X: 8.4, Advance: 16.8}, // the ligature for "->"
+		{Cluster: 3, Runes: 1, X: 25.2, Advance: 8.4},
+	}
+	gs := SnapGlyphs(text, shaped, nil, 0, 4, 8.5)
+	want := []float32{0, 8.5, 3 * 8.5}
+	for i := range gs {
+		if gs[i].X != want[i] {
+			t.Errorf("glyph %d X = %v, want %v", i, gs[i].X, want[i])
+		}
+	}
+}
+
+// TestPlaceRunShrinksOverflow: an emoji wider than its cells re-shapes at
+// the fit size, centers in the span, and lifts to the cell's middle.
+func TestPlaceRunShrinksOverflow(t *testing.T) {
+	text := "😀"
+	shaped := []ui.Glyph{{Cluster: 0, Runes: 1, X: 0, Advance: 20}}
+	var scales []float32
+	segs := placeRun(text, shaped, nil, 0, 2, 8, 8, 10, 16, 0,
+		func(_ string, f float32) []ui.Glyph {
+			scales = append(scales, f)
+			return []ui.Glyph{{Cluster: 0, Runes: 1, X: 0, Advance: 20 * f}}
+		})
+	// span 2 cells: room = fit = 16, so 20 → 16 is a 0.8 scale.
+	if len(scales) != 1 || math.Abs(float64(scales[0]-0.8)) > 1e-6 {
+		t.Fatalf("scale calls = %v, want one at 0.8", scales)
+	}
+	if len(segs) != 1 || len(segs[0].Glyphs) != 1 {
+		t.Fatalf("segments = %+v, want one glyph", segs)
+	}
+	// The fit glyph spans the room, so it centers on the span's edge.
+	if got := segs[0].Glyphs[0].X; got != 0 {
+		t.Errorf("glyph X = %v, want the cell edge 0", got)
+	}
+	// Mid-cell lift: -(1-0.8)*(ascent 10 - cellH/2 8) = -0.4.
+	if got := segs[0].DY; math.Abs(float64(got-(-0.4))) > 1e-6 {
+		t.Errorf("DY = %v, want -0.4", got)
+	}
+}
+
+// TestPlaceRunCentersClusterInk: a base and its mark share a cell and
+// center as one ink box, not as the base's advance alone.
+func TestPlaceRunCentersClusterInk(t *testing.T) {
+	text := "é" // e + combining acute
+	shaped := []ui.Glyph{
+		{Cluster: 0, Runes: 1, X: 0, Advance: 10},
+		{Cluster: 0, Runes: 1, X: 5, Advance: 2},
+	}
+	segs := placeRun(text, shaped, nil, 0, 1, 12, 0, 0, 0, 0, nil)
+	if len(segs) != 1 || len(segs[0].Glyphs) != 2 {
+		t.Fatalf("segments = %+v, want the two-glyph cluster", segs)
+	}
+	// Ink is [0, 10) in a 12-DIP cell: 1 DIP in on each side.
+	if got := segs[0].Glyphs[0].X; got != 1 {
+		t.Errorf("base X = %v, want the centered 1", got)
+	}
+	if got := segs[0].Glyphs[1].X; got != 6 {
+		t.Errorf("mark X = %v, want the base's spacing at 6", got)
 	}
 }
 

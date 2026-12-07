@@ -20,11 +20,26 @@ const (
 	TopRepos     = 20
 	// MaxHistoryFilter caps the persisted History search field.
 	MaxHistoryFilter = 200
+	// MaxSearchHistory caps the persisted workspace-search queries.
+	MaxSearchHistory = 20
 	// MaxDraftBytes caps one crash-recovery buffer; MaxDraftTotal caps
 	// the whole file so a session write stays bounded.
 	MaxDraftBytes = 2 << 20
 	MaxDraftTotal = 8 << 20
+	// MaxTermPanes bounds the terminal's split tree; MaxTermPaneDepth
+	// bounds how many splits can nest before the clamp flattens them.
+	MaxTermPanes     = 4
+	MaxTermPaneDepth = 3
 )
+
+// TermPane is one node of the terminal's split tree: a split when Axis is
+// set ("columns" side by side or "rows" stacked), a leaf otherwise.
+type TermPane struct {
+	Axis   string    `json:"axis,omitempty"`
+	Ratio  float32   `json:"ratio,omitempty"` // the first child's percentage
+	First  *TermPane `json:"first,omitempty"`
+	Second *TermPane `json:"second,omitempty"`
+}
 
 // OpenFile is one persisted file tab.
 type OpenFile struct {
@@ -33,6 +48,10 @@ type OpenFile struct {
 	// External marks a path outside the repository (standard library,
 	// module cache), opened read-only from disk.
 	External bool `json:"external,omitempty"`
+	// Group marks a group review tab (a whole comparison side); Path is
+	// the file it currently shows and GroupPrefix a folder scope.
+	Group       bool   `json:"group,omitempty"`
+	GroupPrefix string `json:"groupPrefix,omitempty"`
 	// Retired; old sessions may still carry it.
 	Rev string `json:"rev,omitempty"`
 	// The active reader's caret and vertical scroll, in DIPs. Only one
@@ -64,6 +83,10 @@ type TabRecord struct {
 	// Expanded directory sets for the Changes and Files trees.
 	ChangesOpen []string `json:"changesOpen,omitempty"`
 	FilesOpen   []string `json:"filesOpen,omitempty"`
+	// ChangesFlat keeps the Changes list in its directory-group form;
+	// ChangesSort picks path/name/status order inside a folder.
+	ChangesFlat bool `json:"changesFlat,omitempty"`
+	ChangesSort int  `json:"changesSort,omitempty"`
 
 	// List scroll offsets, in DIPs.
 	ChangesScroll float32 `json:"changesScroll,omitempty"`
@@ -97,8 +120,12 @@ type Data struct {
 	DiffStaged  bool    `json:"diffStaged"`
 	TermTabs    int     `json:"termTabs"`
 	TermTab     int     `json:"termTab"`
-	TermOpen    bool    `json:"termOpen"`
-	TermH       float32 `json:"termH"`
+	// TermPanes is the split tree; TermFocus is the focused leaf's index
+	// in tree order. Both absent in legacy sessions.
+	TermPanes *TermPane `json:"termPanes,omitempty"`
+	TermFocus int       `json:"termFocus,omitempty"`
+	TermOpen  bool      `json:"termOpen"`
+	TermH     float32   `json:"termH"`
 	// Folds apply only over an open terminal panel.
 	TermCollapsed bool        `json:"termCollapsed"`
 	TermZoomed    bool        `json:"termZoomed"`
@@ -106,6 +133,9 @@ type Data struct {
 	Active        int         `json:"active"`
 	Tabs          []TabRecord `json:"tabs"`
 	RecentRepos   []string    `json:"recentRepos"`
+	// SearchHistory is the workspace search's recent queries, newest
+	// first.
+	SearchHistory []string `json:"searchHistory,omitempty"`
 }
 
 // Options supplies the view names and defaults Clamp needs.
@@ -199,13 +229,16 @@ func Clamp(d Data, o Options) Data {
 				base = ""
 			}
 			opens = append(opens, OpenFile{
-				Kind:       f.Kind,
-				Path:       f.Path,
-				CursorLine: max(0, f.CursorLine),
-				CursorCol:  max(0, f.CursorCol),
-				ScrollY:    max(0, f.ScrollY),
-				Draft:      draft,
-				DraftBase:  base,
+				Kind:        f.Kind,
+				Path:        f.Path,
+				External:    f.External,
+				Group:       f.Group,
+				GroupPrefix: f.GroupPrefix,
+				CursorLine:  max(0, f.CursorLine),
+				CursorCol:   max(0, f.CursorCol),
+				ScrollY:     max(0, f.ScrollY),
+				Draft:       draft,
+				DraftBase:   base,
 			})
 		}
 		rec.OpenFiles = opens
@@ -225,6 +258,9 @@ func Clamp(d Data, o Options) Data {
 		rec.GraphScroll = max(0, rec.GraphScroll)
 		rec.StashesScroll = max(0, rec.StashesScroll)
 		rec.HistoryFilter = clampText(rec.HistoryFilter, MaxHistoryFilter)
+		if rec.ChangesSort < 0 || rec.ChangesSort > 2 {
+			rec.ChangesSort = 0
+		}
 		tabs = append(tabs, rec)
 	}
 	d.Tabs = tabs
@@ -240,6 +276,13 @@ func Clamp(d Data, o Options) Data {
 	} else {
 		d.TermTab = 0
 	}
+	leaves := 0
+	d.TermPanes = clampTermPane(d.TermPanes, 0, &leaves)
+	if d.TermPanes == nil || leaves == 0 {
+		d.TermPanes, d.TermFocus = nil, 0
+	} else {
+		d.TermFocus = max(0, min(leaves-1, d.TermFocus))
+	}
 	seen := make(map[string]bool, len(d.RecentRepos))
 	var repos []string
 	for _, r := range d.RecentRepos {
@@ -253,7 +296,52 @@ func Clamp(d Data, o Options) Data {
 		repos = append(repos, r)
 	}
 	d.RecentRepos = repos
+	seenQuery := make(map[string]bool, len(d.SearchHistory))
+	var queries []string
+	for _, q := range d.SearchHistory {
+		q = clampText(strings.TrimSpace(q), MaxHistoryFilter)
+		if q == "" || seenQuery[q] {
+			continue
+		}
+		if len(queries) == MaxSearchHistory {
+			break
+		}
+		seenQuery[q] = true
+		queries = append(queries, q)
+	}
+	d.SearchHistory = queries
 	return d
+}
+
+// clampTermPane sanitizes a split tree: unknown axes become leaves,
+// missing children collapse, ratios come back into 10–90%, nesting flattens
+// past MaxTermPaneDepth and leaves past MaxTermPanes drop in tree order.
+// leaves counts the leaves kept so far.
+func clampTermPane(p *TermPane, depth int, leaves *int) *TermPane {
+	if p == nil {
+		return nil
+	}
+	split := (p.Axis == "columns" || p.Axis == "rows") && depth < MaxTermPaneDepth
+	if !split {
+		if *leaves >= MaxTermPanes {
+			return nil
+		}
+		*leaves++
+		return &TermPane{}
+	}
+	first := clampTermPane(p.First, depth+1, leaves)
+	second := clampTermPane(p.Second, depth+1, leaves)
+	switch {
+	case first == nil:
+		return second
+	case second == nil:
+		return first
+	}
+	ratio := p.Ratio
+	if ratio < 10 || ratio > 90 || ratio != ratio { // NaN
+		ratio = 50
+	}
+	return &TermPane{Axis: p.Axis, Ratio: ratio, First: first, Second: second}
 }
 
 // clampText trims a persisted free-text field and cuts it to n runes.

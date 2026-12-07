@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/diff"
 	"github.com/antgroup/hugescm/pkg/zeta"
 )
@@ -72,7 +73,7 @@ func zetaCommitStager(t *testing.T, dir string) func(msg string) {
 	t.Helper()
 	var step int
 	return func(msg string) {
-		b, err := openZetaBackend(dir)
+		b, err := git.OpenZetaBackend(dir)
 		if err != nil {
 			t.Fatalf("zeta commit open: %v", err)
 		}
@@ -91,7 +92,7 @@ func zetaCommitStager(t *testing.T, dir string) func(msg string) {
 
 // fileHistMatrix drives the verb contract against one backend and
 // returns the top.go rows for the cross-backend comparison.
-func fileHistMatrix(t *testing.T, b repoBackend, label string) []commitRow {
+func fileHistMatrix(t *testing.T, b git.RepoBackend, label string) []git.CommitRow {
 	t.Helper()
 	// Linear repository: the watch rows carry the fixtures' exact story.
 	rows, err := b.FileCommits(context.Background(), "top.go", 200)
@@ -120,7 +121,7 @@ func fileHistMatrix(t *testing.T, b repoBackend, label string) []commitRow {
 	// commit's parents into the history-simplified chain, which would
 	// poison firstParent; the pretty format's %P carries the true ones,
 	// the zeta walk's own.)
-	all, err := b.Commits(context.Background(), commitQuery{Limit: 200})
+	all, err := b.Commits(context.Background(), git.CommitQuery{Limit: 200})
 	if err != nil {
 		t.Fatalf("%s Commits: %v", label, err)
 	}
@@ -202,7 +203,7 @@ func TestFileCommitsGit(t *testing.T) {
 		gitRun(t, dir, "add", "-A")
 		gitRun(t, dir, "commit", "-q", "-m", msg)
 	})
-	b, err := openGitBackend(dir)
+	b, err := git.OpenGitBackend(dir)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -223,7 +224,7 @@ func TestFileCommitsZeta(t *testing.T) {
 	t.Setenv(zeta.ENV_ZETA_AUTHOR_EMAIL, "tes***@example.com")
 	dir := newTestRepo(t)
 	fileHistFixture(t, dir, zetaCommitStager(t, dir))
-	zb, err := openZetaBackend(dir)
+	zb, err := git.OpenZetaBackend(dir)
 	if err != nil {
 		t.Fatalf("open zeta: %v", err)
 	}
@@ -237,7 +238,7 @@ func TestFileCommitsZeta(t *testing.T) {
 		gitRun(t, gdir, "add", "-A")
 		gitRun(t, gdir, "commit", "-q", "-m", msg)
 	})
-	gb, err := openGitBackend(gdir)
+	gb, err := git.OpenGitBackend(gdir)
 	if err != nil {
 		t.Fatalf("open git: %v", err)
 	}
@@ -261,7 +262,7 @@ func TestFileCommitsUnborn(t *testing.T) {
 	if _, err := exec.LookPath("git"); err == nil {
 		dir := t.TempDir()
 		gitRun(t, dir, "init", "-q", "--initial-branch=main")
-		b, err := openGitBackend(dir)
+		b, err := git.OpenGitBackend(dir)
 		if err != nil {
 			t.Fatalf("open: %v", err)
 		}
@@ -274,7 +275,7 @@ func TestFileCommitsUnborn(t *testing.T) {
 	t.Setenv(zeta.ENV_ZETA_AUTHOR_NAME, "Tester")
 	t.Setenv(zeta.ENV_ZETA_AUTHOR_EMAIL, "tes***@example.com")
 	dir := newTestRepo(t)
-	b, err := openZetaBackend(dir)
+	b, err := git.OpenZetaBackend(dir)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -316,7 +317,7 @@ func openFileHistFlow(t *testing.T) (*ui.Tester, *workspaceTab, string) {
 // reader the binding rides is expected to have landed its head by then;
 // the walk lands within the same deadline discipline the other waits
 // run).
-func waitFileHistory(t *testing.T, tr *ui.Tester, tab *workspaceTab, path string) []commitRow {
+func waitFileHistory(t *testing.T, tr *ui.Tester, tab *workspaceTab, path string) []git.CommitRow {
 	t.Helper()
 	deadline := time.Now().Add(slowWait(8 * time.Second))
 	for time.Now().Before(deadline) {
@@ -334,7 +335,7 @@ func waitFileHistory(t *testing.T, tr *ui.Tester, tab *workspaceTab, path string
 
 // enterFileHistory drives the whole paid entrance: pick the file (the
 // reader lands), click the header's History entry, wait the walk.
-func enterFileHistory(t *testing.T, tr *ui.Tester, tab *workspaceTab, path string) []commitRow {
+func enterFileHistory(t *testing.T, tr *ui.Tester, tab *workspaceTab, path string) []git.CommitRow {
 	t.Helper()
 	if err := tr.Click(path); err != nil {
 		t.Fatalf("tree pick %s: %v (texts %v)", path, err, tr.Texts())
@@ -558,7 +559,7 @@ func TestFileHistoryCacheClears(t *testing.T) {
 			t.Fatalf("%s: the lane stuff did not clear (bound %q, rows %v)", stage, bound, rows)
 		}
 	}
-	plant := func() []commitRow {
+	plant := func() []git.CommitRow {
 		return enterFileHistory(t, tr, tab, "top.go")
 	}
 
@@ -915,7 +916,7 @@ func hWait(t *testing.T, tr *ui.Tester, want func() bool, what string) {
 }
 
 // hWaitCommits waits the history walk to publish rows.
-func hWaitCommits(t *testing.T, tr *ui.Tester) []commitRow {
+func hWaitCommits(t *testing.T, tr *ui.Tester) []git.CommitRow {
 	t.Helper()
 	hWait(t, tr, func() bool {
 		if wt := app.tab(); wt != nil {
@@ -927,7 +928,7 @@ func hWaitCommits(t *testing.T, tr *ui.Tester) []commitRow {
 }
 
 // hWaitFileHist waits the filehistory lane's walk to land for a path.
-func hWaitFileHist(t *testing.T, tr *ui.Tester, path string) []commitRow {
+func hWaitFileHist(t *testing.T, tr *ui.Tester, path string) []git.CommitRow {
 	t.Helper()
 	wt := app.tab()
 	hWait(t, tr, func() bool {
@@ -937,7 +938,7 @@ func hWaitFileHist(t *testing.T, tr *ui.Tester, path string) []commitRow {
 	}, "filehist rows for "+path)
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
-	return append([]commitRow(nil), wt.fileHistRows...)
+	return append([]git.CommitRow(nil), wt.fileHistRows...)
 }
 
 // ---- D1: the working band's left-rim ledger — does every face speak
@@ -945,7 +946,7 @@ func hWaitFileHist(t *testing.T, tr *ui.Tester, path string) []commitRow {
 // book windowRim on the LEFT; workPane / the terminal seats speak the
 // paneLeftRim ledger.) ----
 
-func TestProbeHisRimLedger(t *testing.T) {
+func TestFileHistoryRimLedger(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -1023,7 +1024,7 @@ func TestProbeHisRimLedger(t *testing.T) {
 // ---- D2: the filehist chain's left rim (chromeEdge unconditional)
 // against the same ledger, plus the chain card widths ----
 
-func TestProbeHisFilehistRim(t *testing.T) {
+func TestFileHistoryPanelRim(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -1098,7 +1099,7 @@ func TestProbeHisFilehistRim(t *testing.T) {
 // The rows carry no label, so each probed row is clicked by its subject
 // and its rect read off the sunken2 wash inside the list card. ----
 
-func TestProbeHisGraphPixels(t *testing.T) {
+func TestFileHistoryGraphPixels(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -1267,7 +1268,7 @@ func TestProbeHisGraphPixels(t *testing.T) {
 // rows, the time cell's true right alignment (End), the picked wash's
 // geometry, and the detail card's text line vs the rows'. ----
 
-func TestProbeHisColumns(t *testing.T) {
+func TestFileHistoryColumns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -1355,7 +1356,7 @@ func inkBoxT(img *image.RGBA, r ui.Rect, voices ...[3]int) int {
 // (list note + the headless workPane card) and the filehist lane's
 // landed-empty walk (a path no commit touches). ----
 
-func TestProbeHisEmpty(t *testing.T) {
+func TestFileHistoryUnbornRepo(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

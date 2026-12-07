@@ -225,10 +225,7 @@ func TestFilesOpsDeleteConfirm(t *testing.T) {
 	if err := tr.Click("Delete…"); err != nil {
 		t.Fatalf("Delete menu item: %v", err)
 	}
-	pump(tr, 2)
-	if !app.confirmDelete {
-		t.Fatal("the delete confirm never opened")
-	}
+	pumpUntil(t, tr, func() bool { return app.confirmDelete }, "the delete confirm to open")
 	label := "Delete"
 	if app.deleteToTrash {
 		label = "Move to Trash"

@@ -194,15 +194,18 @@ func TestGraphLaneDumpPNG(t *testing.T) {
 		if !dark {
 			name = "graph-lanes-light.png"
 		}
-		f, err := os.Create(out + "/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, tr.Image()); err != nil {
+		if shotsEnabled() {
+			settleShot(tr)
+			f, err := os.Create(out + "/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, tr.Image()); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
 			f.Close()
-			t.Fatal(err)
 		}
-		f.Close()
 	}
 }
 

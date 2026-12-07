@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Crane
+GenericName=VCS Workbench
+Comment=HugeSCM commit and review workbench
+Exec=crane %f
+Icon=crane
+Terminal=false
+Categories=Development;VersionControl;
+Keywords=git;zeta;hugescm;vcs;diff;commit;
+StartupNotify=true
+StartupWMClass=crane

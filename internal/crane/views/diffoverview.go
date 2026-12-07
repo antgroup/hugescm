@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 )
 
@@ -30,7 +31,7 @@ func DiffCanvas(c *ui.Context, st *editor.DiffState, tk tokens.Theme, sz tokens.
 		ui.Row(c).FillWidth().FillHeight().Grow(1).MinHeight(0).Clip().Children(func() {
 			body := editor.DiffView(c, st).Grow(1).MinWidth(0).FillHeight()
 			track := ui.Box(c).Width(DiffOverviewW).Shrink(0).FillHeight().Clip().KeepFocus().
-				Role(ui.RoleScroll).Label("diff overview").Background(tk.DiffOverviewBg)
+				Role(ui.RoleScroll).Label(i18n.T("diff overview")).Background(tk.DiffOverviewBg)
 			ruler := ui.Local(track, "overview", func() diffOverview { return diffOverview{} })
 			if ruler.diff != st {
 				*ruler = diffOverview{diff: st}
@@ -113,6 +114,11 @@ func (o *diffOverview) draw(p *ui.Painter, r ui.Rect, width, hoverY float32, tk 
 	o.bar = ui.Scrollbar{
 		Box: ui.Rect{H: r.H}, View: float32(view), Content: float32(content), Offset: float32(diff.ScrollY()),
 		Style: ui.ScrollbarStyle{Flush: true, MinLength: 20},
+	}
+	if !o.bar.Scrolls() {
+		// Nothing to scroll: a full-height thumb would only wash the
+		// change marks it cannot move.
+		return
 	}
 	top, length := o.bar.Thumb()
 	c := tk.DiffOverviewSlider

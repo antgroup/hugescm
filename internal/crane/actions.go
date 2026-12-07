@@ -2,9 +2,16 @@ package crane
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
+	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
 // ---- actions (workspaceTab receivers) ----
@@ -25,7 +32,7 @@ func (t *workspaceTab) amendLast(msg string) {
 	t.invalidate()
 	if base != "" {
 		rctx, rcancel := t.readCtx()
-		rows, herr := b.Commits(rctx, commitQuery{Limit: 1})
+		rows, herr := b.Commits(rctx, git.CommitQuery{Limit: 1})
 		rcancel()
 		if herr != nil || len(rows) == 0 || rows[0].Hash != base {
 			t.setErr("amend: the tip moved — re-enter Amend")
@@ -129,7 +136,7 @@ func (t *workspaceTab) undoLast(expected string) {
 	}
 	if expected != "" {
 		rctx, rcancel := t.readCtx()
-		rows, err := b.Commits(rctx, commitQuery{Limit: 1})
+		rows, err := b.Commits(rctx, git.CommitQuery{Limit: 1})
 		rcancel()
 		if err != nil || len(rows) == 0 || rows[0].Hash != expected {
 			t.setErr("undo: the tip moved — re-open the confirm")
@@ -217,7 +224,7 @@ func (t *workspaceTab) stashApplyApply(i int, pop bool) {
 		if pop {
 			word = "popped"
 		}
-		t.app.toast("success", fmt.Sprintf("Stash %s", word))
+		t.app.toast("success", i18n.Sprintf("Stash %s", word))
 		t.loadStatus()
 	}
 	t.loadStashes()
@@ -280,7 +287,7 @@ func (t *workspaceTab) selCommitShort() string {
 	return t.selCommit
 }
 
-func (t *workspaceTab) commitByHash(hash string) (commitRow, bool) {
+func (t *workspaceTab) commitByHash(hash string) (git.CommitRow, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if hash == "" {
@@ -293,7 +300,7 @@ func (t *workspaceTab) commitByHash(hash string) (commitRow, bool) {
 			return cm, true
 		}
 	}
-	return commitRow{}, false
+	return git.CommitRow{}, false
 }
 
 // commitStaged commits the index and refreshes the lanes.
@@ -317,7 +324,7 @@ func (t *workspaceTab) commitStaged(msg string) {
 		t.mu.Lock()
 		t.clearCommitMsg = true
 		t.mu.Unlock()
-		t.app.toast("success", fmt.Sprintf("Committed %d file%s", n, plural(n)))
+		t.app.toast("success", i18n.Sprintf("Committed %d file%s", n, plural(n)))
 	}
 	t.mu.Lock()
 	t.committing = ""
@@ -326,7 +333,7 @@ func (t *workspaceTab) commitStaged(msg string) {
 }
 
 // setIncluded stages or unstages the whole working set, then refreshes.
-func (t *workspaceTab) setIncluded(rows []fileEntry, included bool) {
+func (t *workspaceTab) setIncluded(rows []git.FileEntry, included bool) {
 	t.mu.Lock()
 	b := t.backend
 	t.mu.Unlock()
@@ -341,6 +348,12 @@ func (t *workspaceTab) setIncluded(rows []fileEntry, included bool) {
 			verb = "stage"
 			err = b.Stage(ctx, f.Path)
 		} else {
+			// An untracked row has no index side to drop; a bulk unstage
+			// must skip it rather than fail the whole set.
+			if m := files.RawMark(f, 0); m == ' ' || m == '?' || m == '!' {
+				cancel()
+				continue
+			}
 			err = b.Unstage(ctx, f.Path, f.Orig)
 		}
 		cancel()
@@ -396,7 +409,7 @@ func (a *App) stageLinesPicked(t *workspaceTab, path string, r editor.DiffLineRa
 	t.diff, t.diffFile = nil, ""
 	t.mu.Unlock()
 	t.loadStatus()
-	a.toast("success", fmt.Sprintf("Staged lines %d–%d of %s", start+1, end+1, path))
+	a.toast("success", i18n.Sprintf("Staged lines %d–%d of %s", start+1, end+1, path))
 }
 
 // unstageFile drops one file from the index, then refreshes; orig
@@ -418,29 +431,96 @@ func (t *workspaceTab) unstageFile(path, orig string) {
 	t.loadStatus()
 }
 
-// askDiscard opens the window-level discard confirm; orig names a
-// rename's source path when the backend paired one.
-func (a *App) askDiscard(path, orig string, staged bool) {
-	if a.confirmOpen {
+// askDiscard opens the window-level discard confirm for one Changes row.
+// The row's marks decide the side and whether the file is untracked; orig
+// names a rename's source path when the backend paired one.
+func (a *App) askDiscard(t *workspaceTab, f git.FileEntry) {
+	if t == nil || f.Path == "" {
 		return
 	}
+	a.askDiscardTargets(t, []discardTarget{discardTargetOf(f)})
+}
+
+// askDiscardMany opens the confirm for a directory's whole working set.
+func (a *App) askDiscardMany(t *workspaceTab, rows []git.FileEntry) {
+	if t == nil || len(rows) == 0 {
+		return
+	}
+	targets := make([]discardTarget, 0, len(rows))
+	for _, f := range rows {
+		if f.Path != "" {
+			targets = append(targets, discardTargetOf(f))
+		}
+	}
+	a.askDiscardTargets(t, targets)
+}
+
+// discardTargetOf folds one status row into the confirm's target shape.
+// A row with an index side loses both sides; an untracked row's file
+// leaves instead of restoring. A staged addition has no HEAD copy, so its
+// worktree file leaves the same way an untracked one does.
+func discardTargetOf(f git.FileEntry) discardTarget {
+	m0, m1 := files.RawMark(f, 0), files.RawMark(f, 1)
+	return discardTarget{
+		path:      strings.TrimSuffix(f.Path, "/"),
+		orig:      f.Orig,
+		staged:    m0 != ' ' && m0 != '?' && m0 != '!',
+		untracked: m0 == '?' || m1 == '?',
+		added:     m0 == 'A',
+		marks:     f.Marks,
+	}
+}
+
+// askDiscardTargets parks the confirm's set. Untracked and staged-new
+// targets take the trash when the platform has one; the confirm's wording
+// follows.
+func (a *App) askDiscardTargets(t *workspaceTab, targets []discardTarget) {
+	if t == nil || len(targets) == 0 || a.confirmOpen {
+		return
+	}
+	// One same-device probe answers for the whole set; the trash lives on
+	// the repository's filesystem. An added file already gone from the
+	// worktree has nothing to move, so it never decides the probe.
+	trash := false
+	for i := range targets {
+		tg := &targets[i]
+		if !tg.untracked && !tg.added {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(tg.path))); err != nil {
+			if tg.added {
+				tg.gone = true
+			}
+			continue
+		}
+		trash = worktree.TrashAvailable(t.root, tg.path)
+		break
+	}
 	a.mu.Lock()
-	a.confirmPath = path
-	a.discardOrig = orig
+	a.discardTargets = targets
+	a.discardRoot = t.root
+	a.discardTrash = trash
+	// The one-file caption keeps the old probe's field truthful.
+	a.confirmPath = ""
+	if len(targets) == 1 {
+		a.confirmPath = targets[0].path
+	}
 	a.confirmOpen = true
-	a.discardStaged = staged
 	a.mu.Unlock()
 	a.invalidate()
 }
 
 // discardConfirmed runs the confirmed discard against the active tab.
+// The set is re-verified against a fresh status first: a row that moved
+// (staged, unstaged, deleted) after the dialog opened is refused rather
+// than discarded from a stale snapshot.
 func (a *App) discardConfirmed() {
 	a.mu.Lock()
-	path, orig, staged := a.confirmPath, a.discardOrig, a.discardStaged
-	a.confirmPath, a.discardOrig, a.confirmOpen, a.discardStaged = "", "", false, false
+	targets, root, trash := a.discardTargets, a.discardRoot, a.discardTrash
+	a.discardTargets, a.discardRoot, a.confirmPath, a.confirmOpen = nil, "", "", false
 	a.mu.Unlock()
 	t := a.tab()
-	if t == nil || t.closed.Load() || path == "" {
+	if t == nil || t.closed.Load() || len(targets) == 0 || root == "" || t.root != root {
 		return
 	}
 	t.mu.Lock()
@@ -451,19 +531,177 @@ func (a *App) discardConfirmed() {
 	}
 	go func() {
 		ctx, cancel := t.writeCtx()
-		err := b.Discard(ctx, path, orig, staged)
-		cancel()
+		defer cancel()
+		// An unsaved buffer on any target would be silently overwritten by
+		// the restore; refuse instead.
+		for _, tg := range targets {
+			if p, dirty := t.dirtyUnder(tg.path); dirty {
+				t.setErr("discard: save or close %s first", p)
+				return
+			}
+		}
+		freshStaged, freshUnstaged, err := b.Status(ctx)
 		if err != nil {
-			t.repoErr("discard "+path, err)
+			t.repoErr("discard", err)
 			return
 		}
+		// Compare against the same merged shape the rows carried: an
+		// untracked file reads " ?" here and in the list, even though
+		// the backend's raw row spells "??".
+		marks := make(map[string]string, len(freshStaged)+len(freshUnstaged))
+		for _, f := range files.MergeChanges(freshStaged, freshUnstaged) {
+			marks[strings.TrimSuffix(f.Path, "/")] = f.Marks
+		}
+		for _, tg := range targets {
+			now, ok := marks[tg.path]
+			if !ok || now != tg.marks {
+				t.setErr("discard: %s changed in the working set; nothing was discarded", tg.path)
+				return
+			}
+			if discardConflictMarks(now) {
+				t.setErr("discard: %s has an unresolved conflict", tg.path)
+				return
+			}
+			if !tg.untracked {
+				// A tracked file replaced by a directory: restoring it would
+				// delete children outside the selection.
+				if fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(tg.path))); err == nil && fi.IsDir() {
+					t.setErr("discard: %s is now a directory", tg.path)
+					return
+				}
+			}
+		}
+		done := 0
+		for _, tg := range targets {
+			var err error
+			switch {
+			case tg.untracked:
+				rel, rerr := worktree.Rel(tg.path)
+				if rerr != nil {
+					err = rerr
+				} else if trash {
+					err = worktree.Trash(root, rel)
+				} else {
+					err = os.RemoveAll(filepath.Join(root, filepath.FromSlash(rel)))
+				}
+			case tg.added && tg.gone:
+				// The worktree copy went; only the index entry is left.
+				err = b.Unstage(ctx, tg.path, tg.orig)
+			case tg.added && trash:
+				// A staged addition has no HEAD copy: unstage it, then move
+				// the worktree file to the trash instead of deleting it.
+				if err = b.Unstage(ctx, tg.path, tg.orig); err == nil {
+					rel, rerr := worktree.Rel(tg.path)
+					if rerr != nil {
+						err = rerr
+					} else {
+						err = worktree.Trash(root, rel)
+					}
+				}
+			default:
+				err = b.Discard(ctx, tg.path, tg.orig, tg.staged)
+			}
+			if err != nil {
+				if done > 0 {
+					a.toastDesc("error", i18n.Sprintf("Discarded %d of %d files", done, len(targets)),
+						fmt.Sprintf("%s: %v", tg.path, err))
+				} else {
+					t.repoErr("discard "+tg.path, err)
+				}
+				t.loadStatus()
+				return
+			}
+			done++
+		}
+		// Drop the landed diff when it names a discarded pair; the next
+		// frame re-aims the face and re-reads it.
 		t.mu.Lock()
-		// Drop the file's diff whichever side showed it.
-		if t.diffFile == diffKey(path, true) || t.diffFile == diffKey(path, false) ||
-			t.diffFile == diffMode(diffAll).key(path) {
-			t.diff, t.diffFile, t.diffStaged = nil, "", false
+		for _, tg := range targets {
+			for _, key := range []string{diffKey(tg.path, true), diffKey(tg.path, false), diffAll.key(tg.path)} {
+				if t.diffFile == key {
+					t.diff, t.diffFile, t.diffStaged = nil, "", false
+				}
+			}
 		}
 		t.mu.Unlock()
+		a.toast("success", i18n.Sprintf("Discarded %d file%s", done, plural(done)))
 		t.loadStatus()
 	}()
+}
+
+// discardConfirmText words one confirm for the whole target set: what
+// leaves the worktree, what leaves the index, and where an untracked
+// file goes.
+func discardConfirmText(targets []discardTarget, trash bool) (msg, verb string) {
+	n := len(targets)
+	tracked, staged, untracked, added, gone := 0, 0, 0, 0, 0
+	for _, tg := range targets {
+		switch {
+		case tg.untracked:
+			untracked++
+		case tg.added:
+			added++
+			if tg.gone {
+				gone++
+			}
+		default:
+			tracked++
+			if tg.staged {
+				staged++
+			}
+		}
+	}
+	// A new file leaves rather than restores; only a platform without a
+	// trash makes that a permanent delete.
+	newFiles := untracked + added - gone
+	verb = "Discard"
+	if tracked == 0 && newFiles > 0 && !trash {
+		verb = "Delete permanently"
+	}
+	if n == 1 {
+		tg := targets[0]
+		switch {
+		case tg.untracked && trash:
+			return i18n.Sprintf("Discard new file %v? It moves to the Trash.", tg.path), verb
+		case tg.untracked:
+			return i18n.Sprintf("Delete new file %v permanently? Its content cannot be recovered.", tg.path), verb
+		case tg.added && tg.gone:
+			return i18n.Sprintf("Discard new file %v? Only its index entry is left.", tg.path), verb
+		case tg.added && trash:
+			return i18n.Sprintf("Discard new file %v? It moves to the Trash.", tg.path), verb
+		case tg.added:
+			return i18n.Sprintf("Delete new file %v permanently? Its content cannot be recovered.", tg.path), verb
+		case tg.staged:
+			return i18n.Sprintf("Discard changes to %v? The edits leave the worktree and the index for good.", tg.path), verb
+		default:
+			return i18n.Sprintf("Discard changes to %v? The edits leave the worktree for good.", tg.path), verb
+		}
+	}
+	msg = i18n.Sprintf("Discard the changes to %d files? The edits leave the worktree for good.", n)
+	if staged > 0 {
+		msg += " " + i18n.T("The staged edits leave the index too.")
+	}
+	switch {
+	case newFiles > 0 && trash:
+		msg += i18n.Sprintf(" %d new %s %s to the Trash.", newFiles, plural2(newFiles, "file", "files"),
+			map[bool]string{true: "moves", false: "move"}[newFiles == 1])
+	case newFiles > 0:
+		msg += i18n.Sprintf(" %d new %s %s deleted permanently and cannot be recovered.", newFiles, plural2(newFiles, "file", "files"),
+			map[bool]string{true: "is", false: "are"}[newFiles == 1])
+	}
+	return msg, verb
+}
+
+// plural2 picks the singular word for one.
+func plural2(n int, one, many string) string {
+	if n == 1 {
+		return i18n.T(one)
+	}
+	return i18n.T(many)
+}
+
+// discardConflictMarks reports an unresolved merge state: git and zeta
+// both spell it with a U, or with an AA/DD pair.
+func discardConflictMarks(marks string) bool {
+	return strings.ContainsRune(marks, 'U') || marks == "AA" || marks == "DD"
 }

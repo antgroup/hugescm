@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/views"
 )
 
@@ -15,6 +17,7 @@ import (
 // fileTabBar renders the 40px tool row with the centered search field.
 func (a *App) fileTabBar(c *ui.Context, tk theme, sz metrics) {
 	bar := c.TitleBar()
+	t := a.tab()
 	// Start past the traffic lights, breathing titlePad after them.
 	left := max(bar.Left, sz.Rail)
 	if bar.Left > sz.Rail {
@@ -24,19 +27,39 @@ func (a *App) fileTabBar(c *ui.Context, tk theme, sz metrics) {
 	// Center on the traffic lights' line; hairlineW pays the plate edge.
 	stripRow := stripRowHeight(sz, bar.Height)
 	ui.Column(c).Shrink(0).FillWidth().Children(func() {
-		ui.Row(c).Height(stripRow).Shrink(0).FillWidth().Label("tool strip").
+		ui.Row(c).Height(stripRow).Shrink(0).FillWidth().Label(i18n.T("tool strip")).
 			AlignItems(ui.Center). // center the widgets in the band
 			// The band rides the window floor; no face or seam of its own.
 			Padding(0, 0, 0, left).
 			DragWindow().
 			Children(func() {
+				// Back/forward step the visit stack; they stay as a pair so
+				// the strip's geometry does not jump when one is disabled.
+				back := ui.ButtonBase(c.Key("nav-back")).
+					Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
+					Radius(sz.RadiusS).Label(i18n.T("Go back")).
+					Disabled(t == nil || !t.nav.canMove(-1))
+				back.Background(chrome.HoverFace(back, back.Hovered(), tk))
+				back.Children(func() { chrome.IconEl(c, "arrow-left-01", sz.Icon, tk.Muted) })
+				if back.Clicked() {
+					a.navMove(-1)
+				}
+				forward := ui.ButtonBase(c.Key("nav-forward")).
+					Size(sz.HeadBtn, sz.HeadBtn).Shrink(0).Center().
+					Radius(sz.RadiusS).Label(i18n.T("Go forward")).
+					Disabled(t == nil || !t.nav.canMove(1))
+				forward.Background(chrome.HoverFace(forward, forward.Hovered(), tk))
+				forward.Children(func() { chrome.IconEl(c, "arrow-right-01", sz.Icon, tk.Muted) })
+				if forward.Clicked() {
+					a.navMove(1)
+				}
 				// Search sits at the strip's center; the Command Center covers it.
 				ui.Spacer(c).Grow(1).DragWindow()
 				// The search field wears the input face and scales with the band.
 				fieldH := max(sz.HeadBtn, stripRow-2*sz.XS)
 				search := ui.ButtonBase(c.Key("tool-search")).
 					Width(420).Height(fieldH).Shrink(0).Center().
-					Radius(sz.RadiusM).Label("Search files").DragWindow()
+					Radius(sz.RadiusM).Label(i18n.T("Search files")).DragWindow()
 				search.Background(func() ui.Color {
 					if search.Hovered() {
 						return tk.Sunken2
@@ -53,7 +76,7 @@ func (a *App) fileTabBar(c *ui.Context, tk theme, sz metrics) {
 					ui.Row(c).Fill().AlignItems(ui.Center).Gap(sz.XS).
 						Padding(0, sz.Gap).Children(func() {
 						chrome.IconEl(c, "search-01", sz.Icon, tk.Muted)
-						ui.Text(c, "Search…").FontSize(sz.BodySize).
+						i18n.Text(c, "Search…").FontSize(sz.BodySize).
 							TextColor(tk.Muted).Shrink(1).MaxLines(1).MinWidth(0)
 					})
 				})
@@ -70,6 +93,9 @@ func (a *App) fileTabBar(c *ui.Context, tk theme, sz metrics) {
 					a.searchPanel(c, search)
 				}
 				ui.Spacer(c).Grow(1).DragWindow()
+				// Balance the back/forward pair so the search field keeps
+				// the window's centre line.
+				ui.Box(c).Width(2 * sz.HeadBtn).Shrink(0).DragWindow()
 				ui.Box(c).Width(left).Shrink(0).DragWindow()
 			})
 		// No painted bottom hairline; layout budgets keep the reservation.
@@ -78,7 +104,8 @@ func (a *App) fileTabBar(c *ui.Context, tk theme, sz metrics) {
 
 // mainFileTabRow renders the open-file set as full-height, shrink-to-fit
 // tab faces that scroll once they outgrow the row. The seat anatomy lives
-// in internal/crane/views; the app measures each chip's label.
+// in internal/crane/views; the app measures each chip's label. A markdown
+// source (or its preview) keeps a trailing Preview toggle on the row.
 func (a *App) mainFileTabRow(c *ui.Context, t *workspaceTab, tk theme, sz metrics) {
 	tabs := make([]views.Tab, 0, len(t.openFiles))
 	for i := range t.openFiles {
@@ -87,16 +114,54 @@ func (a *App) mainFileTabRow(c *ui.Context, t *workspaceTab, tk theme, sz metric
 		chipW, fitted := fileTabChip(c, label, sz)
 		tabs = append(tabs, views.Tab{
 			Ident: fileTabIdent(ft), Label: label, Fitted: fitted,
-			W: chipW, Dirty: ft.dirty(), Preview: ft.preview,
+			W: chipW, Dirty: ft.dirty(),
 		})
+	}
+	var trailing func()
+	if ft := t.activeFileTab(); ft != nil &&
+		(ft.kind == fileCode || ft.kind == filePreview) && files.MarkdownQualifier(ft.path) {
+		trailing = func() { a.markdownPreviewToggle(c, t, tk, sz) }
 	}
 	views.TabStrip(c, views.TabStripParams{
 		Tabs: tabs, Active: t.activeFile,
 		Revealed: &t.stripRevealed, Scroll: &t.stripSc,
+		Trailing: trailing,
 	}, views.TabStripHost{
 		Activate: func(i int) { a.activateFileTab(t, i) },
 		Close:    func(i int) { a.requestCloseFileTab(t, i) },
 	}, tk, sz)
+}
+
+// markdownPreviewToggle is the tab row's trailing verb for a markdown
+// file: the rendered preview is the user's choice, never opened with the
+// source. Checked means the sibling tab stands.
+func (a *App) markdownPreviewToggle(c *ui.Context, t *workspaceTab, tk theme, sz metrics) {
+	ft := t.activeFileTab()
+	if ft == nil || !files.MarkdownQualifier(ft.path) {
+		return
+	}
+	path := ft.path
+	open := t.markdownPreviewOpen(path)
+	tip := markdownPreviewVerb(open)
+	b := ui.ButtonBase(c.Key("md-preview")).
+		Height(sz.TabChipH).Shrink(0).Radius(sz.RadiusS).PaddingX(sz.Gap).
+		Role(ui.RoleToggleButton).Checked(open).Label(tip)
+	b.Background(chrome.RowFace(b, open, tk))
+	b.Tooltip(tip)
+	b.Children(func() {
+		ink, weight := tk.Muted, 400
+		if open {
+			ink, weight = tk.AccentText, 600
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(sz.XS).Children(func() {
+			chrome.IconEl(c, "book-02", sz.Icon, ink)
+			i18n.Text(c, "Preview").FontSize(sz.BodySize).FontWeight(weight).
+				TextColor(ink).Shrink(0).MaxLines(1)
+		})
+	})
+	if b.Clicked() {
+		a.toggleMarkdownPreview(t, path)
+	}
 }
 
 // statusBar renders the 30px bottom card: repository and branch
@@ -181,11 +246,11 @@ func (a *App) statusBar(c *ui.Context, tk theme, sz metrics) {
 						Label(fmt.Sprintf("%d ahead, %d behind %s", ahead, behind, upstream)).
 						Children(func() {
 							if ahead > 0 {
-								ui.Text(c, fmt.Sprintf("↑%d", ahead)).Font(diffFont).
+								i18n.Text(c, fmt.Sprintf("↑%d", ahead)).Font(diffFont).
 									FontSize(sz.MonoSize).TextColor(tk.Muted).Shrink(0)
 							}
 							if behind > 0 {
-								ui.Text(c, fmt.Sprintf("↓%d", behind)).Font(diffFont).
+								i18n.Text(c, fmt.Sprintf("↓%d", behind)).Font(diffFont).
 									FontSize(sz.MonoSize).TextColor(tk.Muted).Shrink(0)
 							}
 						})
@@ -199,7 +264,7 @@ func (a *App) statusBar(c *ui.Context, tk theme, sz metrics) {
 			ui.Spacer(c).Grow(1)
 			// Change badge, capped at 99+, with an honest plural.
 			if t != nil {
-				if count := len(mergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())); count > 0 {
+				if count := len(files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())); count > 0 {
 					countText := fmt.Sprintf("%d", count)
 					if count > 99 {
 						countText = "99+"
@@ -208,6 +273,7 @@ func (a *App) statusBar(c *ui.Context, tk theme, sz metrics) {
 					if count == 1 {
 						word = "change"
 					}
+					word = i18n.T(word)
 					badge := ui.Row(c).Height(sz.TabBadge).Shrink(0).Center().
 						Background(tk.BadgeBg).Radius(sz.RadiusS).
 						Padding(0, sz.Gap/2).Gap(sz.XS).MinWidth(sz.TabBadge)
@@ -226,9 +292,9 @@ func (a *App) statusBar(c *ui.Context, tk theme, sz metrics) {
 					hist := ui.ButtonBase(c.Key("status-history")).
 						// The ghost slot carries the glyph with breath and rides the band.
 						Size(sz.HeadBtn, sz.StatusH).Shrink(0).Center().
-						Radius(sz.RadiusM).Label("File history").Disabled(head == "")
+						Radius(sz.RadiusM).Label(i18n.T("File history")).Disabled(head == "")
 					if head == "" {
-						hist.Tooltip("No commits yet")
+						hist.Tooltip(i18n.T("No commits yet"))
 					}
 					histInk := tk.Faint
 					if head != "" {
@@ -257,9 +323,11 @@ func (a *App) statusBar(c *ui.Context, tk theme, sz metrics) {
 				}
 			}
 			// The process readout rides the far edge in the faint mono voice.
-			if text := a.perfTextNow(); text != "" {
-				ui.Text(c, text).Font(diffFont).FontSize(sz.MonoSize).
-					TextColor(tk.Faint).Shrink(0).Margin(0, 0, 0, sz.XS)
+			if a.processReadoutOn() {
+				if text := a.perfTextNow(); text != "" {
+					ui.Text(c, text).Font(diffFont).FontSize(sz.MonoSize).
+						TextColor(tk.Faint).Shrink(0).Margin(0, 0, 0, sz.XS)
+				}
 			}
 			// The terminal toggle retired; the rail and shortcut speak the verb.
 		})

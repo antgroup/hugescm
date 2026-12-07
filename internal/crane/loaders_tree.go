@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
@@ -33,7 +34,7 @@ func (t *workspaceTab) clearTreeCaches() {
 }
 
 // treeListing hands the pane one directory's cache state.
-func (t *workspaceTab) treeListing(dir string) (rows []treeEntry, loaded, busy, failed bool) {
+func (t *workspaceTab) treeListing(dir string) (rows []git.TreeEntry, loaded, busy, failed bool) {
 	if t == nil {
 		return nil, false, false, false
 	}
@@ -48,7 +49,7 @@ func (t *workspaceTab) treeListing(dir string) (rows []treeEntry, loaded, busy, 
 // Callers run it from their own goroutine.
 func (t *workspaceTab) ensureTreeIndex() (*worktree.Index, error) {
 	t.mu.Lock()
-	ix, gen := t.treeIndex, t.treeIndexGen
+	ix := t.treeIndex
 	t.mu.Unlock()
 	if ix != nil {
 		return ix, nil
@@ -56,7 +57,7 @@ func (t *workspaceTab) ensureTreeIndex() (*worktree.Index, error) {
 	t.treeIndexBuild.Lock()
 	defer t.treeIndexBuild.Unlock()
 	t.mu.Lock()
-	ix, gen = t.treeIndex, t.treeIndexGen
+	ix, gen := t.treeIndex, t.treeIndexGen
 	t.mu.Unlock()
 	if ix != nil {
 		return ix, nil
@@ -197,7 +198,7 @@ func (t *workspaceTab) loadTreeHead() {
 			// A real HEAD move: the docs read under the old head are stale.
 			t.clearForHeadMove()
 		}
-	case errorsIsUnborn(err):
+	case git.ErrorsIsUnborn(err):
 		t.treeHead, t.treeHeadUnborn = "", true
 		if old != "" {
 			t.clearForHeadMove()

@@ -27,15 +27,15 @@ type fakeSearchSource struct {
 
 	mu      sync.Mutex
 	queries []string
-	maxes   []int
+	opts    []searchOptions
 }
 
 func (f *fakeSearchSource) Ready() (string, string, bool) { return f.note, f.hint, f.ready }
 
-func (f *fakeSearchSource) Search(_ context.Context, _ string, query string, max int) ([]searchHit, bool, error) {
+func (f *fakeSearchSource) Search(_ context.Context, _ string, query string, opt searchOptions) ([]searchHit, bool, error) {
 	f.mu.Lock()
 	f.queries = append(f.queries, query)
-	f.maxes = append(f.maxes, max)
+	f.opts = append(f.opts, opt)
 	f.mu.Unlock()
 	return f.hits, f.capped, f.err
 }
@@ -47,6 +47,15 @@ func (f *fakeSearchSource) lastQuery() string {
 		return ""
 	}
 	return f.queries[len(f.queries)-1]
+}
+
+func (f *fakeSearchSource) lastOpts() searchOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.opts) == 0 {
+		return searchOptions{}
+	}
+	return f.opts[len(f.opts)-1]
 }
 
 // waitCodeEditor pumps until the tab's code editor for path lands.
@@ -77,6 +86,130 @@ func openSearchPanel(t *testing.T, tr *ui.Tester) {
 	}
 	if _, ok := tr.Find("Workspace search"); !ok {
 		t.Fatalf("the search panel missing: %v", tr.Texts())
+	}
+}
+
+// openSearchOptionsFixture boots the app with the search float open and
+// a fake source, ready for the grammar toggles.
+func openSearchOptionsFixture(t *testing.T) (*ui.Tester, *fakeSearchSource) {
+	t.Helper()
+	resetAppState()
+	t.Cleanup(resetAppState)
+	dir := dumpGitRepo(t)
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, 1100, 720)
+	tr.SetDark(true)
+	pump(tr, 8)
+	fake := &fakeSearchSource{ready: true, hits: []searchHit{{
+		Path: "code.go", Line: 3, Col: 5, Text: "func f6() {}",
+		Spans: []searchSpan{{5, 7}},
+	}}}
+	app.searchSrc = fake
+	openSearchPanel(t, tr)
+	return tr, fake
+}
+
+// TestSearchOptionToggles pins the three grammar chips and their keys.
+func TestSearchOptionToggles(t *testing.T) {
+	tr, fake := openSearchOptionsFixture(t)
+	tr.Type("f6")
+	pump(tr, 14)
+	if fake.lastOpts().match != (rgsearch.MatchOptions{}) {
+		t.Fatalf("the default match rule = %+v, want the zero value", fake.lastOpts().match)
+	}
+	for _, tc := range []struct {
+		label string
+		check func(rgsearch.MatchOptions) bool
+	}{
+		{"Aa", func(m rgsearch.MatchOptions) bool { return m.CaseSensitive }},
+		{"Word", func(m rgsearch.MatchOptions) bool { return m.WholeWord }},
+		{".*", func(m rgsearch.MatchOptions) bool { return m.Regex }},
+	} {
+		if err := tr.Click(tc.label); err != nil {
+			t.Fatalf("click %s: %v", tc.label, err)
+		}
+		pump(tr, 14)
+		if got := fake.lastOpts().match; !tc.check(got) {
+			t.Fatalf("after %s the match rule = %+v", tc.label, got)
+		}
+	}
+	// The keyboard shortcuts flip the same toggles from the query field.
+	if err := tr.Click("Search across files"); err != nil {
+		t.Fatalf("refocus the query: %v", err)
+	}
+	tr.Key(ui.Alt, ui.KeyR)
+	pump(tr, 14)
+	if fake.lastOpts().match.Regex {
+		t.Errorf("Alt+R did not clear the regex toggle")
+	}
+	tr.Key(ui.Alt, ui.KeyC)
+	pump(tr, 14)
+	if fake.lastOpts().match.CaseSensitive {
+		t.Errorf("Alt+C did not clear the case toggle")
+	}
+}
+
+// TestSearchPlanFreezesTheGrammar pins that a counted replace writes
+// with the rule it counted.
+func TestSearchPlanFreezesTheGrammar(t *testing.T) {
+	tr, _ := openSearchOptionsFixture(t)
+	tr.Type("f6")
+	pump(tr, 14)
+	if err := tr.Click(".*"); err != nil {
+		t.Fatalf("regex toggle: %v", err)
+	}
+	pump(tr, 14)
+	if err := tr.Click("Replace with…"); err != nil {
+		t.Fatalf("focus the replacement: %v", err)
+	}
+	tr.Type("X")
+	if err := tr.Click("Replace All"); err != nil {
+		t.Fatalf("replace all: %v", err)
+	}
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) && !app.searchConfirmOpen() {
+		pump(tr, 2)
+	}
+	plan := app.searchPlanPtr
+	if plan == nil {
+		t.Fatalf("the replace plan never opened: %v", tr.Texts())
+	}
+	if !plan.match.Regex {
+		t.Errorf("the plan froze match %+v, want the regex rule", plan.match)
+	}
+	if err := tr.Click("Cancel"); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+// TestSearchOptionsPNG writes the grammar chips in both appearances.
+func TestSearchOptionsPNG(t *testing.T) {
+	if testing.Short() {
+		t.Skip("png capture")
+	}
+	for _, dark := range []bool{false, true} {
+		tr, _ := openSearchOptionsFixture(t)
+		tr.SetDark(dark)
+		if err := tr.Click("Aa"); err != nil {
+			t.Fatalf("case toggle: %v", err)
+		}
+		pump(tr, 14)
+		if err := tr.Click(".*"); err != nil {
+			t.Fatalf("regex toggle: %v", err)
+		}
+		pump(tr, 14)
+		if err := tr.Click("Search across files"); err != nil {
+			t.Fatalf("refocus the query: %v", err)
+		}
+		tr.Type(`f\d`)
+		pump(tr, 16)
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		writeShot(t, "../../bin/crane/search-options-"+name+".png", tr)
 	}
 }
 
@@ -300,6 +433,78 @@ func TestSearchReplaceRefusesDirty(t *testing.T) {
 
 // TestSearchWithRipgrep drives the real source end to end; it skips
 // where ripgrep is not installed.
+// TestSearchMatchOptionsReachRipgrep runs the real scan under each
+// grammar toggle and reads the tallies.
+func TestSearchMatchOptionsReachRipgrep(t *testing.T) {
+	if _, _, ok := rgsearch.Ready(); !ok {
+		t.Skip("ripgrep unavailable")
+	}
+	resetAppState()
+	t.Cleanup(resetAppState)
+	dir := t.TempDir()
+	gitRun(t, dir, "init", "-q", "--initial-branch=main")
+	gitRun(t, dir, "config", "user.name", "Tester")
+	gitRun(t, dir, "config", "user.email", "tester@example.com")
+	gitRun(t, dir, "config", "commit.gpgsign", "false")
+	if err := writeWorktreeFile(filepath.Join(dir, "a.txt"), "Alpha alpha ALPHA alphaX alpha_\n"); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, dir, "add", ".")
+	gitRun(t, dir, "commit", "-q", "-m", "seed")
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, 1100, 720)
+	tr.SetDark(true)
+	pump(tr, 8)
+	openSearchPanel(t, tr)
+	waitTally := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(slowWait(8 * time.Second))
+		for time.Now().Before(deadline) {
+			if tr.HasText(want) {
+				return
+			}
+			pump(tr, 2)
+		}
+		t.Fatalf("the tally %q never showed: %v", want, tr.Texts())
+	}
+	tr.Type("alpha")
+	waitTally("5 matches in 1 file")
+	// Forced case: Alpha and ALPHA drop; alphaX and alpha_ still hold the
+	// literal.
+	if err := tr.Click("Aa"); err != nil {
+		t.Fatalf("case toggle: %v", err)
+	}
+	waitTally("3 matches in 1 file")
+	// Whole word: alphaX and alpha_ lose their trailing boundary.
+	if err := tr.Click("Word"); err != nil {
+		t.Fatalf("whole-word toggle: %v", err)
+	}
+	waitTally("1 match in 1 file")
+	// Regex rides the same contract: with the case toggle off and the
+	// word toggle on, alph. finds the three bare spellings.
+	if err := tr.Click("Aa"); err != nil {
+		t.Fatalf("case toggle off: %v", err)
+	}
+	waitTally("3 matches in 1 file")
+	if err := tr.Click("Search across files"); err != nil {
+		t.Fatalf("refocus the query: %v", err)
+	}
+	if err := tr.Click(".*"); err != nil {
+		t.Fatalf("regex toggle: %v", err)
+	}
+	pump(tr, 14)
+	// Replace the query with a regex; the scan re-runs on each keystroke.
+	for range len("alpha") {
+		tr.Key(0, ui.KeyBackspace)
+	}
+	tr.Type("alph.")
+	waitTally("3 matches in 1 file")
+}
+
+// TestSearchWithRipgrep (the crane seam) lives below with the rest of
+// the float's end-to-end tests.
 func TestSearchWithRipgrep(t *testing.T) {
 	if _, _, ok := rgsearch.Ready(); !ok {
 		t.Skip("ripgrep unavailable")
@@ -350,12 +555,143 @@ func TestSearchPNGCaptures(t *testing.T) {
 		tr.SetDark(dark)
 		pump(tr, 8)
 		app.searchSrc = &fakeSearchSource{ready: true, hits: replaceNeedleHits()}
+		app.searchHistory = []string{"needle", "alpha"}
 		openSearchPanel(t, tr)
 		tr.Type("needle")
 		pump(tr, 14)
+		if err := tr.Click("files to include (e.g. *.go)"); err == nil {
+			tr.Type("*.go")
+			pump(tr, 14)
+		}
 		writeShot(t, out+"/search-"+suffix+".png", tr)
 		tr.Click("Replace All")
 		pump(tr, 6)
 		writeShot(t, out+"/search-confirm-"+suffix+".png", tr)
+	}
+}
+
+// TestSearchGlobFilters pins the include/exclude fields feeding the scan.
+func TestSearchGlobFilters(t *testing.T) {
+	resetAppState()
+	dir := dumpGitRepo(t)
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, 1100, 720)
+	pump(tr, 8)
+	fake := &fakeSearchSource{ready: true, hits: []searchHit{{
+		Path: "code.go", Line: 3, Col: 5, Text: "func f6() {}",
+		Spans: []searchSpan{{5, 7}},
+	}}}
+	app.searchSrc = fake
+	openSearchPanel(t, tr)
+	tr.Type("f6")
+	pump(tr, 14)
+
+	if err := tr.Click("files to include (e.g. *.go)"); err != nil {
+		t.Fatalf("include field: %v", err)
+	}
+	tr.Type("*.go")
+	pump(tr, 14)
+	if opt := fake.lastOpts(); opt.include != "*.go" {
+		t.Errorf("include reached the source as %q", opt.include)
+	}
+	if err := tr.Click("files to exclude"); err != nil {
+		t.Fatalf("exclude field: %v", err)
+	}
+	tr.Type("vendor/**")
+	pump(tr, 14)
+	if opt := fake.lastOpts(); opt.exclude != "vendor/**" {
+		t.Errorf("exclude reached the source as %q", opt.exclude)
+	}
+	if opt := fake.lastOpts(); opt.include != "*.go" {
+		t.Errorf("the include field was lost: %q", opt.include)
+	}
+}
+
+// TestSearchHistoryMenu replays a recent query from the clock menu.
+func TestSearchHistoryMenu(t *testing.T) {
+	resetAppState()
+	dir := dumpGitRepo(t)
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, 1100, 720)
+	pump(tr, 8)
+	fake := &fakeSearchSource{ready: true, hits: []searchHit{{
+		Path: "code.go", Line: 3, Col: 5, Text: "func f6() {}",
+		Spans: []searchSpan{{5, 7}},
+	}}}
+	app.searchSrc = fake
+	app.searchHistory = []string{"f6", "older"}
+	openSearchPanel(t, tr)
+	if err := tr.Click("Recent searches"); err != nil {
+		t.Fatalf("history button: %v", err)
+	}
+	pump(tr, 2)
+	if err := tr.ChooseMenuItem("f6"); err != nil {
+		t.Fatalf("history item: %v", err)
+	}
+	pump(tr, 14)
+	if app.searchQuery != "f6" || fake.lastQuery() != "f6" {
+		t.Errorf("the history pick left query %q (source %q)", app.searchQuery, fake.lastQuery())
+	}
+}
+
+// TestSearchSingleReplace rewrites only the match the row names.
+func TestSearchSingleReplace(t *testing.T) {
+	dir := scratchGitRepo(t, map[string]string{
+		"a.txt": "needle one\nneedle two\n",
+	})
+	tr, _ := discardFlow(t, dir)
+	fake := &fakeSearchSource{ready: true, hits: []searchHit{{
+		Path: "a.txt", Line: 0, Col: 0, Text: "needle one",
+		Spans: []searchSpan{{0, 6}},
+	}}}
+	app.searchSrc = fake
+	openSearchPanel(t, tr)
+	tr.Type("needle")
+	pump(tr, 14)
+	if err := tr.Click("Replace with…"); err != nil {
+		t.Fatalf("replace field: %v", err)
+	}
+	tr.Type("NEEDLE")
+	pump(tr, 4)
+	if err := tr.Click("Replace the first match on this line"); err != nil {
+		t.Fatalf("single replace verb: %v", err)
+	}
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) {
+		body, err := os.ReadFile(dir + "/a.txt")
+		if err == nil && string(body) == "NEEDLE one\nneedle two\n" {
+			pump(tr, 6)
+			if !app.searchOpen {
+				t.Error("the single replace closed the search panel")
+			}
+			if app.searchReplacing {
+				t.Error("the single replace never landed its result")
+			}
+			return
+		}
+		pump(tr, 2)
+	}
+	body, _ := os.ReadFile(dir + "/a.txt")
+	t.Fatalf("the single replace left %q", body)
+}
+
+// TestSearchHistoryRecorded pins that acting on a query remembers it.
+func TestSearchHistoryRecorded(t *testing.T) {
+	resetAppState()
+	app.searchHistory = []string{"old", "older"}
+	app.rememberSearch("new")
+	app.rememberSearch("old")
+	want := []string{"old", "new", "older"}
+	if len(app.searchHistory) != len(want) {
+		t.Fatalf("history = %v", app.searchHistory)
+	}
+	for i := range want {
+		if app.searchHistory[i] != want[i] {
+			t.Fatalf("history = %v, want %v", app.searchHistory, want)
+		}
 	}
 }

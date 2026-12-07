@@ -8,10 +8,13 @@ package crane
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/antgroup/hugescm/internal/crane/files"
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
@@ -20,6 +23,13 @@ type filesState struct {
 	// The Files view's tree state; open dirs are runtime-only.
 	treeOpenDirs map[string]bool
 	selPath      string // the picked file (session-persisted as filesSel)
+	// filesSel is the tree's multi-row choice by path, and filesAnchor is
+	// where Shift ranges extend from. UI thread only, runtime only.
+	filesSel    map[string]bool
+	filesAnchor string
+	// filesPruned is the index the choice was last pruned against, so a
+	// frame never re-walks the index for an unchanged selection.
+	filesPruned *worktree.Index
 	// treeCursor is the keyboard cursor's row; treeCursorFocus asks the
 	// next frame to move the keyboard focus there (arrows moved it).
 	treeCursor      string
@@ -68,37 +78,63 @@ type filesState struct {
 	treeIndexErr   bool
 	treeIndexGen   uint64
 	treeIndexBuild sync.Mutex
-	// treePathCheck serializes the watcher's path-set probes.
-	treePathCheck sync.Mutex
-	treeDocs      map[string]*readerDoc
-	readerDoc     *readerDoc
-	readerKey     string
-	readerBusy    string
-	readerFailed  string // the readerKey whose load last failed
+	treeDocs       map[string]*files.Doc
+	readerDoc      *files.Doc
+	readerKey      string
+	readerBusy     string
+	readerFailed   string // the readerKey whose load last failed
+	readerStale    bool   // a worktree doc a status refresh asked to reload
+	// docWaitKey and docWaitSince clock a doc-less face's wait: the reader
+	// paper stands until docSkeletonDelay passes, so a local open paints
+	// its text instead of flashing the skeleton for one frame. The timer
+	// repaints the frame that opens the skeleton for a genuinely slow read.
+	docWaitKey   string
+	docWaitSince time.Time
+	docWaitTimer *time.Timer
 
 	// The watcher's debounced batch and the path-set flag a status
 	// landing raises; watchTick drains them on the frame. Guarded by mu.
 	watchWorktree bool
 	watchGitMeta  bool
 	watchPaths    bool
+	// watchChanged are the paths the batch touched; overflow says the set
+	// outgrew the list and the refresh must scan everything.
+	watchChanged  []string
+	watchOverflow bool
 }
 
 // readerSavedAt is the reader buffer's save baseline.
 func (f *filesState) readerSavedAt() uint64 { return atomic.LoadUint64(&f.readerSavedVer) }
 
+// clearDocWait drops the skeleton clock and its pending repaint. The
+// caller holds tab.mu.
+func (f *filesState) clearDocWait() {
+	f.docWaitKey, f.docWaitSince = "", time.Time{}
+	if f.docWaitTimer != nil {
+		f.docWaitTimer.Stop()
+		f.docWaitTimer = nil
+	}
+}
+
 // forgetDoc drops the cached reader doc for key. The caller holds tab.mu.
 func (f *filesState) forgetDoc(key string) {
 	f.readerDoc, f.readerKey = nil, ""
+	f.readerStale = false
 	if f.treeDocs != nil {
 		delete(f.treeDocs, key)
 	}
 }
 
-// forgetWorktreeDoc drops a landed status's stale worktree doc. The
-// caller holds tab.mu.
+// forgetWorktreeDoc marks a landed status's worktree doc for a reload.
+// The doc stays on screen while the fresh read runs, so a preview (or a
+// reader face) never blinks to a skeleton between two status landings.
+// The caller holds tab.mu.
 func (f *filesState) forgetWorktreeDoc() {
 	if f.readerDoc != nil && f.readerDoc.FromWorktree {
-		f.forgetDoc(f.readerKey)
+		if f.treeDocs != nil && f.readerKey != "" {
+			delete(f.treeDocs, f.readerKey)
+		}
+		f.readerStale = true
 	}
 }
 
@@ -109,7 +145,8 @@ func (f *filesState) clearTreeDocs() {
 	f.treeIndex, f.treeIndexBusy, f.treeIndexErr = nil, false, false
 	f.treeIndexGen++
 	f.treeDocs, f.readerDoc, f.readerKey = nil, nil, ""
-	f.readerFailed = ""
+	f.readerFailed, f.readerStale = "", false
+	f.clearDocWait()
 }
 
 // clearForHeadMove drops the tree and reader caches after a real HEAD
@@ -148,21 +185,21 @@ func (f *filesState) readerSeatCaret() (path string, line, col int, scrollY floa
 		return "", 0, 0, 0, false
 	}
 	pos := f.readerEditor.CursorPos()
-	return readerKeyPath(f.readerListKey), pos.Line, pos.Col, float32(f.readerEditor.ScrollY()), true
+	return files.KeyPath(f.readerListKey), pos.Line, pos.Col, float32(f.readerEditor.ScrollY()), true
 }
 
 // cachedListing reads one directory's listing from the worktree index.
 // The caller holds tab.mu. Before the index lands it reports the walk's
 // busy/error state instead.
-func (f *filesState) cachedListing(dir string) (rows []treeEntry, loaded, busy, failed bool) {
+func (f *filesState) cachedListing(dir string) (rows []git.TreeEntry, loaded, busy, failed bool) {
 	if f.treeIndex != nil {
 		entries, ok := f.treeIndex.Entries(dir)
 		if !ok {
 			return nil, true, false, false // the path left the tree
 		}
-		rows = make([]treeEntry, len(entries))
+		rows = make([]git.TreeEntry, len(entries))
 		for i, e := range entries {
-			rows[i] = treeEntry{Name: e.Name, Dir: e.Dir}
+			rows[i] = git.TreeEntry{Name: e.Name, Dir: e.Dir}
 		}
 		return rows, true, false, false
 	}
@@ -175,8 +212,8 @@ func (f *filesState) failedReaderKey() string { return f.readerFailed }
 
 // docFor hands back the landed doc for the current pick. The caller holds
 // tab.mu.
-func (f *filesState) docFor(head, path string) *readerDoc {
-	if f.readerKey == "" || f.readerKey != readerKey(head, path) {
+func (f *filesState) docFor(head, path string) *files.Doc {
+	if f.readerKey == "" || f.readerKey != files.Key(head, path) {
 		return nil
 	}
 	return f.readerDoc

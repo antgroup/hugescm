@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/antgroup/hugescm/internal/crane/files"
 	"github.com/antgroup/hugescm/internal/crane/worktree"
 )
 
@@ -48,8 +49,8 @@ func TestFilesStateClearForHeadMove(t *testing.T) {
 			treeIndex:      &worktree.Index{},
 			treeIndexBusy:  true,
 			treeIndexErr:   true,
-			treeDocs:       map[string]*readerDoc{"HEAD\x00a": {Path: "a"}},
-			readerDoc:      &readerDoc{Path: "a"},
+			treeDocs:       map[string]*files.Doc{"HEAD\x00a": {Path: "a"}},
+			readerDoc:      &files.Doc{Path: "a"},
 			readerKey:      "HEAD\x00a",
 			readerEditor:   st,
 			readerListKey:  "HEAD\x00a",
@@ -80,7 +81,7 @@ func TestFilesStateClearForHeadMove(t *testing.T) {
 func TestFilesStateReaderSeatCaret(t *testing.T) {
 	f := filesState{
 		readerEditor:  &editor.State{Buffer: editor.NewBuffer("a\nb\n")},
-		readerListKey: readerKey("HEAD", "docs/spec.md"),
+		readerListKey: files.Key("HEAD", "docs/spec.md"),
 	}
 	path, line, col, scroll, ok := f.readerSeatCaret()
 	if !ok || path != "docs/spec.md" || line != 0 || col != 0 || scroll != 0 {

@@ -93,7 +93,7 @@ func TestBlameCanSurvivesDroppedDoc(t *testing.T) {
 	}
 	// The Files fallback answers the same way for its own seat.
 	wt := &workspaceTab{}
-	wt.readerEditor, wt.readerListKey = &editor.State{}, readerKey(head, path)
+	wt.readerEditor, wt.readerListKey = &editor.State{}, files.Key(head, path)
 	if !readerBlameCan(wt, nil, head, path) {
 		t.Error("the reader seat lost the annotation with its dropped doc")
 	}
@@ -212,7 +212,7 @@ func TestRefreshKeepsEditorAndBlame(t *testing.T) {
 
 // flakyBlameBackend fails the first line blame and then answers for real.
 type flakyBlameBackend struct {
-	repoBackend
+	git.RepoBackend
 	mu    sync.Mutex
 	calls int
 }
@@ -225,7 +225,7 @@ func (b *flakyBlameBackend) BlameLine(ctx context.Context, path string, line int
 	if n == 1 {
 		return git.BlameLine{}, errors.New("transient blame failure")
 	}
-	return b.repoBackend.BlameLine(ctx, path, line, text)
+	return b.RepoBackend.BlameLine(ctx, path, line, text)
 }
 
 // TestBlameRetriesAfterFailure pins the cooldown: a failed read is not
@@ -246,7 +246,7 @@ func TestBlameRetriesAfterFailure(t *testing.T) {
 	wt.viewSel = viewFiles
 	app.openCodeTab(wt, "hello.txt")
 	pump(tr, 12)
-	flaky := &flakyBlameBackend{repoBackend: wt.backend}
+	flaky := &flakyBlameBackend{RepoBackend: wt.backend}
 	wt.mu.Lock()
 	wt.backend = flaky
 	wt.mu.Unlock()

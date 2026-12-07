@@ -20,7 +20,7 @@ import (
 // it with the cols table recording the skew, a different bg splits the
 // run, and the hyperlink guard keeps proc cells from crossing hl runs.
 func TestBuildRunsFoldsProcCells(t *testing.T) {
-	tv := &TermView{Theme: ThemeByName("default")}
+	tv := &term.View{Theme: term.ThemeByName("default")}
 	ink := grid.Color{Kind: grid.ColorSpec, R: 0xe8, G: 0xea, B: 0xed}
 	bg := grid.Color{Kind: grid.ColorSpec, R: 0x40, G: 0x74, B: 0xe4}
 
@@ -31,7 +31,7 @@ func TestBuildRunsFoldsProcCells(t *testing.T) {
 		{C: '─', FG: ink},
 		{C: 'c', FG: ink}, {C: 'd', FG: ink},
 	}
-	runs, decor, sprite := BuildRuns(tv, row, nil)
+	runs, decor, sprite := term.BuildRuns(tv, row, nil)
 	if !sprite || decor {
 		t.Fatalf("sprite=%v decor=%v, want true/false", sprite, decor)
 	}
@@ -62,7 +62,7 @@ func TestBuildRunsFoldsProcCells(t *testing.T) {
 		{C: '█', FG: ink, BG: bg},
 		{C: 'b', FG: ink},
 	}
-	runs, _, _ = BuildRuns(tv, row, nil)
+	runs, _, _ = term.BuildRuns(tv, row, nil)
 	if len(runs) != 3 {
 		t.Fatalf("bg-split runs = %d, want 3: %+v", len(runs), runs)
 	}
@@ -80,7 +80,7 @@ func TestBuildRunsFoldsProcCells(t *testing.T) {
 		{C: '─', FG: ink, Flags: grid.FlagHyperlink},
 		{C: 'b', FG: ink},
 	}
-	runs, _, _ = BuildRuns(tv, row, nil)
+	runs, _, _ = term.BuildRuns(tv, row, nil)
 	if len(runs) != 3 {
 		t.Fatalf("hl-split runs = %d, want 3: %+v", len(runs), runs)
 	}
@@ -97,7 +97,7 @@ func TestBuildRunsFoldsProcCells(t *testing.T) {
 		{C: '─', FG: ink},
 		{C: 'b', FG: ink},
 	}
-	runs, _, _ = BuildRuns(tv, row, nil)
+	runs, _, _ = term.BuildRuns(tv, row, nil)
 	if len(runs) != 1 {
 		t.Fatalf("folded runs = %d, want 1: %+v", len(runs), runs)
 	}
@@ -122,7 +122,7 @@ func TestBuildRunsFoldsProcCells(t *testing.T) {
 // snapshot (decoCellLoc's walk), returning the RAW grid row v (the
 // tv.rs.Row index), its column, the canvas rect and the view stripe's
 // display offset — the paint row is v − off.
-func spriteCellLoc(t *testing.T, tr *ui.Tester, tv *TermView, want func(grid.RenderCell) bool) (v, col int, cx ui.Rect, off int) {
+func spriteCellLoc(t *testing.T, tr *ui.Tester, tv *term.View, want func(grid.RenderCell) bool) (v, col int, cx ui.Rect, off int) {
 	t.Helper()
 	c, ok := tr.Find("Terminal")
 	if !ok {
@@ -153,7 +153,7 @@ func paintRow(v, off int) int { return v - off }
 
 // cellRect is the on-canvas pixel rect of one cell (decoInkNear's walk
 // takes these).
-func cellRect(cx ui.Rect, tv *TermView, row, col int) image.Rectangle {
+func cellRect(cx ui.Rect, tv *term.View, row, col int) image.Rectangle {
 	x0 := int(cx.X + float32(col)*tv.CellDipW)
 	y0 := int(cx.Y + float32(row)*tv.CellDipH)
 	return image.Rect(x0, y0, x0+int(tv.CellDipW), y0+int(tv.CellDipH))
@@ -475,7 +475,7 @@ func TestProcSpriteCacheReuse(t *testing.T) {
 	tv.Surf.Inject([]byte("\x1b[0m─█⠁"))
 	spriteCellLoc(t, tr, tv, func(c grid.RenderCell) bool { return c.C == 0x2801 })
 	famBase, gid, _ := sprite.Family('─')
-	key := ProcKey{Face: sprite.FaceID(famBase, 0), GID: gid, W: int(tv.CellW), H: int(tv.CellH)}
+	key := term.ProcKey{Face: sprite.FaceID(famBase, 0), GID: gid, W: int(tv.CellW), H: int(tv.CellH)}
 	bmp1, ok := term.ProcSpriteCache[key]
 	if !ok || bmp1 == nil {
 		t.Fatalf("the ─ sprite never cached at %v (had %d entries)", key, len(term.ProcSpriteCache))
@@ -494,7 +494,7 @@ func TestProcSpriteCacheReuse(t *testing.T) {
 	tv.FontPt += 4
 	tv.CellDipH = 0
 	pump(tr, 4)
-	key2 := ProcKey{Face: sprite.FaceID(famBase, 0), GID: gid, W: int(tv.CellW), H: int(tv.CellH)}
+	key2 := term.ProcKey{Face: sprite.FaceID(famBase, 0), GID: gid, W: int(tv.CellW), H: int(tv.CellH)}
 	if key2 == key {
 		t.Skip("the font jump did not move the physical cell size")
 	}

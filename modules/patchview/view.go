@@ -9,11 +9,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/antgroup/hugescm/modules/diferenco"
 	"github.com/antgroup/hugescm/modules/displaywidth"
 	"github.com/antgroup/hugescm/modules/viewport"
 	"github.com/antgroup/hugescm/modules/viewport/item"
-	"github.com/charmbracelet/x/ansi"
 )
 
 const (

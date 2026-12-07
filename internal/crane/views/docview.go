@@ -16,6 +16,7 @@ import (
 	"github.com/antgroup/hugescm/internal/crane/chrome"
 	"github.com/antgroup/hugescm/internal/crane/files"
 	"github.com/antgroup/hugescm/internal/crane/git"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/tokens"
 )
 
@@ -45,9 +46,11 @@ type Params struct {
 	Focus   *bool
 
 	// OnHover and OnDefinition are the app's language-server hooks; nil
-	// leaves the editor's own diagnostics-only behaviour.
+	// leaves the editor's own diagnostics-only behaviour. OnCompletion
+	// asks for the completions at the caret.
 	OnHover      func(editor.HoverRequest)
 	OnDefinition func(offset int)
+	OnCompletion func(editor.CompletionRequest)
 	// OnReferences takes Shift+F12 at the caret, which the editor does
 	// not map itself.
 	OnReferences func(offset int)
@@ -62,18 +65,33 @@ type Chrome struct {
 	HexTheme func(c *ui.Context) *editor.Theme
 	// Skeleton is the loading face.
 	Skeleton func(c *ui.Context)
+	// SkeletonDue reports whether a doc-less face has waited long enough
+	// for the skeleton. A read that lands sooner paints its text first,
+	// so opening a file never flashes the loading bars.
+	SkeletonDue func(key string) bool
 	// Markdown renders the doc's text as the markdown face.
 	Markdown func(c *ui.Context, text string)
 	// Restore hands one file's saved caret and scroll out once.
 	Restore func(path string) (Restore, bool)
 	// ReadFailed reports a failed read for the reader key.
 	ReadFailed func(key string) bool
+	// EditorBindings overrides the editor's default bindings for the
+	// workbench's configurable verbs (goto, hover, completion).
+	EditorBindings []editor.Binding
+	// ReferencesMods/ReferencesKey are the reader's Find References chord;
+	// KeyUnknown disables the hook.
+	ReferencesMods ui.Modifiers
+	ReferencesKey  ui.Key
 }
 
 // DocView renders the reader's guard states and its editor face.
 func DocView(c *ui.Context, doc *files.Doc, p Params, ch Chrome, tk tokens.Theme, sz tokens.Metrics) {
 	if !p.Unborn && p.Head == "" && p.HeadBusy {
-		ch.Skeleton(c)
+		// The head probe is in flight: paint the bare reader paper until
+		// its window closes, so a fast probe never flashes the skeleton.
+		if ch.SkeletonDue == nil || ch.SkeletonDue(files.Key(p.Head, p.Path)) {
+			ch.Skeleton(c)
+		}
 		return
 	}
 	if p.Unborn && doc == nil {
@@ -97,7 +115,11 @@ func DocView(c *ui.Context, doc *files.Doc, p Params, ch Chrome, tk tokens.Theme
 				chrome.FlatNote(c, "The file's content could not be read", ui.Transparent, tk, sz)
 				return
 			}
-			ch.Skeleton(c)
+			// The read may still land this window; paint the paper alone
+			// and let a slow load ask for the skeleton.
+			if ch.SkeletonDue == nil || ch.SkeletonDue(files.Key(p.Head, p.Path)) {
+				ch.Skeleton(c)
+			}
 			return
 		}
 	} else {
@@ -112,18 +134,18 @@ func DocView(c *ui.Context, doc *files.Doc, p Params, ch Chrome, tk tokens.Theme
 			return
 		}
 		if doc.Truncated {
-			Banner(c, fmt.Sprintf("This file is %s — too large to display", files.HumanSize(doc.Size)),
-				"Showing files up to 10 MB", tk, sz)
+			Banner(c, i18n.Sprintf("This file is %s — too large to display", files.HumanSize(doc.Size)),
+				i18n.T("Showing files up to 10 MB"), tk, sz)
 			return
 		}
 		if doc.Binary {
-			Banner(c, fmt.Sprintf("Binary file — %s", files.HumanSize(doc.Size)), "", tk, sz)
+			Banner(c, i18n.Sprintf("Binary file — %s", files.HumanSize(doc.Size)), "", tk, sz)
 			return
 		}
 		if len(doc.Lines) == 0 && p.Saved == nil {
 			// The empty-file note stays only on read-only faces.
 			ui.Row(c).FillWidth().Padding(sz.Mid, sz.BannerPad).Children(func() {
-				ui.Text(c, "— empty file —").FontSize(sz.BodySize).TextColor(tk.Faint)
+				i18n.Text(c, "— empty file —").FontSize(sz.BodySize).TextColor(tk.Faint)
 			})
 			return
 		}
@@ -169,6 +191,9 @@ func DocView(c *ui.Context, doc *files.Doc, p Params, ch Chrome, tk tokens.Theme
 	// The language-server hooks ride the state each frame; a nil hook
 	// turns the editor's own pointer hover off.
 	st.OnHover, st.OnDefinition = p.OnHover, p.OnDefinition
+	st.OnCompletion = p.OnCompletion
+	// The configurable verbs override the editor's default keys.
+	st.Bindings = ch.EditorBindings
 	// The theme and change bars come from the theme and HEAD's text.
 	st.Theme = ch.CodeTheme(c)
 	if doc != nil {
@@ -183,11 +208,11 @@ func DocView(c *ui.Context, doc *files.Doc, p Params, ch Chrome, tk tokens.Theme
 	st.LineHeight = sz.MonoLine / sz.MonoSize
 	chrome.FaceBodyClipped(c, sz, func() {
 		ed := editor.View(c, st).FillWidth().Fill().Grow(1).MinHeight(0)
-		if p.OnReferences != nil {
-			// Shift+F12 is unmapped in the editor; watching its input
+		if p.OnReferences != nil && ch.ReferencesKey != ui.KeyUnknown {
+			// Find References is unmapped in the editor; watching its input
 			// takes the chord without touching the editing keys.
 			ed.ObserveInput(func(ev ui.InputEvent) {
-				if ev.Kind == ui.InputKeyDown && ev.Mods == ui.Shift && ev.Key == ui.KeyF12 {
+				if ev.Kind == ui.InputKeyDown && ev.Mods == ch.ReferencesMods && ev.Key == ch.ReferencesKey {
 					p.OnReferences(st.Buffer.Offset(st.CursorPos()))
 				}
 			})
@@ -252,7 +277,7 @@ func hexFace(c *ui.Context, doc *files.Doc, edSt **editor.State, edKey *string, 
 			// The labeled head (the reader's never-a-tail law belongs to
 			// text; a hex dump may show its first MaxHexBytes as long as
 			// the cut is said out loud).
-			hexNoteRow(c, fmt.Sprintf("Showing the first %s of %s — the dump is cut here",
+			hexNoteRow(c, i18n.Sprintf("Showing the first %s of %s — the dump is cut here",
 				files.HumanSize(git.MaxHexBytes), files.HumanSize(doc.Size)), tk, sz)
 		}
 		chrome.FaceBodyClipped(c, sz, func() {
@@ -266,7 +291,7 @@ func hexFace(c *ui.Context, doc *files.Doc, edSt **editor.State, edKey *string, 
 func hexNoteRow(c *ui.Context, text string, tk tokens.Theme, sz tokens.Metrics) {
 	ui.Row(c).Height(sz.RowH).Shrink(0).FillWidth().
 		Padding(0, sz.BannerPad).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(sz.BodySize).TextColor(tk.Faint).
+		i18n.Text(c, text).FontSize(sz.BodySize).TextColor(tk.Faint).
 			Shrink(1).MaxLines(1).MinWidth(0)
 	})
 }
@@ -279,7 +304,7 @@ func Banner(c *ui.Context, text, sub string, tk tokens.Theme, sz tokens.Metrics)
 			Background(tk.Sunken2).Radius(sz.RadiusS).
 			Border(sz.HairlineW, tk.HairlineStrong).
 			PaddingX(sz.Gap).Children(func() {
-			ui.Text(c, text).FontSize(sz.BodySize).TextColor(tk.BadgeInk)
+			i18n.Text(c, text).FontSize(sz.BodySize).TextColor(tk.BadgeInk)
 			if sub != "" {
 				ui.Text(c, sub).FontSize(sz.BodySize).TextColor(tk.Muted)
 			}
@@ -299,6 +324,6 @@ func StatusDocFact(c *ui.Context, doc *files.Doc, monoFont string, tk tokens.The
 	default:
 		return
 	}
-	ui.Text(c, fact).Font(monoFont).FontSize(sz.MonoSize).
+	i18n.Text(c, fact).Font(monoFont).FontSize(sz.MonoSize).
 		TextColor(tk.Faint).Shrink(0).Margin(0, 0, 0, sz.XS)
 }

@@ -199,7 +199,9 @@ func systemProxyConfig() *httpproxy.Config {
 			cfg.HTTPProxy = httpProxy
 		} else if socksProxy := getProtocolAny(protocol, "socks"); socksProxy != "" {
 			// Fallback to SOCKS if no HTTP proxy configured
-			cfg.HTTPProxy = "socks5://" + socksProxy
+			if u, err := ParseURL(socksProxy, "socks5://"); err == nil {
+				cfg.HTTPProxy = u.String()
+			}
 		} else if defaultProxy := getProtocolAny(protocol, ""); defaultProxy != "" {
 			cfg.HTTPProxy = defaultProxy
 		}
@@ -211,7 +213,9 @@ func systemProxyConfig() *httpproxy.Config {
 			cfg.HTTPSProxy = httpsProxy
 		} else if socksProxy := getProtocolAny(protocol, "socks"); socksProxy != "" {
 			// Fallback to SOCKS if no HTTPS proxy configured
-			cfg.HTTPSProxy = "socks5://" + socksProxy
+			if u, err := ParseURL(socksProxy, "socks5://"); err == nil {
+				cfg.HTTPSProxy = u.String()
+			}
 		} else if defaultProxy := getProtocolAny(protocol, ""); defaultProxy != "" {
 			cfg.HTTPSProxy = defaultProxy
 		}

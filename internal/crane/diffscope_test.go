@@ -8,26 +8,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/egoist/mygo/ui"
 )
 
 // scopeEntries names the first of a side's rows; nil stands for an
 // absent row.
-func scopeEntries(paths ...string) []fileEntry {
-	out := make([]fileEntry, len(paths))
+func scopeEntries(paths ...string) []git.FileEntry {
+	out := make([]git.FileEntry, len(paths))
 	for i, p := range paths {
-		out[i] = fileEntry{Path: p}
+		out[i] = git.FileEntry{Path: p}
 	}
 	return out
 }
 
 func TestFollowDiffMode(t *testing.T) {
 	both := scopeEntries("a.go")
-	none := []fileEntry(nil)
+	none := []git.FileEntry(nil)
 	cases := []struct {
 		name                     string
-		prevStaged, prevUnstaged []fileEntry
-		staged, unstaged         []fileEntry
+		prevStaged, prevUnstaged []git.FileEntry
+		staged, unstaged         []git.FileEntry
 		mode, want               diffMode
 	}{
 		{
@@ -173,7 +174,7 @@ func TestDiffScopeFollowGuards(t *testing.T) {
 	// All rides the header's pin across the vanish.
 	ft.diffMode = diffAll
 	pump(tr, 2)
-	waitDiffKey(t, tr, tab, diffMode(diffAll).key("code.go"))
+	waitDiffKey(t, tr, tab, diffAll.key("code.go"))
 	stagedOnly(t, tr, tab, dir)
 	if ft.diffMode != diffAll {
 		t.Errorf("All followed a vanished side: %v", ft.diffMode)

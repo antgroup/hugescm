@@ -1,19 +1,19 @@
 package crane
 
-// symbols.go implements Go to Symbol: a gopls documentSymbol request for
-// the active code tab and a floating picker over the answer. No
-// tree-sitter dependency; the server is detected at open time and the
-// picker is honest when it is missing.
+// symbols.go owns Go to Symbol's data: the gopls documentSymbol and
+// workspace queries, the row filtering and the jump. The picker float
+// renders in internal/crane/ui/overlays. No tree-sitter dependency; the
+// server is detected at open time and the picker is honest when it is
+// missing.
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/i18n"
 	"github.com/antgroup/hugescm/internal/crane/lsp"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -64,6 +64,8 @@ type symbolSource interface {
 	Definition(ctx context.Context, root, path, text string, line, byteCol int) ([]lsp.Location, error)
 	References(ctx context.Context, root, path, text string, line, byteCol int) ([]lsp.Location, error)
 	Hover(ctx context.Context, root, path, text string, line, byteCol int) (lsp.HoverResult, error)
+	Completion(ctx context.Context, root, path, text string, line, byteCol int) ([]lsp.CompletionItem, error)
+	Format(ctx context.Context, root, path, text string) ([]lsp.TextEdit, error)
 }
 
 type lspSymbolSource struct{}
@@ -100,6 +102,14 @@ func (lspSymbolSource) References(ctx context.Context, root, path, text string, 
 
 func (lspSymbolSource) Hover(ctx context.Context, root, path, text string, line, byteCol int) (lsp.HoverResult, error) {
 	return lsp.Hover(ctx, root, path, text, line, byteCol)
+}
+
+func (lspSymbolSource) Completion(ctx context.Context, root, path, text string, line, byteCol int) ([]lsp.CompletionItem, error) {
+	return lsp.Completion(ctx, root, path, text, line, byteCol)
+}
+
+func (lspSymbolSource) Format(ctx context.Context, root, path, text string) ([]lsp.TextEdit, error) {
+	return lsp.Format(ctx, root, path, text)
 }
 
 func (a *App) symbolSource() symbolSource {
@@ -190,7 +200,7 @@ func (a *App) symbolToggle() {
 	}
 	if len(text) > lsp.MaxDocumentBytes {
 		a.symbolNote = "This file is too large for symbols"
-		a.symbolHint = fmt.Sprintf("The limit is %d KiB", lsp.MaxDocumentBytes>>10)
+		a.symbolHint = i18n.Sprintf("The limit is %d KiB", lsp.MaxDocumentBytes>>10)
 		a.invalidate()
 		return
 	}
@@ -383,179 +393,6 @@ func (t *workspaceTab) applyPendingGoto(ft *fileTab) {
 	ft.ed.GoTo(editor.Pos{Line: g.line, Col: col})
 }
 
-// symbolPanel renders the Go to Symbol float over the tool row's search
-// field.
-func (a *App) symbolPanel(c *ui.Context, anchor ui.Element) {
-	tk := tokens(c.Theme().Dark)
-	sz := sizes()
-	rows, capped := a.symbolVisibleRows()
-	sel := a.symbolSel
-	if sel >= len(rows) {
-		sel = len(rows) - 1
-	}
-	if sel < 0 {
-		sel = 0
-	}
-	placeholder, title := "Filter symbols", "Symbols"
-	switch a.symbolMode {
-	case symbolWorkspaceMode:
-		placeholder, title = "Search workspace symbols…", "Workspace Symbols"
-	case symbolLocationsMode:
-		placeholder, title = "Filter definitions", "Definitions"
-	case symbolReferencesMode:
-		placeholder, title = "Filter references", "References"
-	}
-
-	ui.DialogBase(c, &a.symbolOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(scrimInk)
-		// The panel covers the anchor: one search box on screen.
-		floatPlace(c, panel, anchor, false, 0)
-		if panel.OverlayShortcut(ui.Cmd|ui.Shift, ui.KeyO) || panel.OverlayShortcut(ui.Cmd, ui.KeyT) {
-			a.symbolReset()
-			a.invalidate()
-		}
-		floatShell(c, tk, sz, "Go to symbols").Width(floatPanelW).
-			Margin(0, 0, 0, 0).Gap(sz.Small).Children(func() {
-			_, in := floatSearch(c, tk, sz, &a.symbolQuery, placeholder)
-			in.OnChange(func() {
-				a.symbolSel = 0
-				a.symbolRevealed = -1
-				if a.symbolMode == symbolWorkspaceMode {
-					a.workspaceQuery(a.tab(), a.symbolSource(), a.symbolQuery)
-				}
-				a.invalidate()
-			})
-			// Arrows and Enter arrive through the filter input, the
-			// shared float contract.
-			n := len(rows)
-			in.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind != ui.InputKeyDown || ev.Mods != 0 {
-					return false
-				}
-				switch ev.Key {
-				case ui.KeyDown:
-					if sel < n-1 {
-						a.symbolSel = sel + 1
-					}
-					a.invalidate()
-					return true
-				case ui.KeyUp:
-					if sel > 0 {
-						a.symbolSel = sel - 1
-					}
-					a.invalidate()
-					return true
-				case ui.KeyEnter:
-					if sel >= 0 && sel < n {
-						a.symbolPick(a.tab(), rows[sel])
-					}
-					return true
-				}
-				return false
-			})
-
-			if len(rows) > 0 {
-				capsTitle(c, tk, sz, title)
-				ui.Scroll(c).Grow(1).
-					MaxHeight(float32(symbolRowsVisible) * sz.FloatRowH).
-					MinHeight(0).TrackScroll(&a.symbolSc).
-					Label("Symbol list").Children(func() {
-					ui.Column(c).FillWidth().Children(func() {
-						for i, e := range rows {
-							picked := i == sel
-							row := ui.ButtonBase(c.Key(fmt.Sprintf("symbol %d %s %d", i, e.Name, e.Line))).
-								FillWidth().Shrink(0).Height(sz.FloatRowH).
-								Radius(sz.SheetRadius).Label("Symbol " + e.Name)
-							row.Background(chrome.RowFace(row, picked, tk))
-							chrome.RowMark(row, picked, tk, sz)
-							if picked && a.symbolRevealed != i {
-								row.ScrollIntoView()
-								a.symbolRevealed = i
-							}
-							if e.Detail != "" {
-								row.Tooltip(e.Detail)
-							}
-							row.Children(func() {
-								ui.Row(c).FillWidth().PaddingX(sz.Gap).
-									AlignItems(ui.Center).Gap(sz.XS).Children(func() {
-									chrome.IconEl(c, "document-code", sz.Icon, tk.Muted)
-									// The tree's nesting reads as an indent
-									// slot; the name keeps ink, the kind is
-									// faint meta.
-									if e.Depth > 0 {
-										ui.Box(c).Width(float32(min(e.Depth, 4)) * sz.Gap).
-											Shrink(0)
-									}
-									ui.Text(c, e.Name).FontSize(sz.BodySize).
-										TextColor(tk.Ink).Shrink(1).MaxLines(1).MinWidth(0)
-									ui.Spacer(c).Grow(1)
-									if a.symbolMode != symbolFileMode && e.Meta != "" {
-										ui.Text(c, e.Meta).FontSize(sz.CapsSize).
-											TextColor(tk.Muted).Shrink(1).MaxLines(1).
-											MinWidth(0)
-									}
-									if e.Kind != "" {
-										ui.Text(c, e.Kind).FontSize(sz.CapsSize).
-											TextColor(tk.Faint).Shrink(0).MaxLines(1)
-									}
-								})
-							})
-							if row.Clicked() {
-								a.symbolPick(a.tab(), e)
-							}
-						}
-					})
-				})
-			}
-
-			// The honesty lines: a live request, a missing server, an
-			// empty file, an empty filter, and the row cap.
-			if a.symbolLoading {
-				ui.Text(c, "Loading symbols…").FontSize(sz.BodySize).
-					TextColor(tk.Faint).Shrink(0).MaxLines(1)
-			}
-			if a.symbolNote != "" {
-				ui.Text(c, a.symbolNote).FontSize(sz.BodySize).
-					TextColor(tk.Muted).Shrink(0).MaxLines(2)
-				if a.symbolHint != "" {
-					ui.Text(c, a.symbolHint).FontSize(sz.CapsSize).
-						TextColor(tk.Faint).Shrink(0).MaxLines(2)
-				}
-			}
-			if capped {
-				note := fmt.Sprintf("Only the first %d symbols are shown", symbolCap)
-				if strings.TrimSpace(a.symbolQuery) != "" {
-					note = fmt.Sprintf("Only the first %d matches are shown", symbolCap)
-				}
-				ui.Text(c, note).FontSize(sz.CapsSize).TextColor(tk.Faint).
-					Shrink(0).MaxLines(1)
-			}
-			if !a.symbolLoading && a.symbolNote == "" && len(rows) == 0 {
-				note := "No symbols in this file"
-				switch a.symbolMode {
-				case symbolWorkspaceMode:
-					note = "No symbols match"
-				case symbolLocationsMode:
-					note = "No definitions"
-				case symbolReferencesMode:
-					note = "No references"
-				default:
-					if strings.TrimSpace(a.symbolQuery) != "" {
-						note = "No symbols match"
-					}
-				}
-				ui.Text(c, note).FontSize(sz.BodySize).TextColor(tk.Muted).
-					Shrink(0).MaxLines(1)
-			}
-		})
-	})
-	// Esc/backdrop close the dialog without running a verb: cancel any
-	// request and clear the rows so the next open starts clean.
-	if !a.symbolOpen && (a.symbolCancel != nil || a.symbolRows != nil || a.symbolNote != "") {
-		a.symbolReset()
-	}
-}
-
 // symbolVisibleRows returns the rows the panel draws. Workspace results
 // are already server-filtered, so only the row cap applies; file and
 // definition rows filter locally.
@@ -673,8 +510,8 @@ func canonicalDiskPath(p string) string {
 	if p == "" {
 		return ""
 	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
 	}
 	return p
 }

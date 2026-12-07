@@ -150,6 +150,65 @@ func TestDiffOverviewLanes(t *testing.T) {
 	}
 }
 
+// openShortDiff boots a worktree diff that fits the viewport: one small
+// change near the top, nothing to scroll.
+func openShortDiff(t *testing.T, dark bool) (*ui.Tester, *workspaceTab) {
+	t.Helper()
+	resetAppState()
+	dir := scratchGitRepo(t, map[string]string{"short.go": "package short\n\nfunc a() {}\n"})
+	if err := writeWorktreeFile(dir+"/short.go", "package short\n\nfunc b() {}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, 1100, 720)
+	tr.SetDark(dark)
+	pump(tr, 10)
+	wt := app.tab()
+	if wt == nil {
+		t.Fatal("no tab")
+	}
+	wt.selFile, wt.pickedFile = "short.go", "short.go"
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) {
+		if wt.diffEd != nil && len(wt.diffEd.Hunks()) > 0 {
+			break
+		}
+		pump(tr, 3)
+	}
+	if wt.diffEd == nil || len(wt.diffEd.Hunks()) == 0 {
+		t.Fatalf("the short diff never landed: %v", tr.Texts())
+	}
+	pump(tr, 4)
+	return tr, wt
+}
+
+// TestDiffOverviewHidesTheIdleSlider pins the overview's slider to the
+// scrollable case: a diff that fits paints its marks on the bare track,
+// not under a full-height thumb that has nothing to move.
+func TestDiffOverviewHidesTheIdleSlider(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		tr, wt := openShortDiff(t, dark)
+		st := wt.diffEd
+		if st.ViewportHeight() < st.LineTop(editor.DiffNew, st.New.LineCount()) {
+			t.Fatalf("dark=%v: the fixture scrolls, so it cannot pin the idle slider", dark)
+		}
+		r, ok := tr.Find("diff overview")
+		if !ok {
+			t.Fatalf("dark=%v: the overview never showed: %v", dark, tr.Texts())
+		}
+		// The change sits at the top; the lane's lower half carries no
+		// mark, so only the thumb could tint it.
+		tk := tokens(dark)
+		x, y := int(r.X)+7, int(r.Y+r.H*0.75)
+		if got := tr.Image().RGBAAt(x, y); !pxIs(got, tk.DiffOverviewBg) {
+			t.Errorf("dark=%v: the idle lane reads %v at (%d,%d), want the track %v — an unscrollable thumb washed the marks",
+				dark, got, x, y, tk.DiffOverviewBg)
+		}
+	}
+}
+
 // TestDiffOverviewPNGCaptures writes the overview on both appearances to
 // bin/crane for the lead's pixel read.
 func TestDiffOverviewPNGCaptures(t *testing.T) {

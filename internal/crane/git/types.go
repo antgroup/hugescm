@@ -15,6 +15,20 @@ type FileEntry struct {
 	Orig  string
 }
 
+// RefKind tells a decoration chip's voice: a local branch or a tag.
+type RefKind uint8
+
+const (
+	RefBranch RefKind = iota // refs/heads
+	RefTag                   // refs/tags
+)
+
+// Ref is one decoration on a commit.
+type Ref struct {
+	Name string
+	Kind RefKind
+}
+
 // CommitRow is one row of the history graph.
 type CommitRow struct {
 	Hash    string
@@ -23,7 +37,7 @@ type CommitRow struct {
 	When    time.Time
 	Message string
 	Body    string
-	Refs    []string // ref names decorating this commit (branches, tags)
+	Refs    []Ref // decorations on this commit (branches, tags)
 }
 
 // CommitQuery asks for one page of HEAD's history. Skip counts the rows

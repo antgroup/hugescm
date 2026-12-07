@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/crane/chrome"
+	"github.com/antgroup/hugescm/internal/crane/git"
 	"github.com/antgroup/hugescm/internal/crane/views"
 	"github.com/antgroup/hugescm/internal/diff"
 )
@@ -20,7 +21,7 @@ func (a *App) fileHistListPane(c *ui.Context, t *workspaceTab, tk theme, sz metr
 	t.mu.Lock()
 	path, key := t.fileHistPath, t.treeHead+"\x00"+t.fileHistPath
 	landed, failed, sel := t.fileHistKey, t.fileHistFailed, t.fileHistSel
-	var rows []commitRow
+	var rows []git.CommitRow
 	if landed == key && landed != "" {
 		rows = t.fileHistRows
 	}
@@ -62,19 +63,19 @@ func (a *App) fileHistDisplayPath(c *ui.Context, t *workspaceTab, path string, t
 
 // fileHistMargins is the lane's floor-seam margin tuple.
 func (a *App) fileHistMargins(sz metrics) [4]float32 {
-	return [4]float32{sz.SeamTop, sz.WindowRim, a.faceBottomRim(sz), a.paneLeftRim(sz)}
+	return a.faceMargins(sz)
 }
 
 // fileHistCardPane renders the picked commit's detail card.
 func (a *App) fileHistCardPane(c *ui.Context, t *workspaceTab, tk theme, sz metrics) {
 	go t.loadCommitFiles()
 	path, sel, patchOpen := t.fileHistState()
-	var rows []commitRow
+	var rows []git.CommitRow
 	t.mu.Lock()
 	rows = append(rows, t.fileHistRows...)
 	files, filesFor := t.commitFiles, t.commitFilesLoadedFor
 	t.mu.Unlock()
-	var cm commitRow
+	var cm git.CommitRow
 	found := false
 	for _, r := range rows {
 		if r.Hash == sel || strings.HasPrefix(r.Hash, sel) {
@@ -140,6 +141,9 @@ func (a *App) fileHistPatchPane(c *ui.Context, t *workspaceTab, tk theme, sz met
 
 // fileHistChrome is the lane's app-side card chrome.
 func (a *App) fileHistChrome(t *workspaceTab, tk theme, sz metrics) views.FileHistChrome {
+	// The checked-out branch wears the heavier chip weight; read it once
+	// for the whole lane.
+	branch := t.branchName()
 	return views.FileHistChrome{
 		MonoFont: diffFont,
 		Skeleton: func(c *ui.Context) {
@@ -148,8 +152,8 @@ func (a *App) fileHistChrome(t *workspaceTab, tk theme, sz metrics) views.FileHi
 		MainTabStrip: func(c *ui.Context) {
 			a.mainTabStrip(c, tk, sz)
 		},
-		RefChips: func(c *ui.Context, refs []string) {
-			refChips(c, refs, tk, sz)
+		RefChips: func(c *ui.Context, refs []git.Ref) {
+			refChips(c, refs, branch, tk, sz)
 		},
 		ChangeLane: func(c *ui.Context, key string, focused bool) {
 			a.diffChangeLane(c, tk, sz, key, t.diffStateForKey(key), focused)

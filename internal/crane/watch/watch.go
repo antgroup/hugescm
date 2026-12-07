@@ -9,6 +9,7 @@ package watch
 import (
 	"context"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,17 @@ type Event struct {
 	Worktree bool // files under the repository root moved
 	GitMeta  bool // HEAD, refs, the index or the config moved
 	Paths    bool // a path was created, removed or renamed
+	// Changed lists the root-relative paths (slash form) a worktree batch
+	// touched, so a status refresh can ask for just those. Overflow means
+	// the batch outgrew the list and the caller should fall back to a full
+	// scan.
+	Changed  []string
+	Overflow bool
 }
+
+// maxChangedPaths caps one batch's path list; past it a full scan is
+// cheaper than one giant pathspec.
+const maxChangedPaths = 64
 
 // debounce is the quiet time after the last event that fires a wake.
 const debounce = 350 * time.Millisecond
@@ -38,7 +49,7 @@ func Run(ctx context.Context, root string, skipDir func(rel string) bool, wake f
 		log.Printf("watch: %v", err)
 		return
 	}
-	defer w.Close()
+	defer func() { _ = w.Close() }()
 
 	watched := map[string]bool{}
 	addDir(w, root, "", skipDir, watched)
@@ -61,6 +72,7 @@ func Run(ctx context.Context, root string, skipDir func(rel string) bool, wake f
 	}
 
 	var pending Event
+	changed := map[string]bool{}
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	fire := func() {
@@ -68,7 +80,11 @@ func Run(ctx context.Context, root string, skipDir func(rel string) bool, wake f
 			return
 		}
 		ev := pending
+		if pending.Worktree && !pending.Overflow && len(changed) > 0 {
+			ev.Changed = slices.Sorted(maps.Keys(changed))
+		}
 		pending = Event{}
+		clear(changed)
 		wake(ev)
 	}
 	for {
@@ -102,6 +118,18 @@ func Run(ctx context.Context, root string, skipDir func(rel string) bool, wake f
 				pending.Worktree = true
 				if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 					pending.Paths = true
+				}
+				if rel, err := filepath.Rel(root, ev.Name); err != nil || rel == "." || rel == ".." ||
+					strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					pending.Overflow = true
+					clear(changed)
+				} else if !pending.Overflow {
+					changed[filepath.ToSlash(rel)] = true
+					if len(changed) > maxChangedPaths {
+						// One giant pathspec is worse than a full scan.
+						pending.Overflow = true
+						clear(changed)
+					}
 				}
 				// A new directory joins the watch; its files came with it.
 				if ev.Op&fsnotify.Create != 0 {

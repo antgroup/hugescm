@@ -5,7 +5,6 @@ import (
 	"image/color"
 
 	"charm.land/lipgloss/v2"
-
 	"github.com/antgroup/hugescm/modules/term"
 	"github.com/charmbracelet/x/exp/charmtone"
 )

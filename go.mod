@@ -30,7 +30,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/sirupsen/logrus v1.10.2
 	github.com/yuin/goldmark v1.8.7
-	github.com/zeebo/blake3 v0.2.4
+	github.com/zeebo/blake3 v0.3.0
 	github.com/zeebo/xxh3 v1.1.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0

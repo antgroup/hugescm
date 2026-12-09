@@ -26,10 +26,41 @@ type SizeExecutor struct {
 	paths    []string
 	objects  map[string]int64
 	fullPath bool
+	quiet    bool
+	report   *SizeReport
+}
+
+// SizeReport captures size statistics for machine-readable consumers.
+type SizeReport struct {
+	RepoPath      string     `json:"repo_path"`
+	Limit         int64      `json:"limit"`
+	DiskSize      int64      `json:"disk_size"`
+	AllRefs       SizeScope  `json:"all_refs"`
+	DefaultBranch *SizeScope `json:"default_branch,omitempty"`
+}
+
+// SizeScope is a sorted set of large file aggregates within one ref scope.
+type SizeScope struct {
+	Total int64  `json:"total"`
+	Count int    `json:"count"`
+	Items []Item `json:"items"`
 }
 
 func NewSizeExecutor(size int64, fullPath bool) *SizeExecutor {
 	return &SizeExecutor{limit: size, objects: make(map[string]int64), fullPath: fullPath}
+}
+
+// Quiet suppresses interactive rendering and per-blob stderr noise so the
+// caller can consume Report() instead.
+func (e *SizeExecutor) Quiet(quiet bool) *SizeExecutor {
+	e.quiet = quiet
+	return e
+}
+
+// Report returns the structured statistics gathered by the last Run. It is
+// only populated when Quiet(true) was used.
+func (e *SizeExecutor) Report() *SizeReport {
+	return e.report
 }
 
 // BLOB filter
@@ -38,6 +69,14 @@ func (e *SizeExecutor) Match(entry *gitobj.TreeEntry, absPath string) bool {
 		return true
 	}
 	return false
+}
+
+// MatchOID reports whether oid is one of the oversized blobs selected by the
+// last Run. It lets the governance preflight check other refs without
+// re-deriving the size threshold.
+func (e *SizeExecutor) MatchOID(oid string) bool {
+	_, ok := e.objects[oid]
+	return ok
 }
 
 func (e *SizeExecutor) Paths() []string {
@@ -85,12 +124,29 @@ func (e *SizeExecutor) Run(ctx context.Context, repoPath string, extract bool) e
 	}
 	su := newSummer(e.fullPath)
 	psArgs := []string{"rev-list", "--objects", "--all"}
-	if err := su.resolveName(ctx, repoPath, e.objects, psArgs, su.printName); err != nil {
+	printer := su.printName
+	if e.quiet {
+		printer = nil
+	}
+	if err := su.resolveName(ctx, repoPath, e.objects, psArgs, printer); err != nil {
 		fmt.Fprintf(os.Stderr, "hot size: resolve file name error: %v", err)
 		return err
 	}
-	if err := su.drawInteractive(fmt.Sprintf("%s - %s", tr.W("Descending order by total size"), tr.W("All Branches and Tags"))); err != nil {
-		return err
+	if !e.quiet {
+		if err := su.drawInteractive(fmt.Sprintf("%s - %s", tr.W("Descending order by total size"), tr.W("All Branches and Tags"))); err != nil {
+			return err
+		}
+	}
+	if e.quiet {
+		e.report = &SizeReport{
+			RepoPath: repoPath,
+			Limit:    e.limit,
+			AllRefs: SizeScope{
+				Total: su.total,
+				Count: su.count,
+				Items: su.snapshot(),
+			},
+		}
 	}
 	if extract {
 		e.currentCheck(ctx, repoPath, e.objects)
@@ -104,7 +160,12 @@ func (e *SizeExecutor) Run(ctx context.Context, repoPath string, extract bool) e
 		fmt.Fprintf(os.Stderr, "hot size: check repo disk usage error: %v", err)
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s: %s %s: %s\n", tr.W("Repository"), green2(repoPath), tr.W("size"), blue(strengthen.FormatSize(diskSize)))
+	if e.report != nil {
+		e.report.DiskSize = diskSize
+	}
+	if !e.quiet {
+		fmt.Fprintf(os.Stderr, "%s: %s %s: %s\n", tr.W("Repository"), green2(repoPath), tr.W("size"), blue(strengthen.FormatSize(diskSize)))
+	}
 	return nil
 }
 
@@ -115,7 +176,16 @@ func (e *SizeExecutor) currentCheck(ctx context.Context, repoPath string, object
 		fmt.Fprintf(os.Stderr, "hot size: resolve file name error: %v", err)
 		return
 	}
-	if err := su.drawInteractive(fmt.Sprintf("%s - %s", tr.W("Descending order by total size"), tr.W("Default Branch"))); err != nil {
-		return
+	if !e.quiet {
+		if err := su.drawInteractive(fmt.Sprintf("%s - %s", tr.W("Descending order by total size"), tr.W("Default Branch"))); err != nil {
+			return
+		}
+	}
+	if e.report != nil {
+		e.report.DefaultBranch = &SizeScope{
+			Total: su.total,
+			Count: su.count,
+			Items: su.snapshot(),
+		}
 	}
 }

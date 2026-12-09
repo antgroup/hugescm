@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/antgroup/hugescm/cmd/hot/pkg/tr"
@@ -14,9 +15,9 @@ import (
 )
 
 type Item struct {
-	Path  string
-	Total int64
-	Count int
+	Path  string `json:"path"`
+	Total int64  `json:"total"`
+	Count int    `json:"count"`
 }
 
 // Exports support sort
@@ -56,6 +57,16 @@ func (s *summer) add(file string, size int64) {
 		return
 	}
 	s.files[file] = &sizeCounter{sum: size, count: 1}
+}
+
+// snapshot returns the aggregated files sorted from largest to smallest.
+func (s *summer) snapshot() []Item {
+	items := make(Items, 0, len(s.files))
+	for n, i := range s.files {
+		items = append(items, Item{Path: n, Total: i.sum, Count: i.count})
+	}
+	sort.Sort(items)
+	return items
 }
 
 type Printer func(string, string, int64)

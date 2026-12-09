@@ -17,6 +17,11 @@ import (
 type Replayer struct {
 	ctx      context.Context
 	repoPath string
+	// purgeReflog makes cleanup expire all reflogs before gc, so the rewritten
+	// objects are actually reclaimable.
+	purgeReflog bool
+	// scope limits which reference classes are updated.
+	scope RefScope
 	// mu guards entries and commits (see below)
 	mu *sync.Mutex
 	// entries is a mapping of old tree entries to new (rewritten) ones.
@@ -60,6 +65,18 @@ func (r *Replayer) Close() error {
 	return nil
 }
 
+// PurgeReflog makes cleanup expire all reflogs before running gc.
+func (r *Replayer) PurgeReflog(purge bool) *Replayer {
+	r.purgeReflog = purge
+	return r
+}
+
+// SetRefScope limits which reference classes this replayer updates.
+func (r *Replayer) SetRefScope(scope RefScope) *Replayer {
+	r.scope = scope
+	return r
+}
+
 func (r *Replayer) referencesToRewrite() ([]*git.Reference, error) {
 	refs, err := git.ParseReferences(r.ctx, r.repoPath, git.OrderNone)
 	if err != nil {
@@ -67,7 +84,7 @@ func (r *Replayer) referencesToRewrite() ([]*git.Reference, error) {
 	}
 	references := make([]*git.Reference, 0, len(refs))
 	for _, ref := range refs {
-		if ref.Name.IsRemote() {
+		if !r.scope.Includes(ClassifyRef(ref.Name.String())) {
 			continue
 		}
 		references = append(references, ref)

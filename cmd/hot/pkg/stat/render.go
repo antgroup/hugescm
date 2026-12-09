@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,10 @@ func renderSnapshot(s *repoSnapshot) {
 	out.WriteString(sectionCard("References", s.References, width))
 	out.WriteString("\n")
 	out.WriteString(storageCard(s, width))
+	if s.Governance != nil {
+		out.WriteString("\n")
+		out.WriteString(governanceCard(s, width))
+	}
 	if s.LFS != nil {
 		out.WriteString("\n")
 		out.WriteString(lfsCard(s, width))
@@ -279,6 +284,113 @@ func lfsCard(s *repoSnapshot, width int) string {
 	return cardBox(cBorder, width).Render(head + "\n" + line)
 }
 
+func governanceCard(s *repoSnapshot, width int) string {
+	items := governanceItems(s.Governance)
+	if len(items) == 0 {
+		return ""
+	}
+	return sectionCard("Governance", items, width)
+}
+
+func governanceItems(g *GovernanceSummary) []checkItem {
+	if g == nil {
+		return nil
+	}
+	rewritable := 0
+	for _, n := range g.Refs {
+		rewritable += n
+	}
+	items := []checkItem{{
+		Label: "rewritable refs",
+		Value: fmt.Sprintf("%d  %s", rewritable, formatGovernanceRefs(g.Refs)),
+		State: stateOK,
+	}}
+	if len(g.SkippedRemotes) > 0 {
+		items = append(items, checkItem{
+			Label: "refs/remotes",
+			Value: fmt.Sprintf("%d not rewritten", len(g.SkippedRemotes)),
+			State: stateWarn,
+			Hint:  "force-push then fetch --prune",
+		})
+	}
+	if len(g.NonHistoryRefs) > 0 {
+		state := stateInfo
+		if nonHistoryRefsWorthWarning(g) {
+			state = stateWarn
+		}
+		items = append(items, checkItem{
+			Label: "non-history refs",
+			Value: fmt.Sprintf("%d skipped", len(g.NonHistoryRefs)),
+			State: state,
+			Hint:  "outside the default ref scope; use --refs=all-local to include",
+		})
+	}
+	if len(g.ReplaceRefs) > 0 {
+		items = append(items, checkItem{
+			Label: "refs/replace",
+			Value: fmt.Sprintf("%d", len(g.ReplaceRefs)),
+			State: stateError,
+			Hint:  "remove before rewriting; object replacement changes traversal",
+		})
+	}
+	if g.DetachedHead {
+		items = append(items, checkItem{
+			Label: "HEAD",
+			Value: "detached",
+			State: stateWarn,
+			Hint:  "hot does not update a detached HEAD",
+		})
+	}
+	if g.HasReflog {
+		items = append(items, checkItem{
+			Label: "reflog",
+			Value: "present",
+			State: stateInfo,
+			Hint:  "old commits stay recoverable; use --purge-reflog",
+		})
+	}
+	if len(g.KeepPacks) > 0 {
+		items = append(items, checkItem{
+			Label: ".keep packs",
+			Value: fmt.Sprintf("%d", len(g.KeepPacks)),
+			State: stateWarn,
+			Hint:  "prevents physical reclaim",
+		})
+	}
+	if g.Alternates {
+		items = append(items, checkItem{
+			Label: "alternates",
+			Value: "shared object store",
+			State: stateWarn,
+			Hint:  "gc cannot reclaim shared objects",
+		})
+	}
+	if g.Shallow {
+		items = append(items, checkItem{
+			Label: "shallow",
+			Value: "boundary present",
+			State: stateInfo,
+			Hint:  "history beyond the boundary is not local",
+		})
+	}
+	return items
+}
+
+func formatGovernanceRefs(counts map[string]int) string {
+	parts := make([]string, 0, len(counts))
+	for name, n := range counts {
+		if n == 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", name, n))
+	}
+	sort.Strings(parts)
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, " · ")
+}
+
 // cardBox is the shared rounded-border container all cards live inside.
 func cardBox(border color.Color, width int) lipgloss.Style {
 	return lipgloss.NewStyle().
@@ -325,6 +437,17 @@ func healthScore(s *repoSnapshot) (int, string, color.Color) {
 	if s.OversizedCount > 0 {
 		score -= 10
 	}
+	if s.Governance != nil {
+		if len(s.Governance.ReplaceRefs) > 0 {
+			score -= 15
+		}
+		if len(s.Governance.KeepPacks) > 0 {
+			score -= 5
+		}
+		if nonHistoryRefsWorthWarning(s.Governance) {
+			score -= 5
+		}
+	}
 	if score < 0 {
 		score = 0
 	}
@@ -340,6 +463,20 @@ func healthScore(s *repoSnapshot) (int, string, color.Color) {
 	default:
 		return score, "CRITICAL", cErr
 	}
+}
+
+// nonHistoryRefsWorthWarning reports whether non-history refs are numerous
+// enough to be a governance signal. Mirrors usually carry a few refs/pull/*
+// refs; warning on any of them would make every mirror look unhealthy.
+func nonHistoryRefsWorthWarning(g *GovernanceSummary) bool {
+	n := len(g.NonHistoryRefs)
+	if n == 0 {
+		return false
+	}
+	if n > 100 {
+		return true
+	}
+	return g.Total > 0 && float64(n)/float64(g.Total) > 0.10
 }
 
 func healthTags(s *repoSnapshot) []string {
@@ -363,6 +500,17 @@ func healthTags(s *repoSnapshot) []string {
 	}
 	if s.OversizedCount > 0 {
 		tags = append(tags, dot(strconv.Itoa(s.OversizedCount)+" oversize", cWarn))
+	}
+	if s.Governance != nil {
+		if len(s.Governance.ReplaceRefs) > 0 {
+			tags = append(tags, dot("refs/replace", cErr))
+		}
+		if len(s.Governance.KeepPacks) > 0 {
+			tags = append(tags, dot(".keep", cWarn))
+		}
+		if nonHistoryRefsWorthWarning(s.Governance) {
+			tags = append(tags, dot("non-history refs", cWarn))
+		}
 	}
 	return tags
 }
@@ -512,6 +660,16 @@ func plainReport(s *repoSnapshot) string {
 	b.WriteByte('\n')
 	if s.LFS != nil {
 		fmt.Fprintf(&b, "LFS: count=%d size=%s\n", s.LFS.Count, strengthen.FormatSizeU(s.LFS.Size))
+	}
+	if s.Governance != nil {
+		g := s.Governance
+		rewritable := 0
+		for _, n := range g.Refs {
+			rewritable += n
+		}
+		fmt.Fprintf(&b, "Governance: refs=%d (%s) remotes=%d non-history=%d replace=%d reflog=%v keep=%d alternates=%v shallow=%v\n",
+			rewritable, formatGovernanceRefs(g.Refs), len(g.SkippedRemotes), len(g.NonHistoryRefs),
+			len(g.ReplaceRefs), g.HasReflog, len(g.KeepPacks), g.Alternates, g.Shallow)
 	}
 	return b.String()
 }

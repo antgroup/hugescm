@@ -22,6 +22,11 @@ func (r *Replayer) cleanup(prune bool) error {
 			return nil
 		}
 	}
+	if r.purgeReflog {
+		if err := r.expireReflogs(); err != nil {
+			return err
+		}
+	}
 	cmd := command.NewFromOptions(r.ctx,
 		&command.RunOpts{
 			Environ:   os.Environ(),
@@ -40,5 +45,13 @@ func (r *Replayer) cleanup(prune bool) error {
 	}
 	fmt.Fprintf(os.Stderr, "\x1b[38;2;72;198;239m[%d/%d]\x1b[0m %s: \x1b[38;2;32;225;215m%s\x1b[0m %s: \x1b[38;2;72;198;239m%s\x1b[0m\n",
 		r.stepCurrent, r.stepEnd, tr.W("Repository"), r.repoPath, tr.W("size"), strengthen.FormatSize(diskSize))
+	return nil
+}
+
+func (r *Replayer) expireReflogs() error {
+	cmd := command.New(r.ctx, command.NoDir, "git", "--git-dir", r.repoPath, "reflog", "expire", "--expire=now", "--all")
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("run git reflog expire error: %w", err)
+	}
 	return nil
 }

@@ -17,12 +17,15 @@ import (
 )
 
 type Smart struct {
-	Paths    []string `arg:"" name:"path" help:"Path to repositories" default:"." type:"path"`
-	Limit    int64    `short:"L" name:"limit" optional:"" help:"Large file limit size, supported units: KB, MB, GB, K, M, G" default:"20m" type:"size"`
-	Confirm  bool     `short:"Y" name:"confirm" help:"Confirm rewriting local branches and tags"`
-	Prune    bool     `short:"P" name:"prune" help:"Prune repository when commits are rewritten"`
-	FullPath bool     `short:"F" name:"full-path" help:"Show full path"`
-	ALL      bool     `short:"A" name:"all" help:"Remove all large blobs"`
+	Paths        []string `arg:"" name:"path" help:"Path to repositories" default:"." type:"path"`
+	Limit        int64    `short:"L" name:"limit" optional:"" help:"Large file limit size, supported units: KB, MB, GB, K, M, G" default:"20m" type:"size"`
+	Confirm      bool     `short:"Y" name:"confirm" help:"Confirm rewriting local branches and tags"`
+	Prune        bool     `short:"P" name:"prune" help:"Prune repository when commits are rewritten"`
+	FullPath     bool     `short:"F" name:"full-path" help:"Show full path"`
+	ALL          bool     `short:"A" name:"all" help:"Remove all large blobs"`
+	AllowPartial bool     `name:"allow-partial" help:"Continue even when some references cannot be governed"`
+	PurgeReflog  bool     `name:"purge-reflog" help:"Expire all reflogs before pruning (implies --prune)"`
+	Refs         string   `name:"refs" default:"heads,tags" help:"References to rewrite: heads,tags,review,notes,original,transient,stash,other or all-local"`
 }
 
 func (c *Smart) Run(ctx context.Context, g *Globals) error {
@@ -85,6 +88,14 @@ func newMatcher(ctx context.Context, sz *stat.SizeExecutor, matchAll bool) repla
 func (c *Smart) doOnce(ctx context.Context, g *Globals, p string) error {
 	repoPath := git.RevParseRepoPath(ctx, p)
 	trace.DbgPrint("check %s size ...", p)
+	if c.PurgeReflog {
+		c.Prune = true
+	}
+	scope, err := replay.ParseRefScope(c.Refs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		return err
+	}
 	e := stat.NewSizeExecutor(c.Limit, c.FullPath)
 	if err := e.Run(ctx, repoPath, false); err != nil {
 		fmt.Fprintf(os.Stderr, "analyze repo size error: %v\n", err)
@@ -101,15 +112,39 @@ func (c *Smart) doOnce(ctx context.Context, g *Globals, p string) error {
 	if matcher == nil {
 		return nil
 	}
+	rec := replay.Record(matcher)
+	plan, err := replay.Preflight(ctx, repoPath, rec.Target(), scope)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "governance preflight error: %v\n", err)
+		return err
+	}
+	plan.Render(g.Verbose)
+	if plan.HardBlocked() {
+		return fmt.Errorf("%s", tr.W("refs/replace is present; remove it before rewriting history"))
+	}
+	if plan.Blocked() && !c.AllowPartial {
+		return fmt.Errorf("%s", tr.W("some references cannot be governed; rerun with --allow-partial"))
+	}
 	r, err := replay.NewReplayer(ctx, repoPath, 3, g.Verbose)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "new rewriter error: %v\n", err)
 		return err
 	}
 	defer r.Close() // nolint
-	if err := r.Drop(matcher, c.Confirm, c.Prune); err != nil {
+	r.PurgeReflog(c.PurgeReflog)
+	r.SetRefScope(scope)
+	if err := r.Drop(rec, c.Confirm, c.Prune); err != nil {
 		fmt.Fprintf(os.Stderr, "rewrite repo error: %v\n", err)
 		return err
 	}
+	replay.Audit(ctx, &replay.AuditOptions{
+		RepoPath: repoPath,
+		Plan:     plan,
+		Target:   rec.Target(),
+		Blobs:    rec.Blobs(),
+		Paths:    rec.Paths(),
+		Prune:    c.Prune,
+		Limit:    c.Limit,
+	}).Render()
 	return nil
 }

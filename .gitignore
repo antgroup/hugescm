@@ -11,16 +11,21 @@ bin/*
 *.a
 *.tar.gz
 *.zip
-*.gop1
 *.rej
+
+# stray editor/sync artifacts: a tracked filename whose suffix gained a trailing "p1"
+*.gop1
+*.modp1
+*.sump1
+# fuzz corpus entries that arrived as empty <hash>p1 files instead of <hash>
+**/testdata/fuzz/*/*p1
+
 /*.sh
 local/*
 .DS_Store
 utils/viewport/viewport
 /out/
 /.vscode/
-*.modp1
-*.sump1
 .codefuse/crane
 
 /crane

@@ -37,6 +37,8 @@ Git 存储库在长期使用中会积累技术债务：
 | `hot diff` | 显示提交之间、提交与工作树之间的差异 |
 | `hot show` | 显示某次提交引入的变更 |
 | `hot stat` | 查看存储库状态 |
+| `hot doctor` | 交互式查看仓库文件分类与治理状态（TUI/JSON） |
+| `hot audit` | 只读审计治理状态（可达性 / 物理残留 / 剩余大文件） |
 | `hot co` | 克隆存储库（实验性） |
 
 ---
@@ -163,6 +165,95 @@ hot snapshot -m "WIP: 功能开发中"
 hot snapshot -m "Release candidate" --tag v1.0.0-rc1
 ```
 
+### 8. 查看仓库文件分类
+
+`hot doctor` 是只读视图：按 kind（media/archive/data/config/docs/code/binary/model/disk/log）和 origin（vendored/generated/normal）分类历史中的文件，同时展示引用分类和治理状态。分类是文件名启发式（不做内容嗅探），纯文本输出会明确标注这一点。
+
+```shell
+# TTY 下启动交互视图
+hot doctor
+
+# 强制交互视图（stdin/stdout 必须是终端）
+hot doctor --tui
+
+# 纯文本 / JSON
+hot doctor --no-tui
+hot doctor --json
+
+# 只看 >= 50MB 的文件，每类最多 100 个
+hot doctor -L50m --top 100
+
+# -L0 包含所有 blob（大仓库会很慢）
+```
+
+TUI 键位：`↑↓` 移动，`←→` 切换栏，`tab` 切换 all refs / HEAD，`/` 过滤，`space` 选择，`a` 全选，`c` 清空，`d` 查看文件详情，`r` 引用视图，`p` 生成治理计划（只读，不执行删除），`e` 导出计划 JSON，`q` 退出。`p` 和 `e` 按当前选择生效；多选后导出的是整批路径。
+
+分类规则可以在仓库内自定义。查找顺序：工作区 `.hot-doctor.toml` → `<git-dir>/hot-doctor.toml` → `HEAD:.hot-doctor.toml`；按顺序匹配，第一条命中生效，`kind` / `origin` 可只覆盖其中一个。
+
+```toml
+[[rule]]
+glob = "assets/**"
+kind = "model"
+
+[[rule]]
+glob = "vendor/"
+origin = "vendored"
+
+[[rule]]
+glob = "*.log"
+kind = "log"
+```
+
+### 9. 审计治理状态
+
+`hot audit` 不需要重写，直接按当前仓库状态检查：
+
+```shell
+# 引用 / reflog / 剩余大文件
+hot audit
+
+# 检查某个路径是否仍可从任何引用恢复
+hot audit --path big.bin
+hot audit --path assets/demo.mp4 --path dist/app.tar
+
+# 通配符检查
+hot audit --pattern "*.env" --pattern "vendor/*"
+
+# 检查指定 blob 是否仍在对象库中
+hot audit --blob <oid> --blob <oid>
+
+# 同时扫描剩余大文件
+hot audit --limit 50m
+
+# 机器可读输出
+hot audit --pattern "*.env" --json
+
+# CI / 巡检：status 为 incomplete 或 error 时以非零码退出
+hot audit --pattern "*.env" --strict
+```
+
+输出与重写命令结束时相同：L1 检查 refs + reflog 可达性，L2 在提供 `--blob` 时检查物理残留，`--limit` 重扫剩余大文件。审计还会报告 LFS 对象和 `.gitmodules`：它们不在 L1/L2 范围内，需要单独治理。`--json` 输出稳定字段：
+
+- `checked_l1` / `checked_l2`
+- `reachable` / `reflog_only` / `physical_residue`
+- `ref_counts` / `skipped_remotes`
+- `lfs_count` / `lfs_bytes`（`.git/lfs/objects`）
+- `submodules`（HEAD 中是否存在 `.gitmodules`）
+- `external_error`（LFS 扫描失败时）
+- `status`：`complete` / `incomplete` / `no_target` / `error`
+- `conclusion`
+
+LFS 示例：
+
+```json
+{
+  "lfs_count": 3,
+  "lfs_bytes": 1048576,
+  "submodules": true,
+  "status": "incomplete"
+}
+```
+
 ---
 
 ## 高级用法
@@ -205,6 +296,41 @@ hot stat
 # 显示详细信息
 hot stat --verbose
 ```
+
+---
+
+## 引用范围（--refs）
+
+`remove` / `smart` / `graft` / `unbranch` 默认只重写分支和标签：
+
+```shell
+hot remove big.bin --refs=heads,tags
+```
+
+可以按 class 逗号组合：
+
+```shell
+# 分支 + 标签 + 评审引用（refs/pull、merge-requests、changes）
+hot remove big.bin --refs=heads,tags,review
+
+# 只处理分支和评审引用
+hot remove big.bin --refs=heads,pull
+
+# 分支 + 注释 + 备份引用
+hot remove big.bin --refs=heads,notes,original
+```
+
+可用 class：`heads`、`tags`、`review`（别名 `pull` / `merge-requests` / `changes`）、`notes`、`original`、`transient`（别名 `bisect` / `rewritten` / `worktree`）、`stash`、`other`。
+
+需要覆盖旧行为（所有非 remote 引用）时显式开启：
+
+```shell
+hot remove big.bin --refs=all-local
+```
+
+`refs/remotes` 和 `refs/replace` 不会被重写；在 `--refs` 里显式写它们会报错。
+
+重写前会检查 scope 外的引用是否仍可达目标文件并列为 blocker。镜像仓库的 `refs/pull/*` 可能有成百上千个，因此逐个归因最多检查 32 个不同 tip（相同 tip 只走一次），其余合并为一条 `N more ... still reach ...` 摘要；这不影响阻断判断，只影响列出的引用明细。
 
 ---
 

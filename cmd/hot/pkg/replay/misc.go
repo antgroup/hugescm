@@ -35,6 +35,12 @@ func (e *equaler) Match(entry *gitobj.TreeEntry, absPath string) bool {
 	return false
 }
 
+// MatchPath reports whether absPath is one of the exact paths this matcher
+// removes. The entry is ignored, so governance scans can feed plain paths.
+func (e *equaler) MatchPath(absPath string) bool {
+	return e.Match(nil, absPath)
+}
+
 var (
 	caseInsensitive = func() bool {
 		return runtime.GOOS == "windows" || runtime.GOOS == "darwin"
@@ -93,4 +99,11 @@ func (m *matcher) Match(entry *gitobj.TreeEntry, absPath string) bool {
 		}
 	}
 	return false
+}
+
+// MatchPath reports whether absPath is covered by the configured prefixes or
+// wildcards. The tree entry is ignored, so governance scans can feed plain
+// paths from rev-list.
+func (m *matcher) MatchPath(absPath string) bool {
+	return m.Match(nil, absPath)
 }

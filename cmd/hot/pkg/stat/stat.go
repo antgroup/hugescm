@@ -24,8 +24,25 @@ var (
 )
 
 type StatOptions struct {
-	RepoPath string
-	Limit    int64
+	RepoPath   string
+	Limit      int64
+	Governance *GovernanceSummary
+}
+
+// GovernanceSummary is the command layer's dependency-free view of the
+// repository's rewrite/governance state. It lives here so the stat package
+// does not need to import replay.
+type GovernanceSummary struct {
+	Refs           map[string]int
+	Total          int
+	SkippedRemotes []string
+	NonHistoryRefs []string
+	ReplaceRefs    []string
+	DetachedHead   bool
+	HasReflog      bool
+	KeepPacks      []string
+	Alternates     bool
+	Shallow        bool
 }
 
 type Values map[string]string
@@ -61,6 +78,7 @@ type repoSnapshot struct {
 	References []checkItem
 	Storage    storageSummary
 	LFS        *lfsSummary
+	Governance *GovernanceSummary
 
 	// scoring inputs
 	Sparse         bool
@@ -201,7 +219,7 @@ func parseShallowCommit(repoPath string) string {
 
 // Stat collects everything we know about the repository and pretty-prints it.
 func Stat(ctx context.Context, o *StatOptions) error {
-	snap := &repoSnapshot{RepoPath: o.RepoPath}
+	snap := &repoSnapshot{RepoPath: o.RepoPath, Governance: o.Governance}
 	if version, err := git.VersionDetect(); err == nil {
 		snap.GitVersion = version.String()
 	}

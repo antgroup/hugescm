@@ -182,12 +182,22 @@ func (p *Pattern) matchPaths(segs []string, patIdx, segIdx int) bool {
 		// Check if this pattern segment contains embedded "**" (e.g., "foo**bar").
 		// In this case, "**" can match across segments (including "/").
 		if hasEmbeddedDoubleStar(seg) {
+			// Join the remaining path once: every candidate end is a prefix of
+			// the same text, so the attempts below share one allocation.
+			text := strings.Join(segs[segIdx:], "/")
 			if patIdx+1 == len(p.segments) {
-				return matchSegmentWithDoubleStar(seg, segs, segIdx)
+				return matchSegmentWithDoubleStar(seg, text)
 			}
-			// Match a path prefix, then require the rest of the pattern.
+			// The embedded segment must stop on a segment boundary because the
+			// next pattern segment is separated by a literal '/'.  Try every
+			// boundary, then require the rest of the pattern to match.
+			prefixLen := 0
 			for end := segIdx + 1; end <= len(segs); end++ {
-				if matchSegmentWithDoubleStar(seg, segs[:end], segIdx) &&
+				if end > segIdx+1 {
+					prefixLen++ // the '/' that joins the two segments
+				}
+				prefixLen += len(segs[end-1])
+				if matchSegmentWithDoubleStar(seg, text[:prefixLen]) &&
 					p.matchPaths(segs, patIdx+1, end) {
 					return true
 				}
@@ -413,22 +423,11 @@ func isGlobSpecial(c byte) bool {
 	return c == '*' || c == '?' || c == '[' || c == '\\'
 }
 
-// matchSegmentWithDoubleStar matches a pattern containing "**" against
-// one or more path segments. The "**" can match across segment boundaries
-// (including "/"). This is used for patterns like "foo**bar" where **
-// is embedded within a segment.
-func matchSegmentWithDoubleStar(pattern string, segs []string, segIdx int) bool {
-	// Join remaining segments with "/" to form the text to match against.
-	var text string
-	if segIdx < len(segs) {
-		text = strings.Join(segs[segIdx:], "/")
-	}
-	return matchSegmentWithDoubleStarInternal(pattern, text)
-}
-
-// matchSegmentWithDoubleStarInternal matches pattern against text where "**"
-// in the pattern can match any sequence of characters including "/".
-func matchSegmentWithDoubleStarInternal(pattern, text string) bool {
+// matchSegmentWithDoubleStar matches a pattern containing "**" against text,
+// which is one or more path segments joined with "/". The "**" can match
+// across segment boundaries (including "/"). This is used for patterns like
+// "foo**bar" where ** is embedded within a segment.
+func matchSegmentWithDoubleStar(pattern, text string) bool {
 	p := pattern
 	t := text
 
@@ -444,7 +443,7 @@ func matchSegmentWithDoubleStarInternal(pattern, text string) bool {
 			}
 			// Try matching from each position in text.
 			for i := 0; i <= len(t); i++ {
-				if matchSegmentWithDoubleStarInternal(p, t[i:]) {
+				if matchSegmentWithDoubleStar(p, t[i:]) {
 					return true
 				}
 			}
@@ -493,7 +492,7 @@ func matchSegmentWithDoubleStarInternal(pattern, text string) bool {
 					}
 					// Check that the match doesn't cross "/" boundary
 					if !strings.Contains(t[:idx], "/") {
-						if matchSegmentWithDoubleStarInternal(p, t[idx:]) {
+						if matchSegmentWithDoubleStar(p, t[idx:]) {
 							return true
 						}
 					}
@@ -502,7 +501,7 @@ func matchSegmentWithDoubleStarInternal(pattern, text string) bool {
 			}
 			// Try each position, but don't cross "/" boundary.
 			for len(t) > 0 {
-				if matchSegmentWithDoubleStarInternal(p, t) {
+				if matchSegmentWithDoubleStar(p, t) {
 					return true
 				}
 				if t[0] == '/' {

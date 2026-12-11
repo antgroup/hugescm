@@ -11,8 +11,8 @@
 //   - ?       matches any single character within a segment
 //   - [..]    character class (literal, range a-z, POSIX class [:name:],
 //     negation ^ or !)
-//   - **      matches zero or more path segments (must appear as a
-//     standalone segment between '/' separators or at the ends)
+//   - **      matches zero or more path segments when standalone;
+//     embedded ** can also span path separators
 //   - \x      escape: treat the next character as a literal
 package pathmatch
 
@@ -42,10 +42,9 @@ type Pattern struct {
 
 // New parses pattern and returns a ready-to-use *Pattern.
 //
-// The pattern is split on '/' into segments.  Segments equal to "**" are
-// recognised as double-star (zero-or-more directory levels).  All other
-// segments are treated as segment-level glob patterns and matched by
-// matchSegment.
+// The pattern is split on '/' into segments.  Segments equal to "**" match
+// zero or more directory levels, while embedded "**" can span path boundaries.
+// Other segments are treated as ordinary segment-level glob patterns.
 func New(pattern string, opts ...Option) *Pattern {
 	p := &Pattern{}
 	for _, o := range opts {
@@ -183,9 +182,15 @@ func (p *Pattern) matchPaths(segs []string, patIdx, segIdx int) bool {
 		// Check if this pattern segment contains embedded "**" (e.g., "foo**bar").
 		// In this case, "**" can match across segments (including "/").
 		if hasEmbeddedDoubleStar(seg) {
-			// Try to match the pattern with cross-segment semantics.
-			if matchSegmentWithDoubleStar(seg, segs, segIdx) {
-				return true
+			if patIdx+1 == len(p.segments) {
+				return matchSegmentWithDoubleStar(seg, segs, segIdx)
+			}
+			// Match a path prefix, then require the rest of the pattern.
+			for end := segIdx + 1; end <= len(segs); end++ {
+				if matchSegmentWithDoubleStar(seg, segs[:end], segIdx) &&
+					p.matchPaths(segs, patIdx+1, end) {
+					return true
+				}
 			}
 			return false
 		}

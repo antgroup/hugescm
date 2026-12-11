@@ -379,7 +379,7 @@ func TestPreflightBlockerAttributionCap(t *testing.T) {
 	c1 := writeCommit(t, odb, tree, nil, "initial\n")
 	updateRef(t, repo, "refs/heads/main", c1)
 	const refs = maxAttributedRefs + 8
-	for i := 0; i < refs; i++ {
+	for i := range refs {
 		c := writeCommit(t, odb, tree, [][]byte{c1}, fmt.Sprintf("review %d\n", i))
 		updateRef(t, repo, fmt.Sprintf("refs/pull/%d/head", i+1), c)
 	}

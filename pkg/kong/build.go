@@ -33,7 +33,7 @@ func build(k *Kong, ast any) (app *Application, err error) {
 	if len(node.Positional) > 0 && len(node.Children) > 0 {
 		return nil, fmt.Errorf("can't mix positional arguments and branching arguments on %T", ast)
 	}
-	if provider, ok := v.Interface().(HelpProvider); ok {
+	if provider, ok := reflect.TypeAssert[HelpProvider](v); ok {
 		node.Detail = provider.Help()
 	}
 	app.Node = node
@@ -270,7 +270,7 @@ func buildChild(k *Kong, node *Node, typ NodeType, v reflect.Value, ft reflect.S
 	child.Group = buildGroupForKey(k, tag.Group)
 	child.Aliases = tag.Aliases
 
-	if provider, ok := fv.Addr().Interface().(HelpProvider); ok {
+	if provider, ok := reflect.TypeAssert[HelpProvider](fv.Addr()); ok {
 		child.Detail = provider.Help()
 	}
 

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -81,12 +82,7 @@ var nonHistoryClasses = []RefClass{
 }
 
 func isNonHistory(c RefClass) bool {
-	for _, x := range nonHistoryClasses {
-		if x == c {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(nonHistoryClasses, c)
 }
 
 // RefRecord is one reference read before the rewrite.

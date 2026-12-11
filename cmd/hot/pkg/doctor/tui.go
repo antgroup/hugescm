@@ -581,10 +581,7 @@ func (m *tuiModel) renderBody() string {
 	if leftW < 20 {
 		leftW = 20
 	}
-	rightW := m.width - leftW - 3
-	if rightW < 10 {
-		rightW = 10
-	}
+	rightW := max(m.width-leftW-3, 10)
 	left := m.renderKinds(leftW, m.bodyRows())
 	right := m.renderRight(rightW, m.bodyRows())
 	return joinColumns(left, right, leftW, m.bodyRows())
@@ -655,10 +652,7 @@ func (m *tuiModel) renderFiles(width, rows int) []string {
 	}
 	out := []string{m.paneTitle(title, m.focus == 1, width)}
 	selW, sizeW, originW := 2, 9, 9
-	pathW := width - selW - 1 - sizeW - 2 - originW - 1 - 5 - 1
-	if pathW < 8 {
-		pathW = 8
-	}
+	pathW := max(width-selW-1-sizeW-2-originW-1-5-1, 8)
 	header := fit("", selW) + " " + fitRight(tr.W("size"), sizeW) + "  " +
 		fit(tr.W("Path"), pathW) + " " + fit(tr.W("origin"), originW) + " " + fitRight(tr.W("count"), 5)
 	out = append(out, tuiDim.Render(fit(header, width)))
@@ -667,10 +661,7 @@ func (m *tuiModel) renderFiles(width, rows int) []string {
 		out = append(out, tuiDim.Render(fit(tr.W("no files"), width)))
 		return padLines(out, rows)
 	}
-	end := m.offset + rows - 2
-	if end > len(files) {
-		end = len(files)
-	}
+	end := min(m.offset+rows-2, len(files))
 	for i := m.offset; i < end; i++ {
 		f := files[i]
 		marker := "  "
@@ -750,20 +741,14 @@ func (m *tuiModel) renderRefs(width, rows int) []string {
 		out = append(out, tuiDim.Render(fit(tr.W("no references"), width)))
 		return padLines(out, rows)
 	}
-	visible := rows - 2
-	if visible < 1 {
-		visible = 1
-	}
+	visible := max(rows-2, 1)
 	if m.refCursor < m.refOffset {
 		m.refOffset = m.refCursor
 	}
 	if m.refCursor >= m.refOffset+visible {
 		m.refOffset = m.refCursor - visible + 1
 	}
-	end := m.refOffset + visible
-	if end > len(refs) {
-		end = len(refs)
-	}
+	end := min(m.refOffset+visible, len(refs))
 	for i := m.refOffset; i < end; i++ {
 		r := refs[i]
 		classPlain := fit(tr.W(r.Class), 9)
@@ -868,7 +853,7 @@ func (m *tuiModel) renderFooter() string {
 
 func joinColumns(left, right []string, leftW, rows int) string {
 	lines := make([]string, 0, rows)
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		l := ""
 		if i < len(left) {
 			l = left[i]

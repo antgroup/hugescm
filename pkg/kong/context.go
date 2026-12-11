@@ -498,7 +498,7 @@ type PassthroughProvider interface {
 }
 
 func (c *Context) endPassthroughParsing(n *Node) {
-	if p, ok := n.Target.Addr().Interface().(PassthroughProvider); ok {
+	if p, ok := reflect.TypeAssert[PassthroughProvider](n.Target.Addr()); ok {
 		c.scan.Pop() // pop --
 		args := []string{}
 		for {
@@ -709,7 +709,7 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 			}
 			// FIXME: Please note that kong's passthrough mechanism has some quirks, for example,
 			// if the user runs ls -la a -v b, if -v is a bool type, b will not be saved to the passthrough variable.
-			if p, ok := node.Target.Addr().Interface().(PassthroughProvider); ok {
+			if p, ok := reflect.TypeAssert[PassthroughProvider](node.Target.Addr()); ok {
 				p.Passthrough([]string{token.String()})
 				return
 			}
@@ -755,7 +755,7 @@ type IgnoreDefault interface {
 // otherwise we'd only ever display the help for the default command.
 func (c *Context) maybeSelectDefault(flags []*Flag, node *Node) error {
 	for _, flag := range flags {
-		if _, ok := flag.Target.Interface().(IgnoreDefault); ok && flag.Set {
+		if _, ok := reflect.TypeAssert[IgnoreDefault](flag.Target); ok && flag.Set {
 			return nil
 		}
 	}
@@ -1364,10 +1364,10 @@ func isValidatable(v reflect.Value) extendedValidatable {
 	if !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Slice || v.Kind() == reflect.Map) && v.IsNil() {
 		return nil
 	}
-	if validate, ok := v.Interface().(validatable); ok {
+	if validate, ok := reflect.TypeAssert[validatable](v); ok {
 		return validatableFunc(validate.Validate)
 	}
-	if validate, ok := v.Interface().(extendedValidatable); ok {
+	if validate, ok := reflect.TypeAssert[extendedValidatable](v); ok {
 		return validate
 	}
 	if v.CanAddr() {

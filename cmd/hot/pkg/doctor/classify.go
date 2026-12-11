@@ -164,12 +164,12 @@ func classifyKind(p string) string {
 
 func classifyOrigin(p string) string {
 	lower := strings.ToLower(p)
-	for _, seg := range strings.Split(lower, "/") {
+	for seg := range strings.SplitSeq(lower, "/") {
 		if vendoredSegments[seg] {
 			return OriginVendored
 		}
 	}
-	for _, seg := range strings.Split(lower, "/") {
+	for seg := range strings.SplitSeq(lower, "/") {
 		if generatedSegments[seg] || strings.HasPrefix(seg, "cmake-build-") || strings.HasPrefix(seg, "bazel-") {
 			return OriginGenerated
 		}

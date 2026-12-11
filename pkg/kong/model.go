@@ -156,7 +156,7 @@ func (n *Node) Depth() int {
 }
 
 func (n *Node) customSummary() string {
-	if provider, ok := n.Target.Addr().Interface().(SummaryProvider); ok {
+	if provider, ok := reflect.TypeAssert[SummaryProvider](n.Target.Addr()); ok {
 		return provider.Summary()
 	}
 	return ""
@@ -192,7 +192,7 @@ func (n *Node) Summary() string {
 		allFlags = append(allFlags, n.Parent.Flags...)
 	}
 	for _, flag := range allFlags {
-		if _, ok := flag.Target.Interface().(helpFlag); ok {
+		if _, ok := reflect.TypeAssert[helpFlag](flag.Target); ok {
 			continue
 		}
 		if !flag.Required {

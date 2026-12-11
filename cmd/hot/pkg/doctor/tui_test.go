@@ -132,7 +132,7 @@ func TestTUIPlanView(t *testing.T) {
 	if !strings.Contains(view, "hot remove 'assets/demo.mp4' --prune") {
 		t.Fatalf("plan view missing command:\n%s", view)
 	}
-	for _, line := range strings.Split(view, "\n") {
+	for line := range strings.SplitSeq(view, "\n") {
 		if strings.Contains(line, "命令") && strings.Contains(line, "hot remove") {
 			t.Fatalf("command title and command share a line:\n%s", view)
 		}

@@ -79,7 +79,7 @@ OUT:
 	if refname[0] == '.' {
 		return -1
 	}
-	if bytes.HasSuffix(refname, []byte(".lock")) {
+	if bytes.HasSuffix(refname[:i], []byte(".lock")) {
 		return -1
 	}
 	return i

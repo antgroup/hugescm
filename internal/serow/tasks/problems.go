@@ -546,9 +546,9 @@ func (s *ProblemScanner) emit(m ProblemMatcher, caps []patternCapture, fallbackL
 	lineRaw := ""
 	colRaw := ""
 	messageRaw := ""
-	for _, cap := range caps {
-		pat := cap.pattern
-		sub := cap.sub
+	for _, cp := range caps {
+		pat := cp.pattern
+		sub := cp.sub
 		if v := groupValue(pat.file, pat.re, sub); v != "" {
 			fileRaw = v
 		}
@@ -689,19 +689,21 @@ func stripANSI(line string) string {
 				state = stNone
 			}
 		case stString:
-			if c == 0x07 {
+			switch c {
+			case 0x07:
 				state = stNone
-			} else if c == 0x1b {
+			case 0x1b:
 				state = stStringEsc
 			}
 		case stStringEsc:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				state = stNone
-			} else if c == '[' {
+			case '[':
 				state = stCSI
-			} else if c == ']' {
+			case ']':
 				state = stString
-			} else {
+			default:
 				state = stString
 			}
 		case stCharset:

@@ -86,8 +86,8 @@ func (pr *Parser) stashPartial(partial []byte) {
 func (pr *Parser) advancePartialUTF8(p Perform, bytes []byte) int {
 	oldBytes := pr.partialUTF8Len
 	toCopy := len(bytes)
-	if max := len(pr.partialUTF8) - oldBytes; toCopy > max {
-		toCopy = max
+	if room := len(pr.partialUTF8) - oldBytes; toCopy > room {
+		toCopy = room
 	}
 	copy(pr.partialUTF8[oldBytes:oldBytes+toCopy], bytes[:toCopy])
 	pr.partialUTF8Len += toCopy

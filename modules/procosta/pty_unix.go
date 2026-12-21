@@ -58,12 +58,12 @@ func startIn(c Command, cg *cgroup) (*terminal, error) {
 	}
 	// non-blocking mode makes os.File use the poller, so Close and deadlines can interrupt I/O
 	if err := unix.SetNonblock(fd, true); err != nil {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return nil, &StartError{Stage: StageTerminal, Err: err}
 	}
 	master := os.NewFile(uintptr(fd), "/dev/ptmx")
 	fail := func(stage StartStage, path string, err error) (*terminal, error) {
-		master.Close()
+		_ = master.Close()
 		return nil, &StartError{Stage: stage, Path: path, Err: err}
 	}
 	if err := master.SetDeadline(time.Time{}); err != nil {
@@ -75,7 +75,7 @@ func startIn(c Command, cg *cgroup) (*terminal, error) {
 		return fail(StageTerminal, name, err)
 	}
 	slave := os.NewFile(uintptr(sfd), name)
-	defer slave.Close()
+	defer slave.Close() //nolint:errcheck // best-effort close
 	if err := setWinsize(sfd, c.Size); err != nil {
 		return fail(StageTerminal, name, err)
 	}
@@ -152,12 +152,12 @@ func (t *terminal) readAvailable(p []byte) (n int, err error) {
 		}
 		for {
 			n, err = unix.Read(int(fd), p)
-			if err != unix.EINTR {
+			if !errors.Is(err, unix.EINTR) {
 				break
 			}
 		}
 		switch {
-		case err == unix.EAGAIN:
+		case errors.Is(err, unix.EAGAIN):
 			n, err = 0, nil
 		case err != nil:
 			n = 0
@@ -181,7 +181,7 @@ func readError(err error) error {
 }
 
 func (t *terminal) resize(s Size) error {
-	return t.control(func(fd int) error { return setWinsize(int(fd), s) })
+	return t.control(func(fd int) error { return setWinsize(fd, s) })
 }
 
 // Size returns the current terminal size, including pixels.

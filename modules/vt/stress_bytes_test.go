@@ -194,7 +194,7 @@ func TestStressCorpusMutations(t *testing.T) {
 		}
 		// mutation: flip a few bytes to structural values
 		for range 8 {
-			mut[rng.pick(len(mut))] = byte("\x1b\x07\x08\x00\xff\x9c\x00"[rng.pick(7)])
+			mut[rng.pick(len(mut))] = "\x1b\x07\x08\x00\xff\x9c\x00"[rng.pick(7)]
 		}
 
 		chunked := newFuzzSurface(t, stressCols, stressRows, stressScrollcap)

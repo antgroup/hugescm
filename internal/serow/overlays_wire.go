@@ -296,7 +296,8 @@ func (a *App) refCreateDialog(tk theme, sz metrics) {
 	if r.open == nil || r.kind == "" {
 		return
 	}
-	title, hint, placeholder, commit := "Create branch", "", "Branch name…", "Create branch"
+	title, placeholder, commit := "Create branch", "Branch name…", "Create branch"
+	var hint string
 	if r.kind == "tag" {
 		title, placeholder, commit = "Create tag", "Tag name…", "Create tag"
 		hint = i18n.Sprintf("Create a tag at %s.", r.label)

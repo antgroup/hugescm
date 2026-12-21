@@ -195,10 +195,10 @@ type DND72Chunking struct {
 // Apply returns the effective metadata for one received frame.
 func (c *DND72Chunking) Apply(m DND72Metadata) DND72Metadata {
 	if c.active {
-		copy := c.meta
-		copy.More = m.More
+		merged := c.meta
+		merged.More = m.More
 		c.active = m.More
-		return copy
+		return merged
 	}
 	if m.More {
 		c.active = true

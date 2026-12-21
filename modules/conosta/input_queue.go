@@ -115,7 +115,7 @@ func (q *inputQueue) flush() {
 }
 
 // flushAllButKeys drops focus/mouse/size records while keeping key events (SetActiveScreenBuffer).
-func (q *inputQueue) flushAllButKeys() {
+func (q *inputQueue) flushAllButKeys() { //nolint:unused // used by windows-only console paths
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.buf.FlushAllButKeys()
@@ -143,7 +143,7 @@ func (q *inputQueue) push(events []vtinput.Event) {
 }
 
 // prepend inserts client-authored events at the head, order preserved (WriteConsoleInput without Append).
-func (q *inputQueue) prepend(events []vtinput.Event) {
+func (q *inputQueue) prepend(events []vtinput.Event) { //nolint:unused // used by windows-only console paths
 	if len(events) == 0 {
 		return
 	}

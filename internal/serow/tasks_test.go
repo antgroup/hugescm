@@ -100,7 +100,7 @@ func TestTaskMenuRunsTaskInPanel(t *testing.T) {
 	if app.taskSpec != nil || app.taskTab != nil {
 		t.Errorf("panel task leaked task-window identity: spec=%v tab=%v", app.taskSpec, app.taskTab)
 	}
-	runs := app.Host.taskRunsSnapshot()
+	runs := app.taskRunsSnapshot()
 	if len(runs) != 1 || runs[0].label != "hello" || runs[0].root != dir || runs[0].app != app || runs[0].pane != leaf {
 		t.Fatalf("task runs = %+v", runs)
 	}
@@ -147,8 +147,8 @@ func TestTaskMenuRunsTaskInPanel(t *testing.T) {
 		t.Fatalf("terminate task: %v", err)
 	}
 	pump(tr, 4)
-	if len(app.Host.taskRunsSnapshot()) != 0 {
-		t.Errorf("registry still has the terminated task: %+v", app.Host.taskRunsSnapshot())
+	if len(app.taskRunsSnapshot()) != 0 {
+		t.Errorf("registry still has the terminated task: %+v", app.taskRunsSnapshot())
 	}
 	if leaves := termLeaves(app.termRoot); len(leaves) != 1 || leaves[0] == leaf {
 		t.Errorf("terminated task pane remained: %d leaves", len(leaves))
@@ -188,7 +188,7 @@ func TestTaskFallsBackToWindow(t *testing.T) {
 	if opts := w.windowOptions(); opts.Title != "Task: fallback — Serow" {
 		t.Errorf("task window title = %q", opts.Title)
 	}
-	runs := app.Host.taskRunsSnapshot()
+	runs := app.taskRunsSnapshot()
 	if len(runs) != 1 || runs[0].label != "fallback" || runs[0].root != dir || runs[0].app != w || runs[0].pane != w.taskLeaf() {
 		t.Fatalf("task runs = %+v", runs)
 	}
@@ -196,8 +196,8 @@ func TestTaskFallsBackToWindow(t *testing.T) {
 		t.Error("fresh task window is not running")
 	}
 	w.taskTerminate()
-	if len(app.Host.taskRunsSnapshot()) != 0 {
-		t.Errorf("terminated task window stayed registered: %+v", app.Host.taskRunsSnapshot())
+	if len(app.taskRunsSnapshot()) != 0 {
+		t.Errorf("terminated task window stayed registered: %+v", app.taskRunsSnapshot())
 	}
 	if w.taskSpec != nil || w.taskTab != nil {
 		t.Errorf("terminated task kept identity: spec=%v tab=%v", w.taskSpec, w.taskTab)
@@ -217,7 +217,7 @@ func TestTaskWindowRunsCommand(t *testing.T) {
 	}
 	dir := t.TempDir()
 	spec := &tasks.Spec{Label: "say", Type: "process", Command: sh, Args: []string{"-c", "printf task-ok\n"}, Dir: dir}
-	w, err := app.Host.newWindowState(bootPlan{form: surfaceTerminal, path: dir, task: spec, newWindow: true})
+	w, err := app.newWindowState(bootPlan{form: surfaceTerminal, path: dir, task: spec, newWindow: true})
 	if err != nil {
 		t.Fatalf("task window state: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestTaskWindowRunsCommand(t *testing.T) {
 		}
 		w.termTabs = nil
 	})
-	app.Host.addTaskRun(spec.Label, dir, w, w.taskLeaf())
+	app.addTaskRun(spec.Label, dir, w, w.taskLeaf())
 	tr := ui.NewTester(w.view, float32(820), float32(600))
 	pump(tr, 8)
 	p := w.taskLeaf()

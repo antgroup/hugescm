@@ -9,14 +9,6 @@ import (
 	"github.com/antgroup/hugescm/modules/vt"
 )
 
-func feedOSCs(s *oscScanner, data string) []string {
-	var out []string
-	s.feed([]byte(data), func(body []byte) {
-		out = append(out, string(body))
-	})
-	return out
-}
-
 // TestOSCScannerChunksAndSkippedStrings pins stream extraction across
 // chunk boundaries, BEL/ST terminators, and skipping CSI/DCS strings.
 func TestOSCScannerChunksAndSkippedStrings(t *testing.T) {
@@ -67,51 +59,51 @@ func TestShellTracker133Lifecycle(t *testing.T) {
 	}
 	s.setCwd("/tmp")
 	feed("\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C;cmdline_url=echo%20hi\x07")
-	cap := s.snapshot()
-	if !cap.Running || cap.CurrentCommand == nil || cap.CurrentCommand.Line != "echo hi" {
-		t.Fatalf("in-flight command = %+v running=%v", cap.CurrentCommand, cap.Running)
+	snap := s.snapshot()
+	if !snap.Running || snap.CurrentCommand == nil || snap.CurrentCommand.Line != "echo hi" {
+		t.Fatalf("in-flight command = %+v running=%v", snap.CurrentCommand, snap.Running)
 	}
-	if cap.CurrentCommand.Trusted {
+	if snap.CurrentCommand.Trusted {
 		t.Error("133 command line was marked trusted")
 	}
 	feed("\x1b]133;D;0\x07")
 	feed("\x1b]133;A\x07\x1b]133;C;cmdline='false'\x07\x1b]133;D;3\x07")
-	cap = s.snapshot()
-	if !cap.FinalTerm || cap.VSCode {
-		t.Errorf("protocol flags = %+v", cap)
+	snap = s.snapshot()
+	if !snap.FinalTerm || snap.VSCode {
+		t.Errorf("protocol flags = %+v", snap)
 	}
-	if len(cap.RecentCommands) != 2 {
-		t.Fatalf("commands = %+v, want 2", cap.RecentCommands)
+	if len(snap.RecentCommands) != 2 {
+		t.Fatalf("commands = %+v, want 2", snap.RecentCommands)
 	}
-	first, second := cap.RecentCommands[0], cap.RecentCommands[1]
+	first, second := snap.RecentCommands[0], snap.RecentCommands[1]
 	if first.Line != "echo hi" || first.Cwd != "/tmp" || !first.HasExit || first.ExitCode != 0 {
 		t.Errorf("first command = %+v", first)
 	}
 	if second.Line != "false" || !second.HasExit || second.ExitCode != 3 {
 		t.Errorf("second command = %+v", second)
 	}
-	if !cap.HasExit || cap.LastExit != 3 || cap.Running {
-		t.Errorf("exit state = %+v running=%v", cap, cap.Running)
+	if !snap.HasExit || snap.LastExit != 3 || snap.Running {
+		t.Errorf("exit state = %+v running=%v", snap, snap.Running)
 	}
-	if last, ok := cap.LastCommand(); !ok || last.Line != "false" {
+	if last, ok := snap.LastCommand(); !ok || last.Line != "false" {
 		t.Errorf("LastCommand = %+v / %v", last, ok)
 	}
-	if len(cap.RecentDirs) != 1 || cap.RecentDirs[0] != "/tmp" {
-		t.Errorf("dirs = %v", cap.RecentDirs)
+	if len(snap.RecentDirs) != 1 || snap.RecentDirs[0] != "/tmp" {
+		t.Errorf("dirs = %v", snap.RecentDirs)
 	}
 
 	// A new prompt without D drops the in-flight command rather than
 	// leaving Running stuck.
 	feed("\x1b]133;C;cmdline=abandoned\x07\x1b]133;A\x07")
-	cap = s.snapshot()
-	if cap.Running || cap.CurrentCommand != nil || len(cap.RecentCommands) != 2 {
-		t.Errorf("interrupted command state = %+v", cap)
+	snap = s.snapshot()
+	if snap.Running || snap.CurrentCommand != nil || len(snap.RecentCommands) != 2 {
+		t.Errorf("interrupted command state = %+v", snap)
 	}
 
 	// An exit-less D is not a new exit code or a command record.
 	feed("\x1b]133;D\x07")
-	if cap = s.snapshot(); len(cap.RecentCommands) != 2 || cap.LastExit != 3 {
-		t.Errorf("exit-less D changed state: %+v", cap)
+	if snap = s.snapshot(); len(snap.RecentCommands) != 2 || snap.LastExit != 3 {
+		t.Errorf("exit-less D changed state: %+v", snap)
 	}
 }
 
@@ -126,21 +118,21 @@ func TestShellTracker633Nonce(t *testing.T) {
 	feed("\x1b]633;E;echo\\x20hi;wrong\x07\x1b]633;C\x07\x1b]633;D;0\x07")
 	feed("\x1b]633;A\x07\x1b]633;B\x07\x1b]633;E;git\\x20status\\x3b\\x20-s;s3cr3t\x07\x1b]633;C\x07\x1b]633;D;2\x07")
 	feed("\x1b]633;P;Cwd=/home/work;s3cr3t\x07")
-	cap := s.snapshot()
-	if !cap.VSCode || cap.FinalTerm {
-		t.Errorf("protocol flags = %+v", cap)
+	snap := s.snapshot()
+	if !snap.VSCode || snap.FinalTerm {
+		t.Errorf("protocol flags = %+v", snap)
 	}
-	if len(cap.RecentCommands) != 2 {
-		t.Fatalf("commands = %+v, want 2", cap.RecentCommands)
+	if len(snap.RecentCommands) != 2 {
+		t.Fatalf("commands = %+v, want 2", snap.RecentCommands)
 	}
-	if got := cap.RecentCommands[0]; got.Line != "echo hi" || got.Trusted {
+	if got := snap.RecentCommands[0]; got.Line != "echo hi" || got.Trusted {
 		t.Errorf("untrusted command = %+v", got)
 	}
-	if got := cap.RecentCommands[1]; got.Line != "git status; -s" || !got.Trusted || got.ExitCode != 2 {
+	if got := snap.RecentCommands[1]; got.Line != "git status; -s" || !got.Trusted || got.ExitCode != 2 {
 		t.Errorf("trusted command = %+v", got)
 	}
-	if cap.Cwd != "/home/work" || len(cap.RecentDirs) != 1 || cap.RecentDirs[0] != "/home/work" {
-		t.Errorf("cwd state = %q dirs=%v", cap.Cwd, cap.RecentDirs)
+	if snap.Cwd != "/home/work" || len(snap.RecentDirs) != 1 || snap.RecentDirs[0] != "/home/work" {
+		t.Errorf("cwd state = %q dirs=%v", snap.Cwd, snap.RecentDirs)
 	}
 }
 
@@ -152,12 +144,12 @@ func TestShellTrackerBoundsAndDirs(t *testing.T) {
 		s.startCommand("cmd", false)
 		s.finishCommand(i, true)
 	}
-	cap := s.snapshot()
-	if len(cap.RecentCommands) != shellHistoryLimit {
-		t.Fatalf("commands = %d, want %d", len(cap.RecentCommands), shellHistoryLimit)
+	snap := s.snapshot()
+	if len(snap.RecentCommands) != shellHistoryLimit {
+		t.Fatalf("commands = %d, want %d", len(snap.RecentCommands), shellHistoryLimit)
 	}
-	if cap.RecentCommands[0].ExitCode != 20 || cap.RecentCommands[len(cap.RecentCommands)-1].ExitCode != shellHistoryLimit+19 {
-		t.Errorf("history window = first %d last %d", cap.RecentCommands[0].ExitCode, cap.RecentCommands[len(cap.RecentCommands)-1].ExitCode)
+	if snap.RecentCommands[0].ExitCode != 20 || snap.RecentCommands[len(snap.RecentCommands)-1].ExitCode != shellHistoryLimit+19 {
+		t.Errorf("history window = first %d last %d", snap.RecentCommands[0].ExitCode, snap.RecentCommands[len(snap.RecentCommands)-1].ExitCode)
 	}
 	long := strings.Repeat("a", shellLineLimit+50)
 	s.startCommand(long, true)
@@ -182,8 +174,8 @@ func TestShellTrackerBoundsAndDirs(t *testing.T) {
 		t.Errorf("dir history = %d, want %d", len(dirs), shellDirLimit)
 	}
 	s.setCwd("")
-	if cap := s.snapshot(); cap.Cwd != "" || len(cap.RecentDirs) != shellDirLimit {
-		t.Errorf("empty cwd cleared history: %q %d", cap.Cwd, len(cap.RecentDirs))
+	if snap := s.snapshot(); snap.Cwd != "" || len(snap.RecentDirs) != shellDirLimit {
+		t.Errorf("empty cwd cleared history: %q %d", snap.Cwd, len(snap.RecentDirs))
 	}
 }
 
@@ -200,19 +192,19 @@ func TestViewShellCapabilities(t *testing.T) {
 	tv.observeOutput([]byte("\x1b]133;A\x07"))
 	tv.observeOutput([]byte("\x1b]633;E;ls;tok\x07\x1b]633;C\x07\x1b]633;D;0\x07"))
 	tv.applyCWD(vt.CwdChangedAction{Cwd: "/w"})
-	cap := tv.ShellCapabilities()
-	if !cap.FinalTerm || !cap.VSCode || len(cap.RecentCommands) != 1 {
-		t.Fatalf("capabilities = %+v", cap)
+	snap := tv.ShellCapabilities()
+	if !snap.FinalTerm || !snap.VSCode || len(snap.RecentCommands) != 1 {
+		t.Fatalf("capabilities = %+v", snap)
 	}
-	if cmd := cap.RecentCommands[0]; cmd.Line != "ls" || !cmd.Trusted || cmd.Cwd != "" {
+	if cmd := snap.RecentCommands[0]; cmd.Line != "ls" || !cmd.Trusted || cmd.Cwd != "" {
 		t.Errorf("command = %+v", cmd)
 	}
-	if len(cap.RecentDirs) != 1 || cap.RecentDirs[0] != "/w" {
-		t.Errorf("dirs = %v", cap.RecentDirs)
+	if len(snap.RecentDirs) != 1 || snap.RecentDirs[0] != "/w" {
+		t.Errorf("dirs = %v", snap.RecentDirs)
 	}
 	// Mutating a snapshot must not touch the tracker.
-	cap.RecentDirs[0] = "/mutated"
-	cap.RecentCommands[0].Line = "mutated"
+	snap.RecentDirs[0] = "/mutated"
+	snap.RecentCommands[0].Line = "mutated"
 	again := tv.ShellCapabilities()
 	if again.RecentDirs[0] != "/w" || again.RecentCommands[0].Line != "ls" {
 		t.Errorf("snapshot aliased tracker state: %+v", again)
@@ -336,15 +328,15 @@ func TestViewObservesRealShellOutput(t *testing.T) {
 	defer tv.Close()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		cap := tv.ShellCapabilities()
-		if len(cap.RecentCommands) >= 2 {
-			if !cap.FinalTerm || !cap.VSCode {
-				t.Fatalf("protocol flags = %+v", cap)
+		snap := tv.ShellCapabilities()
+		if len(snap.RecentCommands) >= 2 {
+			if !snap.FinalTerm || !snap.VSCode {
+				t.Fatalf("protocol flags = %+v", snap)
 			}
-			if cap.RecentCommands[0].Line != "echo ok" || cap.RecentCommands[0].Trusted {
-				t.Errorf("133 command = %+v", cap.RecentCommands[0])
+			if snap.RecentCommands[0].Line != "echo ok" || snap.RecentCommands[0].Trusted {
+				t.Errorf("133 command = %+v", snap.RecentCommands[0])
 			}
-			if cmd := cap.RecentCommands[1]; cmd.Line != "true" || !cmd.Trusted || cmd.ExitCode != 4 {
+			if cmd := snap.RecentCommands[1]; cmd.Line != "true" || !cmd.Trusted || cmd.ExitCode != 4 {
 				t.Errorf("633 command = %+v", cmd)
 			}
 			return

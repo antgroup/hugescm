@@ -6,8 +6,8 @@ import "testing"
 func textOf(events []Event) string {
 	out := make([]rune, 0, len(events))
 	for _, ev := range events {
-		if ev.Kind == EventKey && ev.KeyEvent.Down && ev.KeyEvent.Char != 0 {
-			out = append(out, rune(ev.KeyEvent.Char))
+		if ev.Kind == EventKey && ev.Down && ev.Char != 0 {
+			out = append(out, rune(ev.Char))
 		}
 	}
 	return string(out)

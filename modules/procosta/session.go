@@ -285,8 +285,8 @@ func (m *Manager) Get(id string) (SessionPort, bool) {
 }
 
 // GetByCap resolves an opaque capability token to its session so the call site never handles the guessable "pty-N" form.
-func (m *Manager) GetByCap(cap string) (SessionPort, bool) {
-	return m.Get(cap)
+func (m *Manager) GetByCap(token string) (SessionPort, bool) {
+	return m.Get(token)
 }
 
 // CwdOf returns the live working directory of the child shell (Linux /proc, mac libproc; "" on any miss).

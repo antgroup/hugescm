@@ -148,7 +148,7 @@ func TestUnifiedContextLines(t *testing.T) {
 			if i == 5 {
 				sb.WriteString(changed)
 			} else {
-				sb.WriteString(fmt.Sprintf("line %d", i))
+				fmt.Fprintf(&sb, "line %d", i)
 			}
 			sb.WriteString("\n")
 		}

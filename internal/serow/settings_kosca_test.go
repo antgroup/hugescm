@@ -395,11 +395,11 @@ func TestResumeDeliverStoresAndDrops(t *testing.T) {
 		t.Fatalf("delivered records = %+v", recs)
 	}
 	// A clear drops the owning session's record.
-	clear := crosswords.ProgramResumeRead{
+	clearRec := crosswords.ProgramResumeRead{
 		Verdict: crosswords.ProgramResumeAccept,
 		Report:  crosswords.ProgramResumeReport{Pid: int64(os.Getpid()), Time: time.Now().Unix(), Clear: true},
 	}
-	app.resumeDeliver("sess-a", clear)
+	app.resumeDeliver("sess-a", clearRec)
 	if got := app.resumePending(); len(got) != 0 {
 		t.Fatalf("clear left records: %+v", got)
 	}

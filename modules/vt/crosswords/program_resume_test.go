@@ -54,9 +54,9 @@ func TestResumeSpecGoldenReports(t *testing.T) {
 	if len(nvim.Report.Argv) != 3 || nvim.Report.Argv[0] != want[0] || nvim.Report.Argv[1] != want[1] || nvim.Report.Argv[2] != want[2] {
 		t.Fatalf("nvim argv = %q, want %q", nvim.Report.Argv, want)
 	}
-	clear := readProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100, false)
-	if !clear.Report.Clear || clear.Report.Argv != nil || clear.Report.Pid != 74877 {
-		t.Fatalf("clear report = %+v", clear.Report)
+	clearRes := readProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100, false)
+	if !clearRes.Report.Clear || clearRes.Report.Argv != nil || clearRes.Report.Pid != 74877 {
+		t.Fatalf("clear report = %+v", clearRes.Report)
 	}
 	lazy := readProgramResume([]byte("pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"), resumeTestToken, 200, false)
 	if got := lazy.Report.Argv; len(got) != 1 || got[0] != "lazygit" || lazy.Report.Cwd != "/home/user/src/project" {

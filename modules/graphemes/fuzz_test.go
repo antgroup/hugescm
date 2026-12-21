@@ -103,13 +103,13 @@ func FuzzInvalid(f *testing.F) {
 	}
 	random := getRandomBytes()
 
-	const max = 100
-	const min = 1
+	const maxLen = 100
+	const minLen = 1
 
 	pos := 0
 	for {
 		// random smaller strings
-		ln := mathrand.Intn(max-min) + min
+		ln := mathrand.Intn(maxLen-minLen) + minLen
 
 		if pos+ln > len(random) {
 			break

@@ -25,7 +25,7 @@ func anchored(t *testing.T, sizes [][2]int, payload string, cupRow, cupCol int) 
 	pos := term.grid.CursorPos()
 	cell := term.grid.Cell(pos)
 	type out = struct{ row, col int }
-	return rune(cell.Char()), out{row: int(pos.Row), col: int(pos.Col)}
+	return cell.Char(), out{row: int(pos.Row), col: int(pos.Col)}
 }
 
 func wantAnchor(t *testing.T, name string, sizes [][2]int, payload string, row, col int, ch rune) {

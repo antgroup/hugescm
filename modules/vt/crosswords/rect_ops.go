@@ -7,7 +7,7 @@ import (
 
 // rectRegion resolves a `$`-rect request: params default to the screen edges (0 or absent = edge), DECOM folds in the region origin, and the final clamp is absolute — 0-based inclusive bounds, false when the request is invalid (top>bottom / left>right).
 func (t *Crosswords) rectRegion(top, left, bottom, right int) (r0, c0, r1, c1 int, ok bool) {
-	rows := int(t.grid.ScreenLines())
+	rows := t.grid.ScreenLines()
 	cols := t.grid.Columns()
 	tm := 0
 	lm := 0
@@ -53,7 +53,7 @@ func (t *Crosswords) copyRectArea(sTop, sLeft, sBot, sRight, dTop, dLeft int) {
 	if !ok {
 		return
 	}
-	rows := int(t.grid.ScreenLines())
+	rows := t.grid.ScreenLines()
 	cols := t.grid.Columns()
 	tm := 0
 	lm := 0

@@ -3,6 +3,7 @@ package graphemes
 // deps_pin_test.go — uax29/graphemes rides in the pkg/vt copy-out set (README §Copying) and must stay a stdlib-only leaf for that to hold.
 
 import (
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -12,7 +13,8 @@ import (
 func TestGraphemesStdlibOnlyClosure(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		ee := &exec.ExitError{}
+		if errors.As(err, &ee) {
 			t.Fatalf("go list -deps .: %v\n%s", err, ee.Stderr)
 		}
 		t.Skipf("go tool unavailable (%v) — the closure pin needs it (repo gate ships it)", err)

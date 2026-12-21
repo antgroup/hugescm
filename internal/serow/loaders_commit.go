@@ -29,7 +29,7 @@ func (t *workspaceTab) loadCommitFiles() {
 		pick = t.tip.Hash
 	}
 	aimed := t.commitFilesFor
-	parent := ""
+	var parent string
 	if inLane {
 		parent = commitParentFor(pick, t.fileHistRows)
 	} else {

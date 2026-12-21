@@ -87,7 +87,7 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 
 	// Strict pair parse of the pre-mac body. Unknown keys parse but carry no semantics (protocol extension hatch — unless need names them). A mac sighting here repeats the terminating mac key, which the grammar forbids. The pairs outcome stays grammatical: the time gate below must run before any rejection, because only a passed time check licenses one.
 	seenKeys := map[string]bool{}
-	var pidVal, timeVal, cwd, clear, need []byte
+	var pidVal, timeVal, cwd, clearVal, need []byte
 	var argvElements [][]byte
 	pairsOK := true
 	for pair := range bytes.SplitSeq(head, []byte(":")) {
@@ -112,7 +112,7 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 		case "cwd":
 			cwd = value
 		case "clear":
-			clear = value
+			clearVal = value
 		case "need":
 			need = value
 		}
@@ -142,11 +142,11 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 		return r
 	}
 
-	wantClear := clear != nil
+	wantClear := clearVal != nil
 	wantArgv := argvElements != nil
 	switch {
 	case wantClear && wantArgv: // exactly one of the two
-	case wantClear && string(clear) != "1":
+	case wantClear && string(clearVal) != "1":
 	case !wantClear && !wantArgv:
 	case wantClear:
 		r.Report.Clear = true

@@ -577,9 +577,10 @@ func (s *oscScanner) feedText(p []byte, emit func([]byte), text func([]byte)) {
 				s.state = oscGround
 			}
 		case oscString:
-			if b == 0x1b {
+			switch b {
+			case 0x1b:
 				s.state = oscStringEsc
-			} else if b == 0x9c {
+			case 0x9c:
 				s.state = oscGround
 			}
 		case oscStringEsc:
@@ -607,16 +608,17 @@ func (s *oscScanner) feedText(p []byte, emit func([]byte), text func([]byte)) {
 				}
 			}
 		case oscBodyEsc:
-			if b == '\\' {
+			switch b {
+			case '\\':
 				if !s.overflow && len(s.buf) > 0 && emit != nil {
 					emit(s.buf)
 				}
 				s.buf = s.buf[:0]
 				s.overflow = false
 				s.state = oscGround
-			} else if b == 0x1b {
+			case 0x1b:
 				// stay in ESC
-			} else {
+			default:
 				// ESC inside an OSC body: keep it as data and continue.
 				if len(s.buf) < shellOSCLimit {
 					s.buf = append(s.buf, 0x1b, b)

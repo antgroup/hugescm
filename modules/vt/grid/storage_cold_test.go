@@ -35,13 +35,13 @@ func TestStorageColdPagesMaterializeOnRow(t *testing.T) {
 		}},
 	})
 
-	if got := string(rune(s.Row(Line(-1)).At(0).Char())); got != "a" {
+	if got := string(s.Row(Line(-1)).At(0).Char()); got != "a" {
 		t.Fatalf("line -1 = %q want a", got)
 	}
 	if decoded != 1 {
 		t.Fatalf("decoded=%d want 1 page", decoded)
 	}
-	if got := string(rune(s.Row(Line(-3)).At(0).Char())); got != "c" {
+	if got := string(s.Row(Line(-3)).At(0).Char()); got != "c" {
 		t.Fatalf("line -3 = %q want c", got)
 	}
 	if decoded != 2 {
@@ -61,7 +61,7 @@ func TestStorageColdPagesMaterializeOnRows(t *testing.T) {
 	if decoded != 2 {
 		t.Fatalf("Rows decoded=%d want 2 pages", decoded)
 	}
-	if got := string(rune(rows[5].At(0).Char())); got != "d" {
+	if got := string(rows[5].At(0).Char()); got != "d" {
 		t.Fatalf("physical row 5 = %q want d", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestStorageColdPagesSurviveRotate(t *testing.T) {
 		t.Fatalf("Rotate materialized %d pages", decoded)
 	}
 	// zero=5 mod 6: logical line -2 maps to physical 2, inside the first cold page.
-	if got := string(rune(s.Row(Line(-2)).At(0).Char())); got != "a" {
+	if got := string(s.Row(Line(-2)).At(0).Char()); got != "a" {
 		t.Fatalf("line -2 after rotate = %q want a", got)
 	}
 	if decoded != 1 {

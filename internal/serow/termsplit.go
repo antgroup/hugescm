@@ -282,7 +282,7 @@ func (a *App) closeTermPane(p *termPane) {
 		if a.taskTab != nil {
 			a.clearTaskState()
 		} else if a.Host != nil {
-			a.Host.removeTaskRun(a, p)
+			a.removeTaskRun(a, p)
 		}
 	}
 	wasFocus := a.termFocus == p
@@ -347,7 +347,7 @@ func (a *App) discardLastTaskPane(p *termPane) {
 		a.forgetTermTab(old)
 	}
 	if a.Host != nil {
-		a.Host.removeTaskRun(a, p)
+		a.removeTaskRun(a, p)
 	}
 	if f := a.termFloatOf(p); f != nil {
 		a.removeTermFloat(f)

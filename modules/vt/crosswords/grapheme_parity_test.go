@@ -25,7 +25,7 @@ func legacyPrintSlice(t *Crosswords, cps []rune) {
 
 // termCellDump renders char + wide + extras + grapheme identity per cell.
 func termCellDump(t *Crosswords) string {
-	rows := int(t.grid.ScreenLines())
+	rows := t.grid.ScreenLines()
 	cols := t.grid.Columns()
 	out := ""
 	for r := range rows {

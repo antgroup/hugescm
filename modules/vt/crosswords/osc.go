@@ -321,11 +321,11 @@ func parseRGBColor(color []byte) (ColorRGB, bool) {
 		if !ok {
 			return 0, false
 		}
-		max := pow16(len(in)) - 1
-		if max == 0 {
+		maxVal := pow16(len(in)) - 1
+		if maxVal == 0 {
 			return 0, false
 		}
-		return uint8(255 * v / max), true
+		return uint8(255 * v / maxVal), true
 	}
 	r, ok := scale(color[:i])
 	if !ok {
@@ -382,7 +382,7 @@ func parseNumber(input []byte) (uint8, bool) {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
-		d := uint8(c - '0')
+		d := c - '0'
 		if num > (255-d)/10 {
 			return 0, false // checked_mul(10).checked_add(d) overflow
 		}

@@ -112,7 +112,7 @@ func (l *attachList) hasGroup(group uint32) bool {
 }
 
 // activeCount reports attached clients for trace/logging.
-func (l *attachList) activeCount() int {
+func (l *attachList) activeCount() int { //nolint:unused // used by windows-only console paths
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.count

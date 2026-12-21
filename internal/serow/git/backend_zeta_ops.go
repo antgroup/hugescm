@@ -33,7 +33,7 @@ func zetaOperationErr(err error) error {
 		return nil
 	}
 	if errors.Is(err, zeta.ErrHasConflicts) {
-		return fmt.Errorf("%w: %v", ErrOperationConflicts, err)
+		return fmt.Errorf("%w: %w", ErrOperationConflicts, err)
 	}
 	return err
 }

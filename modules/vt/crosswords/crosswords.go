@@ -1037,8 +1037,8 @@ func (t *Crosswords) moveBackwardWrapped(count int) {
 		return
 	}
 	for {
-		max := int(pos.Col) - leftMargin
-		amount := min(count, max)
+		room := int(pos.Col) - leftMargin
+		amount := min(count, room)
 		count -= amount
 		pos.Col = grid.Column(int(pos.Col) - amount)
 		t.grid.SetCursorPos(pos)
@@ -1079,7 +1079,7 @@ func (t *Crosswords) wrapAbsSet(pos grid.Pos) {
 
 // rowSoftWrapped reports the row's soft-wrap marker (WRAPLINE on the tail cell).
 func (t *Crosswords) rowSoftWrapped(row grid.Line) bool {
-	last := int(t.grid.Columns()) - 1
+	last := t.grid.Columns() - 1
 	if last < 0 {
 		return false
 	}

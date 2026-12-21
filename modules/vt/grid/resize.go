@@ -19,11 +19,11 @@ func (r *ReflowRemap) RemapAbs(abs int64) (int64, bool) {
 	if int(pos) >= len(r.NewPos) {
 		return 0, false
 	}
-	new := r.NewPos[pos]
-	if new < 0 {
+	next := r.NewPos[pos]
+	if next < 0 {
 		return 0, false
 	}
-	return int64(r.BaseAbs) + new, true
+	return int64(r.BaseAbs) + next, true
 }
 
 // fillNeg1 returns a fresh n-length slice pre-filled with -1.
@@ -734,13 +734,13 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 	slices.Reverse(newRaw)
 	reversed := newRaw
 	// Reflow can overflow the scrollback cap; the oldest lines fall off the ring and advance the absolute row base.
-	cap := g.maxScrollLimit + g.lines
-	if len(reversed) > cap {
-		g.totalLinesScrolled += uint64(len(reversed) - cap)
+	limit := g.maxScrollLimit + g.lines
+	if len(reversed) > limit {
+		g.totalLinesScrolled += uint64(len(reversed) - limit)
 	}
-	if len(reversed) > cap {
-		clear(reversed[cap:])
-		reversed = reversed[:cap]
+	if len(reversed) > limit {
+		clear(reversed[limit:])
+		reversed = reversed[:limit]
 	}
 	g.raw.ReplaceInner(reversed)
 

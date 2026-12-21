@@ -107,9 +107,9 @@ func (a *App) writeReaderBuffer(t *workspaceTab, next string, moving bool) {
 func (t *workspaceTab) readerFlushable(key, next string, moving bool) bool {
 	st := t.readerEditor
 	old := files.KeyPath(key)
-	return !(key == "" || old == "" || st == nil || st.ReadOnly ||
-		st.Buffer.Version() == t.readerSavedAt() || key == t.readerFlushKey ||
-		(moving && old == next) || (!moving && old != next))
+	return key != "" && old != "" && st != nil && !st.ReadOnly &&
+		st.Buffer.Version() != t.readerSavedAt() && key != t.readerFlushKey &&
+		(!moving || old != next) && (moving || old == next)
 }
 
 // releaseReaderFlush clears the write slot when it still belongs to key.

@@ -62,7 +62,7 @@ func AppendValidRunesScalar(dst []rune, b []byte) ([]rune, bool) {
 			return appendValidTail(dst, b[i:])
 		}
 		b1 := b[i+1]
-		if b1&0xC0 != 0x80 || uint8(b1-utf8ContLo[b0]) > uint8(utf8ContHi[b0]-utf8ContLo[b0]) {
+		if b1&0xC0 != 0x80 || b1-utf8ContLo[b0] > utf8ContHi[b0]-utf8ContLo[b0] {
 			return dst, false
 		}
 		var cp uint32

@@ -62,7 +62,7 @@ func (c *Doctor) Run(ctx context.Context, g *Globals) error {
 	}
 	for i, rep := range reports {
 		if i > 0 {
-			fmt.Fprintln(os.Stdout)
+			_, _ = fmt.Fprintln(os.Stdout)
 		}
 		rep.Render(os.Stdout)
 	}
@@ -75,7 +75,7 @@ func runDoctorTUI(ctx context.Context, rep *doctor.Report) error {
 		return err
 	}
 	if res != nil && res.ExportPath != "" {
-		fmt.Fprintf(os.Stdout, "%s: %s\n", tr.W("plan exported"), res.ExportPath)
+		_, _ = fmt.Fprintf(os.Stdout, "%s: %s\n", tr.W("plan exported"), res.ExportPath)
 	}
 	return nil
 }

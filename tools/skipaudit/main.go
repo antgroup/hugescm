@@ -179,7 +179,7 @@ func audit(r io.Reader) ([]skip, error) {
 func main() {
 	maxGap := flag.Int("max-gap", -1, "fail when more gap skips than this (disabled when negative)")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: skipaudit [-max-gap N] [test.json ...]\n")
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "usage: skipaudit [-max-gap N] [test.json ...]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -187,15 +187,13 @@ func main() {
 	var in io.Reader = os.Stdin
 	if flag.NArg() > 0 {
 		readers := make([]io.Reader, 0, flag.NArg())
-		files := make([]*os.File, 0, flag.NArg())
 		for _, name := range flag.Args() {
 			f, err := os.Open(name)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "skipaudit: %v\n", err)
 				os.Exit(2)
 			}
-			defer f.Close()
-			files = append(files, f)
+			defer f.Close() //nolint:errcheck // read-only input closes at exit
 			readers = append(readers, f)
 		}
 		in = io.MultiReader(readers...)
@@ -226,23 +224,23 @@ func report(w io.Writer, skips []skip, maxGap int) int {
 	for _, s := range skips {
 		counts[s.Class]++
 	}
-	fmt.Fprintf(w, "skip audit: %d skipped\n", len(skips))
+	_, _ = fmt.Fprintf(w, "skip audit: %d skipped\n", len(skips))
 	for _, class := range []string{classEnv, classTier, classConditional, classGap, classUnknown} {
-		fmt.Fprintf(w, "  %-13s %d\n", class, counts[class])
+		_, _ = fmt.Fprintf(w, "  %-13s %d\n", class, counts[class])
 	}
 	for _, s := range skips {
 		if s.Class == classGap || s.Class == classUnknown {
-			fmt.Fprintf(w, "%s skip: %s %s — %s\n", s.Class, s.Package, s.Test, s.Reason)
+			_, _ = fmt.Fprintf(w, "%s skip: %s %s — %s\n", s.Class, s.Package, s.Test, s.Reason)
 		}
 	}
 
 	status := 0
 	if counts[classUnknown] > 0 {
-		fmt.Fprintf(w, "skipaudit: %d unclassified skip(s); add a class to classRules\n", counts[classUnknown])
+		_, _ = fmt.Fprintf(w, "skipaudit: %d unclassified skip(s); add a class to classRules\n", counts[classUnknown])
 		status = 1
 	}
 	if maxGap >= 0 && counts[classGap] > maxGap {
-		fmt.Fprintf(w, "skipaudit: %d gap skip(s), more than the %d allowed\n", counts[classGap], maxGap)
+		_, _ = fmt.Fprintf(w, "skipaudit: %d gap skip(s), more than the %d allowed\n", counts[classGap], maxGap)
 		status = 1
 	}
 	return status

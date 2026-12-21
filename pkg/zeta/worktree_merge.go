@@ -462,7 +462,7 @@ func (w *Worktree) mergeContinue(ctx context.Context, message []string) error {
 	messagePrefix := fmt.Sprintf("Merge branch '%s' into %s", mergeHEAD, current.Name().Short())
 	// A caller without a terminal (a GUI) passes the message; the
 	// interactive editor is the fallback for the CLI.
-	messageText := ""
+	var messageText string
 	if len(message) != 0 {
 		messageText = genMessage(message)
 	} else {

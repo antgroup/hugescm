@@ -41,8 +41,8 @@ func (t *Crosswords) requestXtChecksum(id, top, left, bottom, right int) {
 	if !t.xtChecksumReport {
 		return
 	}
-	rows := int(t.grid.ScreenLines())
-	cols := int(t.grid.Columns())
+	rows := t.grid.ScreenLines()
+	cols := t.grid.Columns()
 	// DECOM offsets the rectangle by the scroll region's top-left; the DECSLRM left margin is the column offset (under DECOM the origin is the whole scrolling region).
 	tm, lm := 0, 0
 	if t.mode.Has(ModeOrigin) {
@@ -61,14 +61,14 @@ func (t *Crosswords) requestXtChecksum(id, top, left, bottom, right int) {
 }
 
 // xtChecksumLimit resolves one 1-based coordinate: 0 = the default (screen edge), then the DECOM margin folds in and it clamps into [1, max].
-func xtChecksumLimit(v, def, margin, max int) int {
+func xtChecksumLimit(v, def, margin, limit int) int {
 	n := v
 	if n == 0 {
 		n = def
 	}
 	n += margin
-	if n > max {
-		n = max
+	if n > limit {
+		n = limit
 	}
 	if n < 1 {
 		n = 1
@@ -125,7 +125,7 @@ func (t *Crosswords) xtChecksumRect(r0, c0, r1, c1 int) uint16 {
 	if positive {
 		return sum
 	}
-	return uint16(0 - sum)
+	return 0 - sum
 }
 
 // xtChecksumCellValue classifies one cell into a counted value; ok=false means "skip" (no contribution).

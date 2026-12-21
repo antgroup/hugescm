@@ -70,19 +70,19 @@ func TestPinnedViewportAbsorbsHistoryScroll(t *testing.T) {
 // At the history cap the pinned offset clamps and the whole scrolled-back view slides one row: every visible row changes while region damage only covers active-area lines. That frame must be full damage or the view keeps stale rows.
 func TestPinnedViewportSlideAtCapIsFullDamage(t *testing.T) {
 	term := scrolledBackTerm()
-	cap := term.grid.HistorySize()
-	if got := term.grid.DisplayOffset(); got != cap {
-		t.Fatalf("setup: offset=%d want %d (pinned at cap)", got, cap)
+	historyCap := term.grid.HistorySize()
+	if got := term.grid.DisplayOffset(); got != historyCap {
+		t.Fatalf("setup: offset=%d want %d (pinned at cap)", got, historyCap)
 	}
 
 	feed(term, "\x1b[1;5r") // DECSTBM top=1 bottom=5
 	feed(term, "\x1b[5;1H") // CUP to (row 4, col 0)
 	feed(term, "\n")        // linefeed at the pinned cap → slide, full damage
-	if got := term.grid.HistorySize(); got != cap {
-		t.Fatalf("history grew past the cap: %d (want %d)", got, cap)
+	if got := term.grid.HistorySize(); got != historyCap {
+		t.Fatalf("history grew past the cap: %d (want %d)", got, historyCap)
 	}
-	if got := term.grid.DisplayOffset(); got != cap {
-		t.Fatalf("offset drifted from cap: %d want %d", got, cap)
+	if got := term.grid.DisplayOffset(); got != historyCap {
+		t.Fatalf("offset drifted from cap: %d want %d", got, historyCap)
 	}
 	// The slid view changes every visible row → Full damage (basco: fullDamage).
 	if !term.fullDamage {

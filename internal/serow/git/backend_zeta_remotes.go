@@ -119,7 +119,7 @@ func (b *ZetaBackend) PushTags(ctx context.Context) error {
 	for _, tag := range tags {
 		if err := b.repo.Push(ctx, &zeta.PushOptions{Refspec: "refs/tags/" + tag.Name}); err != nil {
 			if errors.Is(err, zeta.ErrPushRejected) {
-				return fmt.Errorf("%w: %v", ErrPushRejected, err)
+				return fmt.Errorf("%w: %w", ErrPushRejected, err)
 			}
 			return err
 		}

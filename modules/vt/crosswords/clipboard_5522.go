@@ -5,6 +5,7 @@ package crosswords
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"unicode/utf8"
 )
 
@@ -560,11 +561,12 @@ func (t *Crosswords) kittyClipData(meta *kittyClipMetadata, payload []byte, term
 		t.kittyClipCommit(w, terminator)
 		return
 	}
-	switch w.data(meta, payload) {
-	case nil:
-	case errKittyClipTooLarge:
+	err := w.data(meta, payload)
+	switch {
+	case err == nil:
+	case errors.Is(err, errKittyClipTooLarge):
 		t.kittyClipFinish(w, KittyClipStatusEFBIG, terminator)
-	case errKittyClipInvalid:
+	case errors.Is(err, errKittyClipInvalid):
 		t.kittyClipFinish(w, KittyClipStatusEINVAL, terminator)
 	default:
 		t.kittyClipFinish(w, KittyClipStatusEIO, terminator)

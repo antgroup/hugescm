@@ -63,7 +63,7 @@ func (t *Crosswords) SizeReport2048() []byte {
 		// >0 on a NaN is false, so this gate covers zero, negative, and NaN cell sizes in one pass.
 		return nil
 	}
-	rows := int(t.grid.ScreenLines())
+	rows := t.grid.ScreenLines()
 	cols := t.grid.Columns()
 	if rows < 1 {
 		rows = 1

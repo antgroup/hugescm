@@ -246,7 +246,8 @@ func osc99LimitSize(s string) string {
 
 // osc99IsSafeUtf8 is ghostty's isSafeUtf8 (kitty's escape-safe UTF-8): RFC 3629 valid UTF-8 with C0, DEL and C1 excluded.
 func osc99IsSafeUtf8(s []byte) bool {
-	for i, r := 0, 0; i < len(s); {
+	for i := 0; i < len(s); {
+		var r int
 		if s[i] < 0x80 {
 			r = int(s[i])
 			i++

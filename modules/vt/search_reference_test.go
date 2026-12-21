@@ -107,9 +107,9 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 				end++
 			}
 			hits = append(hits, GridMatch{
-				Line:     int32(lineOf[startR]),
+				Line:     lineOf[startR],
 				StartCol: uint16(colOf[startR]),
-				EndLine:  int32(lineOf[lastR]),
+				EndLine:  lineOf[lastR],
 				EndCol:   uint16(end),
 				endSet:   true,
 			})

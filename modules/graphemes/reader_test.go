@@ -152,11 +152,11 @@ func TestNeverErr(t *testing.T) {
 }
 
 func getRandomBytes() []byte {
-	const max = 10000
-	const min = 1
+	const maxLen = 10000
+	const minLen = 1
 
-	len := mathrand.Intn(max-min) + min
-	b := make([]byte, len)
+	length := mathrand.Intn(maxLen-minLen) + minLen
+	b := make([]byte, length)
 	_, _ = rand.Read(b)
 
 	return b

@@ -381,9 +381,9 @@ func pathFromURI(s string) string {
 // nearestIdentifiers lists up to max identifier start columns on line,
 // nearest to byteCol first. Equal distances prefer the run after the
 // caret: typing/clicking into a word targets that word.
-func nearestIdentifiers(text string, line, byteCol int, max int) []int {
+func nearestIdentifiers(text string, line, byteCol int, limit int) []int {
 	lines := strings.Split(text, "\n")
-	if line < 0 || line >= len(lines) || max <= 0 {
+	if line < 0 || line >= len(lines) || limit <= 0 {
 		return nil
 	}
 	l := lines[line]
@@ -434,10 +434,10 @@ func nearestIdentifiers(text string, line, byteCol int, max int) []int {
 		}
 		return candidates[i].right && !candidates[j].right
 	})
-	out := make([]int, 0, min(max, len(candidates)))
+	out := make([]int, 0, min(limit, len(candidates)))
 	for _, c := range candidates {
 		out = append(out, c.start)
-		if len(out) == max {
+		if len(out) == limit {
 			break
 		}
 	}

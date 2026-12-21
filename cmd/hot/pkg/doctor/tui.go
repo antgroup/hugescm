@@ -832,7 +832,7 @@ func (m *tuiModel) renderFooter() string {
 		tr.W("move"), tr.W("pane"), tr.W("scope"), scope,
 		tr.W("select"), tr.W("all"), tr.W("clear"), tr.W("filter"),
 		tr.W("detail"), tr.W("refs"), tr.W("plan"), tr.W("export"), tr.W("quit"))
-	status := ""
+	var status string
 	switch {
 	case m.filtering:
 		status = fmt.Sprintf("/%s_  (enter/esc %s)", m.filter, tr.W("close"))

@@ -83,7 +83,7 @@ func (b *GitBackend) runPullLocked(ctx context.Context, args []string) error {
 	if _, err := b.gitNet(ctx, args...); err != nil {
 		if ctx.Err() == nil {
 			if unmerged, uerr := b.gitNet(ctx, "diff", "--name-only", "--diff-filter=U"); uerr == nil && strings.TrimSpace(unmerged) != "" {
-				return fmt.Errorf("%w: %v", ErrPullConflicts, err)
+				return fmt.Errorf("%w: %w", ErrPullConflicts, err)
 			}
 		}
 		return err

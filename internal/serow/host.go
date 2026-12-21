@@ -157,7 +157,7 @@ func (a *App) hostWindows() []*App {
 	if a == nil || a.Host == nil {
 		return []*App{a}
 	}
-	return a.Host.windowSnapshot()
+	return a.windowSnapshot()
 }
 
 // invalidateWindows wakes every window frame after a shared preference
@@ -193,8 +193,8 @@ func (a *App) attachWindow(win *mygo.Window) {
 		a.termTabs = nil
 		a.closeRepo()
 		if a.Host != nil {
-			a.Host.removeTaskRun(a, nil)
-			a.Host.removeWindow(a)
+			a.removeTaskRun(a, nil)
+			a.removeWindow(a)
 		}
 	})
 	win.OnFocus(func() {
@@ -209,9 +209,9 @@ func (a *App) closeOwnedSettingsWindow() {
 	if a.Host == nil {
 		return
 	}
-	if a.Host.settingsOwner == a && a.Host.settingsWin != nil {
-		win := a.Host.settingsWin
-		a.Host.settingsOwner = nil
+	if a.settingsOwner == a && a.settingsWin != nil {
+		win := a.settingsWin
+		a.settingsOwner = nil
 		win.Close()
 	}
 }

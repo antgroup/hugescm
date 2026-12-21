@@ -16,7 +16,7 @@ func newDialer(proxyURL *url.URL, forward *net.Dialer, noProxy string) Dialer {
 	return perHost
 }
 
-func newDialerForHosts(proxyURL *url.URL, forward *net.Dialer, hosts []string, bypassSimpleHostnames bool) Dialer {
+func newDialerForHosts(proxyURL *url.URL, forward *net.Dialer, hosts []string, bypassSimpleHostnames bool) Dialer { //nolint:unused // used by darwin build
 	pd, err := NewDialerFromURL(proxyURL, forward)
 	if err != nil {
 		return forward

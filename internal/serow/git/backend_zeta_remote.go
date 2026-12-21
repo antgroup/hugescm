@@ -48,7 +48,7 @@ func (b *ZetaBackend) Pull(ctx context.Context) error {
 	message := fmt.Sprintf("Merge remote-tracking branch 'origin/%s' into %s", branch, branch)
 	err = b.repo.Worktree().Pull(ctx, &zeta.PullOptions{FF: true, Message: message})
 	if errors.Is(err, zeta.ErrHasConflicts) {
-		return fmt.Errorf("%w: %v", ErrPullConflicts, err)
+		return fmt.Errorf("%w: %w", ErrPullConflicts, err)
 	}
 	return err
 }
@@ -64,7 +64,7 @@ func (b *ZetaBackend) Push(ctx context.Context) error {
 	}
 	if err := b.repo.Push(ctx, &zeta.PushOptions{}); err != nil {
 		if errors.Is(err, zeta.ErrPushRejected) {
-			return fmt.Errorf("%w: %v", ErrPushRejected, err)
+			return fmt.Errorf("%w: %w", ErrPushRejected, err)
 		}
 		return err
 	}

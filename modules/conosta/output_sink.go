@@ -166,7 +166,7 @@ func (s *outputSink) flushRender() {
 }
 
 // emitVT forwards a console-API→VT bridge sequence to the front-end, best-effort and teardown-safe.
-func (s *outputSink) emitVT(seq []byte) {
+func (s *outputSink) emitVT(seq []byte) { //nolint:unused // used by windows-only console paths
 	if len(seq) == 0 {
 		return
 	}
@@ -179,7 +179,7 @@ func (s *outputSink) emitVT(seq []byte) {
 }
 
 // emitConsumer queues bytes for the wire without feeding the model (presentation already applied).
-func (s *outputSink) emitConsumer(seq []byte) {
+func (s *outputSink) emitConsumer(seq []byte) { //nolint:unused // used by windows-only console paths
 	if len(seq) == 0 {
 		return
 	}

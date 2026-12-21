@@ -304,7 +304,7 @@ func (t *Crosswords) applyKittyFrame(cmd *kittyCommand) (kittyResponse, bool) {
 			// Its existence was checked pre-ensure above.
 			canvas = append([]byte(nil), anim.frameData(cmd.frameNumber)...)
 		} else {
-			canvas = make([]byte, int(gd.Width)*int(gd.Height)*4)
+			canvas = make([]byte, gd.Width*gd.Height*4)
 			kittyFillBackground(canvas, cmd.compBG)
 		}
 		kittyComposeRect(canvas, uint32(gd.Width), uint32(gd.Height), src, uint32(delta.Width), uint32(delta.Height), cmd.sourceX, cmd.sourceY, cmd.compMode == 1)

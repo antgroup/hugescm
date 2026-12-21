@@ -227,7 +227,7 @@ func (a *App) boot(p bootPlan) error {
 		// remember_sessions on, the last run's tabs restore, else one
 		// fresh session.
 		a.termOpen, a.termZoom, a.termCollapsed = true, true, false
-		if p.newWindow || !(a.termRememberSessions && a.loadTermFormSession()) {
+		if p.newWindow || (!a.termRememberSessions || !a.loadTermFormSession()) {
 			a.termTabSet = []*termTabState{{label: "Terminal 1"}}
 			a.termTabActive, a.termTabSeq = 0, 1
 		}
@@ -359,7 +359,7 @@ func (a *App) secondInstance(args []string, wd string) {
 	}
 	target := a
 	if a.Host != nil {
-		if w := a.Host.liveWorkbench(); w != nil {
+		if w := a.liveWorkbench(); w != nil {
 			target = w
 		}
 	}

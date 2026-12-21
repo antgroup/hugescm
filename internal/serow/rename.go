@@ -399,10 +399,10 @@ func renameRel(root, abs string) (string, bool) {
 // digits and underscores, not starting with a digit.
 func validSymbolName(s string) bool {
 	for i, r := range s {
-		if !(r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)) {
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			return false
 		}
-		if i == 0 && !(r == '_' || unicode.IsLetter(r)) {
+		if i == 0 && (r != '_' && !unicode.IsLetter(r)) {
 			return false
 		}
 	}

@@ -79,15 +79,15 @@ func ParseUnicodeData() (*UnicodeData, error) {
 	// Create data directory
 	dataDir := filepath.Join("data", unicodeVersion)
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create data directory: %v", err)
+		return nil, fmt.Errorf("failed to create data directory: %w", err)
 	}
 
 	eawFile := filepath.Join(dataDir, "EastAsianWidth.txt")
 	if err := downloadFile(fmt.Sprintf("https://unicode.org/Public/%s/ucd/EastAsianWidth.txt", unicodeVersion), eawFile); err != nil {
-		return nil, fmt.Errorf("failed to download EastAsianWidth.txt: %v", err)
+		return nil, fmt.Errorf("failed to download EastAsianWidth.txt: %w", err)
 	}
 	if err := parseEastAsianWidth(eawFile, data); err != nil {
-		return nil, fmt.Errorf("failed to parse EastAsianWidth.txt: %v", err)
+		return nil, fmt.Errorf("failed to parse EastAsianWidth.txt: %w", err)
 	}
 
 	emojiFile := filepath.Join(dataDir, "emoji-data.txt")
@@ -103,10 +103,10 @@ func ParseUnicodeData() (*UnicodeData, error) {
 
 	variationFile := filepath.Join(dataDir, "emoji-variation-sequences.txt")
 	if err := downloadFile(fmt.Sprintf("https://unicode.org/Public/%s/ucd/emoji/emoji-variation-sequences.txt", unicodeVersion), variationFile); err != nil {
-		return nil, fmt.Errorf("failed to download emoji-variation-sequences.txt: %v", err)
+		return nil, fmt.Errorf("failed to download emoji-variation-sequences.txt: %w", err)
 	}
 	if err := parseEmojiVariationSequences(variationFile, data); err != nil {
-		return nil, fmt.Errorf("failed to parse emoji-variation-sequences.txt: %v", err)
+		return nil, fmt.Errorf("failed to parse emoji-variation-sequences.txt: %w", err)
 	}
 
 	extractStdlibData(data)

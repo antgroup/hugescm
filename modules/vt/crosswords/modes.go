@@ -104,11 +104,11 @@ func (t *Crosswords) restorePrivateModes(w *csiCursor) {
 		if len(g) == 0 {
 			continue
 		}
-		if t.privateModeState(uint16(g[0])) == modeStateNotSupported {
+		if t.privateModeState(g[0]) == modeStateNotSupported {
 			continue
 		}
-		on := t.savedPrivate[uint16(g[0])]
-		if uint16(g[0]) == uint16(PrivateSyncUpdate) {
+		on := t.savedPrivate[g[0]]
+		if g[0] == uint16(PrivateSyncUpdate) {
 			// ?2026 rides the same arm/disarm interception as ?h/?l.
 			if on {
 				w.t.armSync()

@@ -132,7 +132,7 @@ func parseDynamicEntries(params [][]byte) ([]specialColorEntry, bool) {
 			e.spec, e.rgb = colorSet, rgb
 		}
 		out = append(out, e)
-		kind = SpecialColor(kind + 1)
+		kind = kind + 1
 	}
 	return out, true
 }

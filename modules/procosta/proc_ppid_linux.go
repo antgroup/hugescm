@@ -15,7 +15,7 @@ func procPPIDs() (map[int]int, error) {
 		return nil, err
 	}
 	names, err := dir.Readdirnames(-1)
-	dir.Close()
+	_ = dir.Close()
 	if err != nil {
 		return nil, err
 	}

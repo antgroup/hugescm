@@ -286,7 +286,7 @@ func (r *renderer) renderList(n *gast.List, indent string, avail int) string {
 	depth := nodeDepth(n, gast.KindList) + 1
 	for item := n.FirstChild(); item != nil; item = item.NextSibling() {
 		var marker string
-		mw := 0
+		var mw int
 		switch {
 		case isTaskItem(item):
 			// The checkbox is rendered by the task-list inline; drop the

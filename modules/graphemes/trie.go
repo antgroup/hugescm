@@ -106,7 +106,7 @@ func lookup[T ~string | ~[]byte](s T) (v property, sz int) {
 func lookupValue(n uint32, b byte) property {
 	switch {
 	default:
-		return property(graphemesValues[n<<6+uint32(b)])
+		return graphemesValues[n<<6+uint32(b)]
 	}
 }
 

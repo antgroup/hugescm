@@ -88,7 +88,7 @@ func (a *App) diagnosticsTick() {
 // diagnosticsSync starts or updates the active document's diagnostics.
 func (a *App) diagnosticsSync() {
 	if a.Host != nil {
-		a.Host.ensureDiagnosticsHandler()
+		a.ensureDiagnosticsHandler()
 	}
 	a.applyDiagLanding()
 	a.drainDiagnostics()

@@ -124,13 +124,13 @@ func resetAppState() {
 		w.termTabs = nil
 	}
 	if app.Host != nil {
-		app.Host.mu.Lock()
-		app.Host.windows = []*App{app}
-		app.Host.primary = app
-		app.Host.settingsOwner = nil
-		app.Host.taskRuns = nil
-		app.Host.taskSeq = 0
-		app.Host.mu.Unlock()
+		app.mu.Lock()
+		app.windows = []*App{app}
+		app.primary = app
+		app.settingsOwner = nil
+		app.taskRuns = nil
+		app.taskSeq = 0
+		app.mu.Unlock()
 	}
 	app.taskSpec, app.taskTab, app.taskRunID, app.taskPlans = nil, nil, 0, nil
 	app.termProfileOverride = ""

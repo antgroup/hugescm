@@ -3,7 +3,6 @@
 package serow
 
 import (
-	"errors"
 	"os"
 	"runtime"
 	"strconv"
@@ -15,40 +14,6 @@ type resumeOwnerSnapshot struct {
 	started int64
 	ppid    int64
 	cwd     string
-}
-
-func procAlive(pid int64) (bool, int64) {
-	if pid <= 0 {
-		return false, 0
-	}
-	if err := syscall.Kill(int(pid), syscall.Signal(0)); err != nil {
-		if errors.Is(err, syscall.EPERM) {
-			return true, 0
-		}
-		return false, 0
-	}
-	return true, procStart(pid)
-}
-
-func procStart(pid int64) int64 {
-	if runtime.GOOS != "linux" || pid <= 0 {
-		return 0
-	}
-	data, err := os.ReadFile("/proc/" + strconv.FormatInt(pid, 10) + "/stat")
-	if err != nil || len(data) > 64<<10 {
-		return 0
-	}
-	s := string(data)
-	rparen := strings.LastIndexByte(s, ')')
-	if rparen < 0 {
-		return 0
-	}
-	fields := strings.Fields(s[rparen+1:])
-	if len(fields) < 20 {
-		return 0
-	}
-	n, _ := strconv.ParseInt(fields[19], 10, 64)
-	return n
 }
 
 func procOwner(pid int64) int {

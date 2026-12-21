@@ -445,9 +445,9 @@ func TestCrosswordsSetSizeReflowCapOverflowBumpsLinesEvicted(t *testing.T) {
 	}
 	// The grid ring is bounded by cap+lines after the reflow — no overrun.
 	total := term.grid.TotalLines()
-	cap := 2 + 3
-	if total > cap {
-		t.Errorf("grid total_lines=%d exceeds cap+lines=%d after reflow", total, cap)
+	limit := 2 + 3
+	if total > limit {
+		t.Errorf("grid total_lines=%d exceeds cap+lines=%d after reflow", total, limit)
 	}
 }
 

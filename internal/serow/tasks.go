@@ -152,7 +152,7 @@ func (a *App) startTaskSpec(spec *tasks.Spec, root string) (*term.View, error) {
 		return nil, err
 	}
 	if a.Host != nil && w != nil {
-		a.Host.addTaskRun(spec.Label, root, w, w.taskLeaf())
+		a.addTaskRun(spec.Label, root, w, w.taskLeaf())
 	}
 	if w == nil {
 		return nil, nil
@@ -204,7 +204,7 @@ func (a *App) taskRunInPanel(spec *tasks.Spec, root string) *term.View {
 	a.wakePersonaBeat()
 	a.invalidate()
 	if a.Host != nil {
-		a.Host.addTaskRun(spec.Label, root, a, leaf)
+		a.addTaskRun(spec.Label, root, a, leaf)
 	}
 	return leaf.tv
 }
@@ -367,7 +367,7 @@ func (a *App) terminateTaskRun(pane *termPane) {
 		a.forgetTermTab(pane.tv)
 	}
 	if a.Host != nil {
-		a.Host.removeTaskRun(a, pane)
+		a.removeTaskRun(a, pane)
 	}
 }
 
@@ -400,7 +400,7 @@ func (a *App) taskIsRunning() bool {
 // its task tab closes.
 func (a *App) clearTaskState() {
 	if a.Host != nil {
-		a.Host.removeTaskRun(a, nil)
+		a.removeTaskRun(a, nil)
 	}
 	a.taskSpec = nil
 	a.taskTab = nil

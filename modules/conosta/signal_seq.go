@@ -5,7 +5,7 @@ import (
 )
 
 // clearRequest is the PTY_SIGNAL_CLEAR_WINDOW payload handed to the driver-owned grid.
-type clearRequest struct{ keepCursor bool }
+type clearRequest struct{ keepCursor bool } //nolint:unused // used by windows-only console paths
 
 // clearVT emits 3J (scrollback) + 2J (visible) + cursor: keep preserves the column, else homes.
 func clearVT(keep bool, curX int16) []byte {

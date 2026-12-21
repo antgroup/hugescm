@@ -125,7 +125,7 @@ func classifyPushErr(err error) error {
 	if strings.Contains(low, "non-fast-forward") || strings.Contains(low, "[rejected]") ||
 		strings.Contains(low, "fetch first") || strings.Contains(low, "stale info") ||
 		strings.Contains(low, "already exists") {
-		return fmt.Errorf("%w: %v", ErrPushRejected, err)
+		return fmt.Errorf("%w: %w", ErrPushRejected, err)
 	}
 	return err
 }

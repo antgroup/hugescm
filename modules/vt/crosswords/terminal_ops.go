@@ -27,7 +27,7 @@ func (t *Crosswords) windowOps(get func() ([]uint16, bool)) {
 			t.reportPxPair('6', t.cellHPx, t.cellWPx)
 		}
 	case 18: // report screen size in cells: "CSI 8 ; rows ; cols t".
-		t.writeTTYf("\x1b[8;%d;%dt", int(t.grid.ScreenLines()), int(t.grid.Columns()))
+		t.writeTTYf("\x1b[8;%d;%dt", t.grid.ScreenLines(), t.grid.Columns())
 	case 21: // report the window title: "OSC l {title} ST" (xterm's report form).
 		// Answered unconditionally (no permission model exists here; ghostty gates this report on a permission that defaults off).
 		t.writePTY([]byte("\x1b]l" + t.title + "\x1b\\"))

@@ -217,10 +217,10 @@ func (a *App) commitTermTabRename(i int, text string) {
 	}
 	st := a.termTabSet[i]
 	name := shortTabTitle(strings.TrimSpace(text))
-	switch {
-	case name == a.termTabEditOrig:
+	switch name {
+	case a.termTabEditOrig:
 		// Unchanged: keep the automatic naming (or the old custom name).
-	case name == "":
+	case "":
 		st.name = ""
 	default:
 		st.name = name
@@ -277,7 +277,7 @@ func (a *App) closeTermTabViews(st *termTabState) {
 	for _, root := range roots {
 		for _, p := range termLeaves(root) {
 			if p.task != nil && a.Host != nil {
-				a.Host.removeTaskRun(a, p)
+				a.removeTaskRun(a, p)
 			}
 			if p.tv == nil {
 				continue

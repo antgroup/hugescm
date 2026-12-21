@@ -21,7 +21,7 @@ func openMaster() (int, string, error) {
 		err = unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0)
 	}
 	if err != nil {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return -1, "", err
 	}
 	return fd, "/dev/pts/" + strconv.Itoa(n), nil
@@ -55,7 +55,7 @@ func killSession(sid int) (int, error) {
 		return 0, err
 	}
 	names, err := dir.Readdirnames(-1)
-	dir.Close()
+	_ = dir.Close()
 	if err != nil {
 		return 0, err
 	}
@@ -98,7 +98,7 @@ func killIf(pid int, cond func() bool) error {
 		}
 		return ignoreGone(unix.Kill(pid, unix.SIGKILL))
 	}
-	defer unix.Close(fd)
+	defer unix.Close(fd) //nolint:errcheck // best-effort close
 	if !cond() {
 		return nil
 	}
@@ -110,7 +110,7 @@ func killIf(pid int, cond func() bool) error {
 }
 
 func ignoreGone(err error) error {
-	if err == unix.ESRCH {
+	if errors.Is(err, unix.ESRCH) {
 		return nil
 	}
 	return err
@@ -138,12 +138,12 @@ func openCgroup(path string) (*cgroup, error) {
 		return nil, cause(err)
 	}
 	if _, err := root.Stat("cgroup.kill"); err != nil {
-		root.Close()
+		_ = root.Close()
 		return nil, errors.Join(errors.ErrUnsupported, errors.New("cgroup.kill is not available"))
 	}
 	fd, err := root.Open(".")
 	if err != nil {
-		root.Close()
+		_ = root.Close()
 		return nil, cause(err)
 	}
 	return &cgroup{dir: root, fd: fd}, nil
@@ -172,7 +172,7 @@ func (c *cgroup) kill() (int, error) {
 
 func (c *cgroup) close() {
 	if c != nil {
-		c.fd.Close()
-		c.dir.Close()
+		_ = c.fd.Close()
+		_ = c.dir.Close()
 	}
 }

@@ -30,7 +30,7 @@ func readAll(t *testing.T, term *Terminal) string {
 	for {
 		n, err := term.Read(tmp)
 		buf.Write(tmp[:n])
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return buf.String()
 		}
 		if err != nil {
@@ -406,7 +406,7 @@ func TestStartCloseEOF(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 	readAll(t, term) // up to io.EOF
-	if _, err := term.Read(make([]byte, 8)); err != io.EOF {
+	if _, err := term.Read(make([]byte, 8)); !errors.Is(err, io.EOF) {
 		t.Errorf("read after EOF = %v, want io.EOF", err)
 	}
 	if err := term.Close(); err != nil {

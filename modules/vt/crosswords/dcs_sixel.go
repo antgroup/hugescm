@@ -180,7 +180,7 @@ func (t *Crosswords) replyDECRQSS(setting []byte) {
 		if t.linesPerScreen != 0 {
 			t.writeTTYf("\x1bP1$r%d*|\x1b\\", t.linesPerScreen)
 		} else {
-			t.writeTTYf("\x1bP1$r%d*|\x1b\\", int(t.grid.ScreenLines()))
+			t.writeTTYf("\x1bP1$r%d*|\x1b\\", t.grid.ScreenLines())
 		}
 	case ">4m": // XTQMODKEYS DECRQSS form — the payload `CSI ? 4 m` echoes: the tracked modifyOtherKeys level.
 		lv, _ := t.ModifyOtherKeys()
@@ -189,7 +189,7 @@ func (t *Crosswords) replyDECRQSS(setting []byte) {
 		if t.linesPerPage != 0 {
 			t.writeTTYf("\x1bP1$r%dt\x1b\\", t.linesPerPage)
 		} else {
-			t.writeTTYf("\x1bP1$r%dt\x1b\\", int(t.grid.ScreenLines()))
+			t.writeTTYf("\x1bP1$r%dt\x1b\\", t.grid.ScreenLines())
 		}
 	default:
 		t.writePTY([]byte("\x1bP0$r\x1b\\"))

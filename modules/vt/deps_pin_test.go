@@ -3,6 +3,7 @@ package vt
 // deps_pin_test.go — the copy-out closure pin promised by README §Copying: pkg/vt imports nothing beyond stdlib, its own subtree, and the three named helper packages.
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"strings"
@@ -13,7 +14,8 @@ import (
 func TestVtClosureMatchesCopyOutSet(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".", "./parser", "./crosswords", "./grid", "./console").Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		ee := &exec.ExitError{}
+		if errors.As(err, &ee) {
 			t.Fatalf("go list -deps: %v\n%s", err, ee.Stderr)
 		}
 		t.Skipf("go tool unavailable (%v) — the closure pin needs it (repo gate ships it)", err)

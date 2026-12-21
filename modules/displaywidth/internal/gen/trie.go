@@ -56,7 +56,7 @@ func WriteTrieGo(trie *triegen.Trie, outputPath string) error {
 	// Generate the trie using triegen (it will use uint8/uint16/etc directly)
 	size, err := trie.Gen(buf)
 	if err != nil {
-		return fmt.Errorf("failed to generate trie: %v", err)
+		return fmt.Errorf("failed to generate trie: %w", err)
 	}
 
 	b := buf.Bytes()

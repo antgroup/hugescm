@@ -67,7 +67,7 @@ func (h *sweepHarness) styleOps() []sweepOp {
 			h.style.SweepUnmarked(live, 0)
 			for name, id := range h.pins {
 				var zero Style
-				if int(id) < len(h.style.slots) && h.style.slots[id] == zero {
+				if id < len(h.style.slots) && h.style.slots[id] == zero {
 					delete(h.pins, name) // the record holder's slot was reclaimed
 				}
 			}
@@ -105,7 +105,7 @@ func (h *sweepHarness) extrasOps() []sweepOp {
 			}
 			h.extras.SweepUnmarked(live)
 			for name, id := range h.pins {
-				if int(id) < len(h.extras.slots) && h.extras.slots[id].IsEmpty() {
+				if id < len(h.extras.slots) && h.extras.slots[id].IsEmpty() {
 					delete(h.pins, name)
 				}
 			}
@@ -147,7 +147,7 @@ func (h *sweepHarness) checkStyle(t *testing.T, path string) {
 		}
 	}
 	for name, id := range h.pins {
-		if int(id) < len(h.style.slots) && h.style.slots[id] != (Style{}) {
+		if id < len(h.style.slots) && h.style.slots[id] != (Style{}) {
 			if got := h.style.get(uint32(id)); got != uniqStyleFor(h.gen%3) && !styleMatchesRegistry(got) {
 				t.Fatalf("%s: I4 %s (id %d) content clobbered: %+v", path, name, id, got)
 			}

@@ -335,21 +335,21 @@ func (r *Report) Render(w io.Writer) {
 	if !r.Bare {
 		kind = tr.W("worktree")
 	}
-	fmt.Fprintf(w, "%s: %s (%s)\n", t.title(tr.W("Repository")), r.RepoPath, t.muted(kind))
-	fmt.Fprintf(w, "%s: %s · refs %s\n", t.title(tr.W("Format")), r.ObjectFormat, tr.W(r.RefBackend))
-	fmt.Fprintf(w, "%s: %s\n", t.title(tr.W("Classification")),
+	_, _ = fmt.Fprintf(w, "%s: %s (%s)\n", t.title(tr.W("Repository")), r.RepoPath, t.muted(kind))
+	_, _ = fmt.Fprintf(w, "%s: %s · refs %s\n", t.title(tr.W("Format")), r.ObjectFormat, tr.W(r.RefBackend))
+	_, _ = fmt.Fprintf(w, "%s: %s\n", t.title(tr.W("Classification")),
 		t.muted(tr.W("name-based heuristics; override with .hot-doctor.toml")))
 	if r.RuleSource != "" {
-		fmt.Fprintf(w, "%s: %s (%d)\n", t.title(tr.W("rules")), r.RuleSource, r.RuleCount)
+		_, _ = fmt.Fprintf(w, "%s: %s (%d)\n", t.title(tr.W("rules")), r.RuleSource, r.RuleCount)
 	}
-	fmt.Fprintf(w, "%s: %s (%s %d / %s · %s %d / %s · %s %d / %s · %s %d / %s · %s %d / %s)\n",
+	_, _ = fmt.Fprintf(w, "%s: %s (%s %d / %s · %s %d / %s · %s %d / %s · %s %d / %s · %s %d / %s)\n",
 		t.title(tr.W("Storage")), strengthen.FormatSize(r.Storage.ObjectBytes),
 		tr.W("packs"), r.Storage.PackCount, strengthen.FormatSizeU(r.Storage.PackBytes),
 		tr.W("loose"), r.Storage.LooseCount, strengthen.FormatSizeU(r.Storage.LooseBytes),
 		tr.W("keep"), r.Storage.KeepCount, strengthen.FormatSizeU(r.Storage.KeepBytes),
 		tr.W("cruft"), r.Storage.CruftCount, strengthen.FormatSizeU(r.Storage.CruftBytes),
 		tr.W("lfs"), r.Storage.LFSCount, strengthen.FormatSizeU(r.Storage.LFSBytes))
-	fmt.Fprintf(w, "%s: %d (%s)\n", t.title(tr.W("Refs")), r.Refs.Total, formatCounts(r.Refs.Counts))
+	_, _ = fmt.Fprintf(w, "%s: %d (%s)\n", t.title(tr.W("Refs")), r.Refs.Total, formatCounts(r.Refs.Counts))
 	gov := fmt.Sprintf("%s: %s %s · %s %d · %s %d · .keep %d · %s %s · %s %s · %s %d",
 		tr.W("Governance"), tr.W("reflog"), yesNo(r.Governance.HasReflog),
 		tr.W("non-governable remotes"), len(r.Governance.SkippedRemotes),
@@ -360,19 +360,19 @@ func (r *Report) Render(w io.Writer) {
 	if !r.Governance.DetachedHead && len(r.Governance.ReplaceRefs) == 0 &&
 		len(r.Governance.KeepPacks) == 0 && len(r.Governance.NonHistoryRefs) == 0 &&
 		!r.Governance.Alternates && !r.Governance.Shallow {
-		fmt.Fprintln(w, gov)
+		_, _ = fmt.Fprintln(w, gov)
 	} else {
-		fmt.Fprintln(w, t.warn(gov))
+		_, _ = fmt.Fprintln(w, t.warn(gov))
 	}
 	if r.Governance.DetachedHead {
-		fmt.Fprintf(w, "%s: %s\n", t.title(tr.W("Governance")), t.warn(tr.W("detached HEAD")))
+		_, _ = fmt.Fprintf(w, "%s: %s\n", t.title(tr.W("Governance")), t.warn(tr.W("detached HEAD")))
 	}
 	renderScope(w, t, tr.W("all refs"), r.Limit, r.AllRefs)
 	if r.Head != nil {
 		renderScope(w, t, "HEAD", r.Limit, *r.Head)
 	}
 	for _, e := range r.Errors {
-		fmt.Fprintf(w, "%s\n", t.err("! "+e))
+		_, _ = fmt.Fprintf(w, "%s\n", t.err("! "+e))
 	}
 }
 
@@ -451,26 +451,26 @@ func renderScope(w io.Writer, t textTheme, name string, limit int64, s Scope) {
 	if limit > 0 {
 		limitLabel = "≥" + strengthen.FormatSize(limit)
 	}
-	fmt.Fprintf(w, "\n%s (%s, %s): %d · %s\n", t.title(name), limitLabel,
+	_, _ = fmt.Fprintf(w, "\n%s (%s, %s): %d · %s\n", t.title(name), limitLabel,
 		tr.W("cumulative size"), s.Count, strengthen.FormatSize(s.Total))
 	header := "  " + t.muted(fit(tr.W("kind"), 12)) + " " + t.muted(fitRight(tr.W("count"), 5)) + " " + t.muted(fitRight(tr.W("size"), 10))
-	fmt.Fprintln(w, header)
+	_, _ = fmt.Fprintln(w, header)
 	for _, c := range s.Kinds {
 		row := fit(tr.W(c.Name), 12) + " " + fitRight(fmt.Sprintf("%d", c.Count), 5) + " " + fitRight(strengthen.FormatSize(c.Total), 10)
-		fmt.Fprintln(w, "  "+t.kind(c.Name, row))
+		_, _ = fmt.Fprintln(w, "  "+t.kind(c.Name, row))
 	}
-	fmt.Fprintln(w, "  "+t.muted(fit(tr.W("origin"), 12))+" "+t.muted(fitRight(tr.W("count"), 5))+" "+t.muted(fitRight(tr.W("size"), 10)))
+	_, _ = fmt.Fprintln(w, "  "+t.muted(fit(tr.W("origin"), 12))+" "+t.muted(fitRight(tr.W("count"), 5))+" "+t.muted(fitRight(tr.W("size"), 10)))
 	for _, c := range s.Origins {
 		row := fit(tr.W(c.Name), 12) + " " + fitRight(fmt.Sprintf("%d", c.Count), 5) + " " + fitRight(strengthen.FormatSize(c.Total), 10)
-		fmt.Fprintln(w, "  "+t.origin(c.Name, row))
+		_, _ = fmt.Fprintln(w, "  "+t.origin(c.Name, row))
 	}
 	if len(s.Files) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  %s:\n", t.accent(tr.W("top files")))
+	_, _ = fmt.Fprintf(w, "  %s:\n", t.accent(tr.W("top files")))
 	for _, f := range s.Files {
 		size := t.paint(fitRight(strengthen.FormatSize(f.Size), 9), lipgloss.Color("#22D3EE"), true)
-		fmt.Fprintf(w, "    %s  %s  (%s/%s)\n", size, f.Path, t.kind(f.Kind, tr.W(f.Kind)), t.origin(f.Origin, tr.W(f.Origin)))
+		_, _ = fmt.Fprintf(w, "    %s  %s  (%s/%s)\n", size, f.Path, t.kind(f.Kind, tr.W(f.Kind)), t.origin(f.Origin, tr.W(f.Origin)))
 	}
 }
 

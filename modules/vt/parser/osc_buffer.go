@@ -24,7 +24,7 @@ func (b *oscBuffer) len() int {
 	return len(b.overflow)
 }
 
-func (b *oscBuffer) push(byte byte) {
+func (b *oscBuffer) push(ch byte) {
 	// len() is the right check in both phases (fixedLen pre-spill).
 	if b.len() >= maxOscBytes {
 		b.truncated = true
@@ -32,14 +32,14 @@ func (b *oscBuffer) push(byte byte) {
 	}
 	if len(b.overflow) == 0 {
 		if b.fixedLen < oscFixedLen {
-			b.fixed[b.fixedLen] = byte
+			b.fixed[b.fixedLen] = ch
 			b.fixedLen++
 			return
 		}
 		// Spill once: promote contents to the heap, then append.
 		b.overflow = append(b.overflow, b.fixed[:b.fixedLen]...)
 	}
-	b.overflow = append(b.overflow, byte)
+	b.overflow = append(b.overflow, ch)
 }
 
 // extendFromSlice: bulk append; past maxOscBytes drops like push.

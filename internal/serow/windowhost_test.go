@@ -19,7 +19,7 @@ func TestHostNewWindowStateSharesHostNotRepo(t *testing.T) {
 	if err := app.openTab(dirA); err != nil {
 		t.Fatalf("open primary: %v", err)
 	}
-	b, err := app.Host.newWindowState(bootPlan{form: surfaceFull, path: dirB, newWindow: true})
+	b, err := app.newWindowState(bootPlan{form: surfaceFull, path: dirB, newWindow: true})
 	if err != nil {
 		t.Fatalf("new window state: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestMultiWindowViewsRenderIndependently(t *testing.T) {
 	if err := app.openTab(dirA); err != nil {
 		t.Fatalf("open primary: %v", err)
 	}
-	b, err := app.Host.newWindowState(bootPlan{form: surfaceFull, path: dirB, newWindow: true})
+	b, err := app.newWindowState(bootPlan{form: surfaceFull, path: dirB, newWindow: true})
 	if err != nil {
 		t.Fatalf("new window state: %v", err)
 	}

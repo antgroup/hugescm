@@ -361,13 +361,9 @@ func TestCreateBranchDirtySwitchGate(t *testing.T) {
 	if got := wt.branchName(); got != "main" {
 		t.Fatalf("cancel switched to %q", got)
 	}
-	deadline := time.Now().Add(slowWait(6 * time.Second))
-	for time.Now().Before(deadline) {
-		rows, _ := wt.backend.BranchList(context.Background())
-		if slices.Contains(rows, "dirtybr") {
-			t.Fatalf("cancel still created the branch")
-		}
-		break
+	rows, _ := wt.backend.BranchList(context.Background())
+	if slices.Contains(rows, "dirtybr") {
+		t.Fatalf("cancel still created the branch")
 	}
 	if body, err := os.ReadFile(filepath.Join(dir, "f.txt")); err != nil || string(body) != "dirty\n" {
 		t.Fatalf("cancel touched the worktree: %q (%v)", body, err)

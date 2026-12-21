@@ -74,11 +74,6 @@ type termHistorySet struct {
 	Legacy []*term.History
 }
 
-// repo returns the displays saved for one repository.
-func (s termHistorySet) repo(root string) []*term.History {
-	return s.Repos[root]
-}
-
 // readTermHistories loads every repository's saved pane displays in tree
 // order.
 func readTermHistories() termHistorySet {
@@ -278,13 +273,6 @@ func termHistoryForLeaves(leaves []*termPane) []*term.History {
 		out = append(out, h)
 	}
 	return out
-}
-
-// treeHistorySnapshots reads one tree's panes in tree order. A leaf that
-// has not spawned yet still occupies its slot: its parked display is
-// reused, or an empty placeholder keeps later leaves paired.
-func treeHistorySnapshots(root *termPane) []*term.History {
-	return termHistoryForLeaves(persistentTermLeaves(root))
 }
 
 // termHistorySig folds every shell's revision into one value, so a write

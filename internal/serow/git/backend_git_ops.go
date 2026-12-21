@@ -38,7 +38,7 @@ func (b *GitBackend) opStart(ctx context.Context, kind string, args ...string) e
 		return nil
 	}
 	if st, serr := b.MergeState(ctx); serr == nil && st.Active() && st.Kind == kind {
-		return fmt.Errorf("%w: %v", ErrOperationConflicts, err)
+		return fmt.Errorf("%w: %w", ErrOperationConflicts, err)
 	}
 	return err
 }

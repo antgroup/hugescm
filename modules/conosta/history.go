@@ -18,4 +18,4 @@ type HistorySession interface {
 }
 
 // defaultHistoryLines caps engine scrollback; the terminal frontend keeps its own larger copy.
-const defaultHistoryLines = 1000
+const defaultHistoryLines = 1000 //nolint:unused // used by windows-only console paths

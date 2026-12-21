@@ -137,9 +137,9 @@ func (r *stateReader) varint() int64 {
 	return v
 }
 
-func (r *stateReader) bytes(max int) []byte {
+func (r *stateReader) bytes(limit int) []byte {
 	n := r.uvarint()
-	if r.err || n > uint64(max) || n > uint64(len(r.buf)-r.off) {
+	if r.err || n > uint64(limit) || n > uint64(len(r.buf)-r.off) {
 		r.fail()
 		return nil
 	}

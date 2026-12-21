@@ -64,7 +64,7 @@ func revertLines(ctx context.Context, b RepoBackend, root, path string, newSide 
 	}
 	out := diff.RevertSplice(oldLines, newLines, newSide, start, end)
 	content := diff.JoinLines(out, nl)
-	if string(content) == string(wtBlob.Content) {
+	if content == string(wtBlob.Content) {
 		return nil
 	}
 	if revertBeforeWrite != nil {

@@ -23,8 +23,8 @@ func (s *Session) setWinsize(cols, rows, cellW, cellH uint16) error {
 	return t.Resize(Size{
 		Cols:   cols,
 		Rows:   rows,
-		XPixel: uint16(cols) * cellW, // text-area px (TIOCGWINSZ: 14t = rows*cellH × cols*cellW)
-		YPixel: uint16(rows) * cellH,
+		XPixel: cols * cellW, // text-area px (TIOCGWINSZ: 14t = rows*cellH × cols*cellW)
+		YPixel: rows * cellH,
 	})
 }
 

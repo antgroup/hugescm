@@ -5,20 +5,17 @@
 
 ## 1. 门禁
 
-[`serow.yml`](../../.github/workflows/serow.yml) 在 `cmd/serow`、`internal`、
-`modules`、`pkg`、依赖文件或工作流变化时运行：
+[`ci.yml`](../../.github/workflows/ci.yml) 在 push / pull_request 上（忽略文档
+改动）运行一个 Ubuntu 检查：
 
 | 任务 | 内容 |
 |---|---|
 | fmt | `gofmt -l .` |
 | vet | `go vet ./cmd/serow/ ./internal/... ./pkg/zeta/... ./modules/strengthen/ ./modules/vt/...` |
-| lint | `golangci-lint`，配置见 [`.golangci.yml`](../../.golangci.yml) |
-| test | 同范围 `go test -timeout=30m` |
-| skip | `tools/skipaudit` 汇总 `go test -json` 的跳过并卡分类（§1.1） |
-| race | 同范围 `-race -timeout=40m`，只在 push 与手动触发时 |
-| build | `go build ./cmd/serow`，Ubuntu / macOS / Windows |
+| test | `go test -timeout=30m`（全量桌面与核心套件） |
+| build | `go build ./...` |
 
-本地：
+推送 tag 时再运行 release 打包。竞态、lint 与跳过分类按需在本地运行：
 
 ```sh
 make test        # 全量
@@ -32,9 +29,8 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
 
 ## 1.1 跳过分类
 
-绿了不等于跑了。CI 的 test job 把 `go test -json` 落盘，再由
-[`tools/skipaudit`](../../tools/skipaudit) 按类汇总；`make skip-audit` 是同一
-条路的本机入口。
+绿了不等于跑了。[`tools/skipaudit`](../../tools/skipaudit) 按类汇总
+`go test -json` 的跳过；`make skip-audit` 是本机入口。
 
 | 类 | 含义 | 例 |
 |---|---|---|
@@ -45,7 +41,7 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
 | `unclassified` | 未归类 | 新增即失败 |
 
 门禁：`unclassified` 一律失败（新跳过必须归类）；`gap` 超过基线
-（CI 与 make 默认 `-max-gap=0`）也失败，即不允许再用 `known issue` 关掉
+（`make skip-audit` 默认 `-max-gap=0`）也失败，即不允许再用 `known issue` 关掉
 合同。`env` / `tier` 跳过必须建立在探测之上，不允许无条件跳过；
 `conditional` 跳过要打印让路的实测值，便于判断是不是回归。
 

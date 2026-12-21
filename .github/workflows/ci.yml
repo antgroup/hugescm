@@ -1,4 +1,5 @@
 name: CI
+
 on:
   push:
     paths-ignore:
@@ -13,8 +14,40 @@ on:
       - "**.md"
       - "**.txt"
       - "LICENSE"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: Setup go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpango-1.0-0 libcairo2 fonts-noto-cjk fonts-noto-color-emoji
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./cmd/serow/ ./internal/... ./pkg/zeta/... ./modules/strengthen/ ./modules/vt/...
+      - name: Test
+        run: go test -timeout=30m ./cmd/serow/ ./internal/... ./pkg/zeta/... ./modules/patchview/ ./modules/strengthen/ ./modules/vt/...
+      - name: Build
+        run: go build ./...
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
     strategy:
       matrix:
         platform: [ubuntu-latest, windows-latest]
@@ -36,7 +69,6 @@ jobs:
         run: ${{ matrix.release_command }}
       - name: Upload release
         uses: svenstaro/upload-release-action@v2
-        if: startsWith(github.ref, 'refs/tags/')
         with:
           file_glob: true
           file: out/*

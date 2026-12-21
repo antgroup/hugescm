@@ -25,7 +25,7 @@ func TestGraphemesStdlibOnlyClosure(t *testing.T) {
 	}
 	self := "github.com/antgroup/hugescm/modules/graphemes"
 	for _, d := range deps {
-		if !strings.HasPrefix(d, "code.alipay.com/") {
+		if !strings.HasPrefix(d, "github.com/antgroup/hugescm/") {
 			continue
 		}
 		if d == self {

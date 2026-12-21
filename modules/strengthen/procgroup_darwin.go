@@ -44,7 +44,7 @@ func kinfoGroupProcs(procs []unix.KinfoProc) []groupProc {
 			pid:    int(k.Proc.P_pid),
 			ppid:   int(k.Eproc.Ppid),
 			pgid:   int(k.Eproc.Pgid),
-			start:  int64(k.Proc.P_starttime.Sec)*1e6 + int64(k.Proc.P_starttime.Usec),
+			start:  k.Proc.P_starttime.Sec*1e6 + int64(k.Proc.P_starttime.Usec),
 			zombie: k.Proc.P_stat == szomb,
 		})
 	}

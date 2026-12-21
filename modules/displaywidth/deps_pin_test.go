@@ -29,7 +29,7 @@ func TestDisplaywidthClosureInCopyOutSet(t *testing.T) {
 	)
 	seenSelf := false
 	for _, d := range deps {
-		if !strings.HasPrefix(d, "code.alipay.com/") {
+		if !strings.HasPrefix(d, "github.com/antgroup/hugescm/") {
 			continue
 		}
 		if d == self || d == uax29 {

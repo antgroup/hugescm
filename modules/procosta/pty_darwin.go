@@ -25,13 +25,13 @@ func openMaster() (int, string, error) {
 		{unix.TIOCPTYGNAME, unsafe.Pointer(&name[0])},
 	} {
 		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), req.n, uintptr(req.arg)); e != 0 {
-			unix.Close(fd)
+			_ = unix.Close(fd)
 			return -1, "", e
 		}
 	}
 	i := bytes.IndexByte(name[:], 0)
 	if i <= 0 {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return -1, "", errors.New("terminal has no name")
 	}
 	return fd, string(name[:i]), nil
@@ -39,8 +39,8 @@ func openMaster() (int, string, error) {
 
 // retryOpen reports whether an open failed with EREDRIVEOPEN, which can reach programs opening /dev/ptmx concurrently.
 func retryOpen(err error) bool {
-	e, ok := err.(syscall.Errno)
-	return ok && int32(e) == -6
+	var e syscall.Errno
+	return errors.As(err, &e) && int32(e) == -6
 }
 
 // siginfo is the start of siginfo_t.

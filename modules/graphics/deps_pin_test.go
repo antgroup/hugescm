@@ -29,7 +29,7 @@ func TestGraphicsStdlibOnlyClosure(t *testing.T) {
 	}
 	self := false
 	for _, d := range deps {
-		if strings.HasPrefix(d, "code.alipay.com/") {
+		if strings.HasPrefix(d, "github.com/antgroup/hugescm/") {
 			if d == "github.com/antgroup/hugescm/modules/graphics" {
 				self = true
 				continue

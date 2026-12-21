@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Screen serialization: plain text or VT snapshots; colors emit in original named/indexed/rgb form.
@@ -59,7 +59,7 @@ func (t *Crosswords) formatPlain() string {
 	lines := make([]string, 0, rows)
 	lastRow := -1
 	for line := range rows {
-		if t.rowHasContent(line, cols) {
+		if t.rowHasGlyph(line, cols) {
 			lastRow = line
 		}
 	}
@@ -72,7 +72,7 @@ func (t *Crosswords) formatPlain() string {
 // rowTextTrimmed returns one row's text: trailing blanks dropped, spacers skipped, zero-widths kept.
 func (t *Crosswords) rowTextTrimmed(line, cols int) string {
 	row := t.grid.Row(grid.Line(line))
-	limit := t.rowLastContentCol(line, cols, true)
+	limit := t.rowLastGlyphCol(line, cols)
 	out := make([]rune, 0, limit+2)
 	for col := 0; col <= limit; col++ {
 		cell := row.At(grid.Column(col))
@@ -217,19 +217,55 @@ func (t *Crosswords) rowHasContent(line, cols int) bool {
 	return t.rowLastContentCol(line, cols, true) >= 0
 }
 
-// rowLastContentCol: rightmost non-blank glyph column, -1 = blank row.
+// rowHasGlyph reports whether a row carries a non-blank character (plain text ignores style-on-blank).
+func (t *Crosswords) rowHasGlyph(line, cols int) bool {
+	return t.rowLastGlyphCol(line, cols) >= 0
+}
+
+// rowLastGlyphCol: rightmost non-blank character column, -1 = blank row.
+func (t *Crosswords) rowLastGlyphCol(line, cols int) int {
+	row := t.grid.Row(grid.Line(line))
+	for col := cols - 1; col >= 0; col-- {
+		if c := row.At(grid.Column(col)).Char(); c != ' ' && c != 0 {
+			return col
+		}
+	}
+	return -1
+}
+
+// rowLastContentCol: rightmost non-blank glyph or style-on-blank column, -1 = blank row.
 func (t *Crosswords) rowLastContentCol(line, cols int, trim bool) int {
 	if !trim {
 		return cols - 1
 	}
 	row := t.grid.Row(grid.Line(line))
 	for col := cols - 1; col >= 0; col-- {
-		c := row.At(grid.Column(col)).Char()
-		if c != ' ' && c != 0 {
+		cell := row.At(grid.Column(col))
+		if c := cell.Char(); c != ' ' && c != 0 {
+			return col
+		}
+		if t.rendersOnBlank(cell) {
 			return col
 		}
 	}
 	return -1
+}
+
+// rendersOnBlank reports whether a blank cell still paints: a background,
+// underline, strikeout, or inverse shows on the space (rio's trim rule).
+func (t *Crosswords) rendersOnBlank(cell grid.Cell) bool {
+	if cell.IsBGOnly() {
+		return colorRendersOnBlank(cell.BGOnlyColor())
+	}
+	st := t.grid.StyleContent(cell.StyleID())
+	return colorRendersOnBlank(st.BG) ||
+		st.Flags&(grid.FlagStrikeout|grid.FlagInverse|grid.AllUnderlinesMask()) != 0
+}
+
+// colorRendersOnBlank: the default background paints nothing (a named theme
+// background resolves to the same pixels) — rio's sentinel comparison.
+func colorRendersOnBlank(c grid.Color) bool {
+	return c.Kind != grid.ColorDefault && (c.Kind != grid.ColorNamed || c.Named != grid.NamedBackground)
 }
 
 // writeSgr appends reset+reapply SGR in original form; call on change.

@@ -65,6 +65,7 @@ func NewBar(description string, total int, stepCurrent, stepEnd int, verbose boo
 	}
 	bar := progressbar.NewOptions(total,
 		progressbar.OptionEnableColorCodes(true),
+		progressbar.OptionSetWriter(os.Stderr),
 		progressbar.OptionSetDescription(makeDescription(description, stepCurrent, stepEnd)),
 		progressbar.OptionFullWidth(),
 		progressbar.OptionSetTheme(makeProgressBarTheme()))

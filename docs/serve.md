@@ -360,7 +360,7 @@ zeta-serve 内置一个零依赖的 Web 管理界面，模板和静态资源通�
 |------|------|
 | Go `html/template` | 服务端模板渲染 |
 | HTMX | 局部页面更新（无需 SPA 框架） |
-| Chroma | 代码语法高亮 |
+| limn | 代码语法高亮 |
 | Goldmark | Markdown 渲染 |
 | 内嵌静态资源 | CSS、字体、JS 全部编译进二进制 |
 

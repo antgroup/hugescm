@@ -26,8 +26,8 @@ otherwise have the right to submit it under the project's license.
 
 ```sh
 go build ./...
-go test ./cmd/crane/ ./internal/...
-go test -race -timeout=30m ./cmd/crane/
+go test ./cmd/serow/ ./internal/...
+go test -race -timeout=30m ./cmd/serow/
 ```
 
 The race build is much slower than the plain one; the longer timeout keeps
@@ -36,7 +36,7 @@ the package from tripping Go's default 10-minute limit.
 The desktop app runs with:
 
 ```sh
-go run ./cmd/crane [repository]
+go run ./cmd/serow [repository]
 ```
 
 UI changes need a rendered check, not only unit tests: the desktop test
@@ -47,7 +47,7 @@ quality guide describes the expected evidence.
 
 - Run `gofmt` on every changed Go file.
 - Keep packages focused: mechanism in `internal/`, UI and wiring in
-  `cmd/crane`.
+  `cmd/serow`.
 - New backend capabilities are verbs on `repoBackend`; implement both the
   zeta and git paths and add parity tests.
 - Comments are one line of English where possible; do not add dates, internal

@@ -4,7 +4,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // wrapMPlain returns the visible screen as trimmed plain text (blanks as spaces, trailing blank rows dropped) — the port of ghostty's plainString.
@@ -285,7 +285,7 @@ func TestWrapMatrixZeroWidthAtStartDropped(t *testing.T) {
 	wrapMWantCursor(t, term, 0, 0, false, "no anchor, dropped")
 }
 
-// TestWrapMatrixZeroWidthAtPendingWrapAttaches — ghostty "zero-width character attaches to pending wrap cell" (Terminal.zig:5189, PR #12581; grapheme clustering disabled to exercise the fallback). Crane now attaches the mark to the parked cursor cell (RFC 0052 §2.8).
+// TestWrapMatrixZeroWidthAtPendingWrapAttaches — ghostty "zero-width character attaches to pending wrap cell" (Terminal.zig:5189, PR #12581; grapheme clustering disabled to exercise the fallback). Serow now attaches the mark to the parked cursor cell (RFC 0052 §2.8).
 func TestWrapMatrixZeroWidthAtPendingWrapAttaches(t *testing.T) {
 	term := newTerm(2, 2, 0)
 	feed(term, "\x1b[?2027l") // legacy per-rune path

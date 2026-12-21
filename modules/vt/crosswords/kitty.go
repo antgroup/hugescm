@@ -277,10 +277,15 @@ type kittyResponse struct {
 	zIndex int32
 	// columns/rows are the direct placement's c=/r= cell dims; placement is the virtual metadata.
 	columns, rows uint32
-	placement     kittyVirtualPlacement
+	// cellXOffset/cellYOffset are the direct placement's X=/Y= sub-cell pixel offsets.
+	cellXOffset, cellYOffset uint32
+	placement                kittyVirtualPlacement
 }
 
 func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
+	if t.graphicsDisabled() {
+		return kittyResponse{}, false // console buffers keep no kitty store; their graphics are dropped
+	}
 	if len(buf) == 0 || buf[0] != 'G' {
 		return kittyResponse{}, false
 	}
@@ -322,9 +327,9 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 	if cmd.action == kittyQuery && cmd.imageID == 0 {
 		return kittyResponse{response: encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, "EINVAL: image ID required", cmd.quiet, true)}, true
 	}
-	// Chunked m=1/m=0 stitch via the accumulator; true = handled.
-	if t.kittyAccumulateChunk(&cmd) {
-		return kittyResponse{}, true
+	// Chunked m=1/m=0 stitch via the accumulator; true = handled, a non-empty response is the reply the chunk sends (the ghostty 1.1 ENOMEM crossings).
+	if handled, reply := t.kittyAccumulateChunk(&cmd); handled {
+		return kittyResponse{response: reply}, true
 	}
 
 	switch cmd.action {
@@ -397,6 +402,8 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			zIndex:      cmd.zIndex,
 			columns:     cmd.columns,
 			rows:        cmd.rows,
+			cellXOffset: cmd.cellXOffset,
+			cellYOffset: cmd.cellYOffset,
 		}, true
 	case kittyPut:
 		// a=p: place stored or fresh pixels; placeKitty does the store/place.
@@ -436,6 +443,8 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			zIndex:       cmd.zIndex,
 			columns:      cmd.columns,
 			rows:         cmd.rows,
+			cellXOffset:  cmd.cellXOffset,
+			cellYOffset:  cmd.cellYOffset,
 			placement:    kittyPlacementFromCmd(&cmd, id),
 		}, true
 	case kittyQuery:
@@ -795,6 +804,7 @@ func kittyFileBytes(cmd *kittyCommand) ([]byte, string) {
 		}
 	}
 	if cmd.medium == kittyTempFile {
+		_ = f.Close()       // Windows cannot unlink an open file
 		_ = os.Remove(path) // best-effort
 	}
 	return data, ""

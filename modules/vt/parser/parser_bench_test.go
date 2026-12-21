@@ -1,6 +1,6 @@
 package parser_test
 
-// parser_bench_test.go — the end-to-end Advance benchmark: parser throughput over a realistic chunk of terminal output (SGR-heavy colored lines + escape dispatches + long printable runs), one fresh model per iteration. UNTAGGED on purpose: benchmarks only run under -bench, so the default gate never pays for it, and `go test -bench` answers identically in the SWAR build and the crane_simd build — the A/B IS the two builds (GOEXPERIMENT=simd go test -tags crane_simd -bench BenchmarkAdvance; add GODEBUG=simd=+512 to force the 64-lane AVX-512 path).
+// parser_bench_test.go — the end-to-end Advance benchmark: parser throughput over a realistic chunk of terminal output (SGR-heavy colored lines + escape dispatches + long printable runs), one fresh model per iteration. UNTAGGED on purpose: benchmarks only run under -bench, so the default gate never pays for it, and `go test -bench` answers identically in the SWAR build and the serow_simd build — the A/B IS the two builds (GOEXPERIMENT=simd go test -tags serow_simd -bench BenchmarkAdvance; add GODEBUG=simd=+512 to force the 64-lane AVX-512 path).
 
 import (
 	"fmt"

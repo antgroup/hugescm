@@ -54,9 +54,7 @@ func TestStressKittyClip5522BigWriteStream(t *testing.T) {
 			fmt.Fprintf(&wire, "\x1b]5522;type=wdata:mime=%s;", base64.StdEncoding.EncodeToString([]byte("text/plain")))
 			first = false
 		} else {
-			wire.WriteString("\x1b]5522;type=wdata:mime=")
-			wire.WriteString(base64.StdEncoding.EncodeToString([]byte("text/plain")))
-			wire.WriteString(";")
+			wire.WriteString("\x1b]5522;type=wdata:mime=" + base64.StdEncoding.EncodeToString([]byte("text/plain")) + ";")
 		}
 		wire.WriteString(b64[off:end])
 		wire.WriteString("\x1b\\")

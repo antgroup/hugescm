@@ -3,10 +3,9 @@ package crosswords
 import (
 	"bytes"
 	"encoding/base64"
-	"strconv"
 	"unicode/utf8"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // paletteColorSlots is the color override table width; matches grid.NamedDimForeground+1.
@@ -107,20 +106,71 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 			t.desktopNotification("", lossyString(bytes.Join(params[1:], []byte(";"))))
 		}
 	case "133": // Semantic prompt zone (shell integration).
-		// OSC 133;D = command finished; exit code fans out via OnCommandExit (-1 when absent).
+		// OSC 133;D = command finished; exit code fans out via OnCommandExit (-1 when absent); the flow returns to output like end_command.
 		if len(params) >= 2 && len(params[1]) > 0 && params[1][0] == 'D' {
-			code := -1
-			if len(params) >= 3 {
-				if n, err := strconv.Atoi(string(params[2])); err == nil {
-					code = n
-				}
+			code, hasCode := parseOSCExitCode(params[2:])
+			if !hasCode {
+				code = -1
 			}
+			t.osc133 = osc133Flow{kind: osc133Output, seen: true}
+			t.recordCommandExit(code, hasCode)
 			t.delegate.OnCommandExit(code)
 			return
 		}
-		if mark, ok := parseSemanticPrompt(params); ok {
-			t.setSemanticPrompt(mark)
+		if len(params) < 2 || len(params[1]) == 0 {
+			return
 		}
+		switch params[1][0] {
+		case 'A', 'N': // A = prompt start, N = the same with an implicit prior-command close (no aid tracking, ghostty's own reading).
+			// First a fresh line; then the col-0 unwrap drops the wrap the row above held so a resize cannot join the
+			// prompt onto that output (P omits it — shells repaint wrapped prompt rows with k-marked P).
+			t.promptFreshLine()
+			if pos := t.grid.CursorPos(); int(pos.Col) == 0 {
+				t.clearPromptWrapAbove(pos.Row)
+			}
+			mark, ok := parseSemanticPromptKind(params)
+			if ok {
+				row := t.grid.Row(t.grid.CursorPos().Row)
+				row.SemanticPrompt = mark
+				if mark == grid.SemanticPromptPrompt {
+					row.CommandLine = ""
+					row.CommandExitCode = 0
+					t.programStatusPromptTick()
+				}
+				t.grid.PromptMetadataChanged()
+			}
+			t.pendingCommand = ""
+			// Prompt redraw is a shell capability stored across prompts; absent/invalid keeps the old one.
+			if mode, ok := parsePromptRedraw(params); ok {
+				t.osc133Redraw = mode
+			}
+			t.osc133 = osc133Flow{kind: osc133Prompt, seen: true}
+		case 'P': // prompt-line repaint: k=c/k=s continue the prompt above, else a fresh prompt.
+			mark, ok := parseSemanticPromptKind(params)
+			if ok {
+				t.grid.Row(t.grid.CursorPos().Row).SemanticPrompt = mark
+				t.grid.PromptMetadataChanged()
+				if mark == grid.SemanticPromptPrompt {
+					t.programStatusPromptTick()
+				}
+			}
+			t.osc133 = osc133Flow{kind: osc133Prompt, seen: true}
+		case 'B': // input flow: soft wraps stop marking continuation rows until the next mark kind.
+			t.osc133 = osc133Flow{kind: osc133Input, seen: true}
+		case 'I': // input flow terminating at the next LF: that LF resets the flow instead of marking.
+			t.osc133 = osc133Flow{kind: osc133Input, seen: true, clearEol: true}
+		case 'L': // fresh line only (layout): it leaves the semantic content flow untouched, like upstream's fresh_line.
+			t.promptFreshLine()
+		case 'C':
+			cmdline := parseOSCCommandLine(params[2:])
+			if cmdline == "" {
+				cmdline = t.pendingCommand
+			}
+			t.pendingCommand = ""
+			t.beginOutputCommand(cmdline)
+		}
+	case "633": // VS Code shell integration: mirror the 133 prompt marks and keep 633;E's command line.
+		t.handleVSCodeOSC(params)
 	case "72": // kitty drag & drop state machine (osc72dnd.go): metadata+payload framed by the first ';'
 		if len(params) >= 2 {
 			meta := params[1]
@@ -244,7 +294,9 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 			dst = append(dst, programStatusQueryReply...)
 			dst = append(dst, terminator...)
 			t.writePTY(dst)
-		} else if r, ok := parseProgramStatus(body); ok {
+			return
+		}
+		if r, ok := parseProgramStatus(body, len(terminator)); ok {
 			t.applyProgramStatus(r)
 		}
 	case "7577": // Program Resume Protocol (program_resume.go): judge + fan; no grid effect.
@@ -293,16 +345,7 @@ func joinOSCParams(params [][]byte) []byte {
 	return out
 }
 
-// setSemanticPrompt marks the cursor row; the A mark is the OSC 7501 shell-prompt edge.
-func (t *Crosswords) setSemanticPrompt(mark grid.SemanticPrompt) {
-	row := t.grid.CursorPos().Row
-	t.grid.Row(row).SemanticPrompt = mark
-	if mark == grid.SemanticPromptPrompt {
-		t.programStatusPromptTick()
-	}
-}
-
-// conEmuOsc9Unhandled reports ConEmu verbs crane does not implement (drop whole).
+// conEmuOsc9Unhandled reports ConEmu verbs serow does not implement (drop whole).
 func conEmuOsc9Unhandled(sub []byte) bool {
 	switch string(sub) {
 	case "1", "2", "3", "5", "6", "7", "8", "10", "11", "12":

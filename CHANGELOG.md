@@ -9,14 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **crane**: Desktop client updates — `crane --editor` with no file opens an untitled buffer that asks for a path on save, the editor form's title band carries the workbench's file chips (label-measured widths, new-file button) and a markdown file toggles its rendered preview from the tab's menu or `Cmd/Ctrl+Shift+V`, the doctor-only window starts its read-only sweep itself instead of standing on the loading placeholder, and window close no longer waits on a language server whose child holds the pipe. The Chinese catalog fills its remaining gaps ("Shell", untitled buffers, empty/error notes, the stash drop button and the terminal link menu), and the repository-less simple editor streams its save baseline and bounds the conflict read instead of loading the whole file
+- **serow**: The terminal form (`serow --terminal`) gains floating panes: a pane-head button or `Cmd+Ctrl+Enter` lifts the focused pane into a centered card above the tiled layout (which reflows around it); the card drags by its head, resizes from its edges and corners, splits, searches and closes panes inside itself, maximizes to the content area (or double-clicks the head) and restores, docks its whole group back in the original split direction and ratio, and stays with its tab when switching sessions; pane-head verbs reveal on the focused or hovered pane, latch on an accent disc with a gray hover disc, and their tooltips carry the current chord. Docked split panes also zoom to fill the tiled area from their header maximize verb or `Cmd/Ctrl+Shift+Enter` (splitting a zoomed pane leaves the zoom), and a floating card minimizes to its header bar with the new minimize verb; a maximized card keeps only its restore, minimize, find and close verbs. Floating cards now glide between states on a short frame-clock transition (raising from the pane's seat, docking back to it, maximizing, minimizing and restoring), and their stored position and size clamp back into the window on resize, shrinking below the 360×220 floor when the window itself is smaller. Each floated pane now gets its own independent card (staggered and stacked by focus order, at least one docked pane stays), and minimizing or docking acts on one card without disturbing the others. Float-card find bars and dead-shell exit/restart states stay inside their card, and a float-focused keyboard no longer hijacks the tiled lone pane's panel head or its search bar; single-pane tabs keep the float verb hidden. The `--terminal` form can now remember its sessions across launches through `[terminal] remember_sessions` (or the Startup pane's Remember terminal sessions switch): tabs, split layouts, the active tab and each pane's display replay persist to `terminal-session.json` beside `session.json`, floating cards restore as docked splits, and the workbench session file stays untouched. Floating panes also work in the workbench's bottom terminal panel: cards overlay the workbench window, hide with a closed or folded panel, park and restore per repository across repo switches, and merge into the saved repository terminal tree
+- **serow**: The status card's sync menu adds Fetch, Pull and Push with a cancelable busy face; Pull follows the repository's policy (git's `pull.rebase`/`pull.ff`, zeta's native merge), asks before stashing a dirty set, and stops on conflicts with the markers left in the worktree. A conflict then opens the merge editor: the sidebar banner carries the unresolved count and Review / Continue / Abort, the editor shows the incoming and current sides over the editable result with per-side washes and a conflict chip per hunk, the toolbar accepts current / incoming / both for the focused conflict and Complete merge saves and stages the file, non-text conflicts fall back to whole-file sides, and commit or bulk staging is refused until nothing is unresolved. The branch picker now lists remote branches and tags: a remote row checks out a tracking branch, branch rows rename or delete, and tags are created at HEAD or deleted behind a confirm
+- **serow**: Desktop client updates — `serow --editor` with no file opens an untitled buffer that asks for a path on save, the editor form's title band carries the workbench's file chips (label-measured widths, new-file button) and a markdown file toggles its rendered preview from the tab's menu or `Cmd/Ctrl+Shift+V`, the diagnostics-only window starts its read-only sweep itself instead of standing on the loading placeholder, and window close no longer waits on a language server whose child holds the pipe. The Chinese catalog fills its remaining gaps ("Shell", untitled buffers, empty/error notes, the stash drop button and the terminal link menu), and the repository-less simple editor streams its save baseline and bounds the conflict read instead of loading the whole file
 - **blame**: New `zeta blame [<revision>] <path>` command rendering git-blame style output — colored commit hash, dimmed date and line number on color terminals and through `--color always`; new exported `Repository.BlameFile` API resolves and blames a file at any revision. Two attribution bugs surfaced on first use were fixed: the internal walk abandoned the remainder of a hunk after the first deletion (mislabeled `continue out`), and it desynchronized line counters because only hunk context lines were visited — lines after the first change of a file were misattributed to the newest commit. A full-file diff context and a plain `continue` restore correct attribution; empty-file blame confirmed safe
 - **diff/show**: Add `-U<n>` / `--unified=<n>` to control the number of context lines, threaded through the whole pipeline (`--no-index`, worktree, index, commit-to-commit, merge-base, show). `-U0` suppresses all context like git; negative values keep the default of 3
 - **global**: Add `--color=<always|never|auto>` tri-state flag on all commands; the explicit flag overrides `FORCE_COLOR` / `NO_COLOR` environment variables; `--color always` keeps ANSI colors through pipes without spawning a pager, `--color never` disables colors everywhere
 - **diff**: Hunk headers now carry the enclosing section context (git's default funcname heuristic): `diferenco`'s `ToPatch` scans upward from the hunk start over its line index registry and anchors on the nearest column-zero identifier line (`hunkSection`, bounded window; indented, blank and non-identifier lines never anchor — a go.mod change is labeled `require (`, not the entry above it) — a field that previously only the diff-parsing paths ever filled. The section flows to the unified encoder output, `--json` and the `--nav` patchview hunk headers; regression-tested in `TestUnifiedHunkSection` and performance-gated by `BenchmarkUnifiedToPatch` (zero added allocations; typical case within noise; engineered worst case +4%)
 
+### Changed
+
+- **serow**: File rows in the Files tree, Command Center, workspace search and file history now show colored file-type glyphs (Catppuccin Icons: Mocha on dark themes, Latte on light); types outside the curated set keep the mono hugeicons fallback
+- **serow**: Workbench terminals are scoped to the repository — switching repositories parks the running shells and starts new ones in the new repository's root; switching back restores the previous shells and their split layout, and each repository's layout and scrollback persist in the session so a restart restores them when that repository opens
+
 ### Fixed
 
+- **serow**: A `Ctrl/Cmd`-click on the Files tree now opens or re-activates the file's tab (VS Code's modified click) instead of only adding the row to the multi-row choice, so switching files with the modifier no longer leaves the previous tab in front
+- **serow**: A plain click on the Files tree keeps its pointer focus flavor across page rebuilds, so the row no longer turns into a keyboard focus ring; the ring stays reserved for arrow/Tab navigation
 - **patchview**: `Render()` locates the viewport hunk via binary search over the precomputed hunk offsets instead of scanning every line from the patch top — deep-scroll frame cost on a 1.8M-line patch drops from ~2.4ms to ~0.53ms, independent of scroll position and patch size. New render benchmarks (`BenchmarkRenderViewport`, `BenchmarkRenderScrollStep`) lock this in as a regression gate
 - **pager**: `NewPrinter` spawns a pager only when stdout is a real terminal (the pager decision was keyed on the color level); `--nav` mode is likewise gated on a real terminal so `--color always` piped can no longer launch a full-screen TUI into the pipe
 - **cat-file**: Inline image protocol rendering (kitty/iTerm2) is additionally gated on a real terminal so `--color=always` cannot flush binary image escapes into non-terminal streams
@@ -249,80 +258,142 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **FastCDC Chunking**: Implement FastCDC (Content-Defined Chunking) algorithm for AI model storage optimization, supporting Safetensors format (`#7`)
-- **Word Diff**: Support simple word-level diff in `zeta diff` and `zeta show` commands
-- **Secure Keyring Storage**: Add keyring support for secure credential storage
-  - macOS: Keychain integration
-  - Windows: Windows Credential Manager integration
-  - Linux: File-based storage backend
-- **Network Filesystem Warning**: Automatically detect and warn about network filesystems (NFS, Ceph, SMB) with highlighted filesystem names
+#### FastCDC Chunking for AI Model Storage
+- Implement FastCDC content-defined chunking algorithm for AI model storage optimization
+- Add Safetensors format support with tensor metadata parsing
+- Add CDC configuration options in `zeta.toml`
+- Add comprehensive documentation (`docs/cdc.md`)
+
+#### Word Diff Support
+- Add simple word-level diff functionality for better change visualization
+- Implement `diffformat.go` module with 287 lines of new code
+- Enhance `diff` and `show` commands with word diff output
+
+#### TUI Components
+- Add **Pager** component with space key support for page navigation (248 lines)
+- Add **Input** component for user text input with styling (153 lines)
+- Add **Confirm** component for yes/no confirmation dialogs (45 lines)
+- Improve TUI rendering by replacing `go-pretty` with `bubbletea` table
+
+#### Filesystem Warning
+- Add warning when repository is on network filesystem (NFS, Ceph, SMB)
+- Highlight filesystem name in warning message
 
 ### Changed
 
-- **TUI Framework Migration**: Switch from custom survey module to `charmbracelet/huh` for better terminal UI experience (removed 10,000+ lines of legacy code)
-- **Improved Table Rendering**: Replace `go-pretty` with `bubbletea table` for better TUI rendering in `zeta hot` commands
-- **Enhanced Pager**: Add space key support for page navigation in TUI pager
-- **Diferenco Improvements**:
-  - Add `name` field to `FileStat`
-  - Add `Format()` method to `Patch`
-  - Optimize `MergeParallel` implementation
-  - Improve `SplitWords` algorithm
-  - Enhance Myers diff algorithm
-- **Performance Optimizations**:
-  - Optimize worktree operations
-  - Improve commit decoding efficiency
-  - Enhance system proxy detection accuracy
+#### Keyring Module - Major Rewrite
+- **BREAKING**: Complete rewrite of keyring module (+2,797 lines)
+- Add support for file-based storage backend
+- Add macOS Security framework integration (`keyring_darwin_security.go`, 346 lines)
+- Improve Windows credential management
+- Add Linux file store support
+- Add comprehensive test coverage (+240 lines of tests)
+- Support multiple storage backends: file, security storage, system keyring
+
+#### Diferenco Diff Engine
+- Improve Myers diff algorithm performance
+- Optimize `MergeParallel` implementation
+- Add Unicode text processing module (402 lines)
+- Add `SplitWords` improvement for better word segmentation
+- Add `name` field to `FileStat`
+- Add `Format()` method to `Patch`
+- Total changes: +6,835 lines
+
+#### System Proxy Detection
+- Improve accuracy and completeness of system proxy detection
+- Enhance Windows proxy detection with better registry handling
+- Add URL parsing and validation tests
+- Total changes: +873 lines
+
+#### Hot Module
+- Replace `go-pretty` with `bubbletea` table for better TUI rendering
+- Improve `hot cat` command display and performance
+
+#### Internationalization (i18n)
+- Improve Chinese (zh-CN) translations
+- Add error message translations
+
+#### Dependencies Upgrade
+- **Go**: 1.25 → 1.26
+- **Charm.land v2 ecosystem** (breaking changes):
+  - `charm.land/bubbles/v2` v2.0.0
+  - `charm.land/bubbletea/v2` v2.0.2
+  - `charm.land/glamour/v2` v2.0.0
+  - `charm.land/huh/v2` v2.0.3
+  - `charm.land/lipgloss/v2` v2.0.2
+- `github.com/ProtonMail/go-crypto` 1.3.0 → 1.4.1
+- `golang.org/x/crypto` 0.46.0 → 0.49.0
+- `golang.org/x/net` 0.48.0 → 0.52.0
+- `golang.org/x/sys` 0.39.0 → 0.42.0
+- `golang.org/x/text` 0.32.0 → 0.35.0
+- `github.com/klauspost/compress` 1.18.2 → 1.18.5
+
+#### Dependencies Removed
+- `github.com/jedib0t/go-pretty/v6` (replaced by bubbletea)
+- `github.com/Netflix/go-expect`
+- `github.com/hinshun/vt10x`
+- `github.com/mgutz/ansi`
 
 ### Fixed
 
-- Fix multiple keyring issues on Windows and Unix platforms
-- Fix panic in `wildmatch` pattern matching
-- Fix tree cache corruption issues
-- Fix missing context in commit walker
-- Fix zlib handling edge cases
-- Fix split words boundary issues
+- Fix `AskPassword` and `AskInput` TUI components
+- Fix pager display with empty content
+- Fix keyring issues on Windows platform
+- Fix keyring target name handling
+- Fix `SplitWords` word segmentation logic
+- Fix `wildmatch` panic on edge cases
+- Fix tree cache issues
+- Fix zlib handling
+- Fix `max/min` function edge cases
 - Fix trace color display
-
-### Dependencies
-
-- **Go 1.26**: Upgrade to Go 1.26.0
-- **Removed**: `testify` testing dependency
-- **Updated**:
-  - `charm.land` ecosystem modules (bubbles, bubbletea, glamour, huh, lipgloss)
-  - `github.com/ProtonMail/go-crypto` v1.4.1
-  - `github.com/klauspost/compress` v1.18.5
-  - `github.com/dgraph-io/ristretto/v2` v2.4.0
-  - Multiple `golang.org/x` modules
 
 ### Documentation
 
-- Add CDC (Content-Defined Chunking) documentation (`docs/cdc.md`)
-- Update README with latest features
-- Improve documentation organization
+- Add `docs/design.md` - Design documentation (+306 lines)
+- Add `docs/hot.md` - Hot feature documentation (+309 lines)
+- Improve `docs/pull-strategy.md` - Pull strategy guide
+- Improve `docs/sparse-checkout.md` - Sparse checkout documentation
+- Improve `docs/stash.md` - Stash feature guide (+429 lines)
+- Improve `docs/switch.md` - Switch command documentation (+318 lines)
+- Improve `docs/version-negotiation.md` - Version negotiation (+439 lines)
+- Add `docs/cdc.md` - CDC chunking documentation (+246 lines)
+- Update `docs/zeta.toml.example` with new configuration options
 
-### Internationalization
+### CI/CD
 
-- Complete Chinese (zh-CN) translations
-- Add missing i18n entries
+- Improve Docker image build process
+- Switch to distroless base image for smaller image size
+- Use `bali` for building RPM packages
+- Update CI workflows
 
-## [0.21.0] - 2025-12-16
+### Code Quality
+
+- Remove `testify` dependency, use standard library testing
+- Run `go fix ./...` for automatic code modernization
+- Code cleanup and refactoring across multiple modules
+- Update copyright year to 2026
+
+### Statistics
+
+- **Commits**: 90
+- **Files changed**: 359
+- **Lines added**: 23,477
+- **Lines deleted**: 13,468
+
+---
+
+## [0.21.0] - 2025-03-09
 
 ### Added
+- Initial release with core Git functionality
+- Basic TUI support
+- Keyring integration for credential storage
+- Diff engine with multiple algorithms
 
-- Initial stable release with core version control features
-- Metadata and file data separation architecture
-- Distributed database for metadata storage
-- Object storage for file content
-- Efficient transfer protocol
-- Fragment object support for large files
-- Support for AI model development, game development, and monorepo scenarios
-
-[Unreleased]: https://github.com/antgroup/hugescm/compare/v0.29.0...HEAD
-[0.29.0]: https://github.com/antgroup/hugescm/compare/v0.28.0...v0.29.0
-[0.28.0]: https://github.com/antgroup/hugescm/compare/v0.27.0...v0.28.0
-[0.27.0]: https://github.com/antgroup/hugescm/compare/v0.26.0...v0.27.0
+[Unreleased]: https://github.com/antgroup/hugescm/compare/v0.26.0...HEAD
 [0.26.0]: https://github.com/antgroup/hugescm/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/antgroup/hugescm/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/antgroup/hugescm/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/antgroup/hugescm/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/antgroup/hugescm/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/antgroup/hugescm/releases/tag/v0.21.0

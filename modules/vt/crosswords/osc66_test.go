@@ -1,6 +1,6 @@
 package crosswords
 
-// osc66_test.go — kitty text sizing (OSC 66) parser tests: a port of ghostty's kitty_text_sizing.zig test set; placement is the crane arm (textblock.go).
+// osc66_test.go — kitty text sizing (OSC 66) parser tests: a port of ghostty's kitty_text_sizing.zig test set; placement is the serow arm (textblock.go).
 
 import (
 	"strings"

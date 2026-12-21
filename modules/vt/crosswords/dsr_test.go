@@ -59,7 +59,7 @@ func TestDsrSuiteCursorPosition(t *testing.T) {
 	dsrSuiteWant(t, term, pty, "\x1b[?5;10R", "DECXCPR after 5;10H")
 }
 
-// Ghostty "device status: cursor position with origin mode": CPR/DECXCPR report REGION-relative while DECOM (DECSET 6) is on — region rows 5-20 + `3;5H` under origin reads `\x1b[3;5R`. Crane matches (RFC 0052 §2.8).
+// Ghostty "device status: cursor position with origin mode": CPR/DECXCPR report REGION-relative while DECOM (DECSET 6) is on — region rows 5-20 + `3;5H` under origin reads `\x1b[3;5R`. Serow matches (RFC 0052 §2.8).
 func TestDsrSuiteCursorPosUnderOriginMode(t *testing.T) {
 	term, pty := newTermW(24, 80, 0)
 	feed(term, "\x1b[5;20r\x1b[?6h\x1b[3;5H\x1b[6n")
@@ -92,6 +92,29 @@ func TestDsrSuiteVisibilityModeUnknown(t *testing.T) {
 	pty.Reset()
 	feed(term, "\x1b[?998n")
 	dsrSuiteWant(t, term, pty, "", "?998n visibility query drains")
+}
+
+// Ghostty mode 9001 (win32-input-mode) is tracked: set/reset and DECRQM, no encoder yet.
+func TestDsrSuiteDECRQMWin32Input(t *testing.T) {
+	if got := dsrSuiteChunkReply(t, "", "\x1b[?9001$p"); got != "\x1b[?9001;2$y" {
+		t.Fatalf("DECRQM ?9001 before set = %q, want reset", got)
+	}
+	if got := dsrSuiteChunkReply(t, "\x1b[?9001h", "\x1b[?9001$p"); got != "\x1b[?9001;1$y" {
+		t.Fatalf("DECRQM ?9001 after set = %q, want set", got)
+	}
+	if got := dsrSuiteChunkReply(t, "\x1b[?9001h\x1b[?9001l", "\x1b[?9001$p"); got != "\x1b[?9001;2$y" {
+		t.Fatalf("DECRQM ?9001 after reset = %q, want reset", got)
+	}
+
+	term, _ := newTermW(24, 80, 0)
+	feed(term, "\x1b[?9001h")
+	if !term.Mode().Has(ModeWin32Input) {
+		t.Fatal("?9001h did not set ModeWin32Input")
+	}
+	feed(term, "\x1b[?9001l")
+	if term.Mode().Has(ModeWin32Input) {
+		t.Fatal("?9001l did not clear ModeWin32Input")
+	}
 }
 
 // DECRQM public/ANSI mode reply matrix (the ANSI half of ghostty's "request mode DECRQM ANSI responses", modes 4/20), with the query fed whole and also split at every byte offset. DECRQM is report-only: querying must not flip the underlying mode bit.  Modes 2 (KAM) and 12 (SRM) are tracked reportable bits now (2 reset / 1 set), keyed on the model having no keyboard/echo side effects.
@@ -242,4 +265,67 @@ func TestDsrSuiteTertiaryDA(t *testing.T) {
 	term, pty := newTermW(24, 80, 0)
 	feed(term, "\x1b[=c")
 	dsrSuiteWant(t, term, pty, "\x1bP!|00000000\x1b\\", "DA3")
+}
+
+// libghostty-vt 1.1 (device_status.zig): the DECDSR feature checks that a no-hardware terminal still answers — printer ?15n→?13n, UDK ?25n→?21n, locator ?55n→?50n + type ?56n→?57;0n, DECMSR ?62n→macro-space-0, DECCKSR ?63;Pid n→`DCS Pid!~0000 ST`, integrity ?75n→?70n, sessions ?85n→?83n. esctest's DECDSR runner times out without them.
+func TestDsrSuiteDecdsrFeatureChecks(t *testing.T) {
+	cases := [...]struct {
+		query, want string
+	}{
+		{"\x1b[?15n", "\x1b[?13n"},
+		{"\x1b[?25n", "\x1b[?21n"},
+		{"\x1b[?55n", "\x1b[?50n"},
+		{"\x1b[?56n", "\x1b[?57;0n"},
+		{"\x1b[?62n", "\x1b[0*{"},
+		{"\x1b[?75n", "\x1b[?70n"},
+		{"\x1b[?85n", "\x1b[?83n"},
+		{"\x1b[?63;123n", "\x1bP123!~0000\x1b\\"},
+		{"\x1b[?63n", "\x1bP0!~0000\x1b\\"},
+	}
+	for _, c := range cases {
+		if got := dsrSuiteChunkReply(t, "", c.query); got != c.want {
+			t.Fatalf("DECDSR %q reply = %q, want %q", c.query, got, c.want)
+		}
+	}
+}
+
+// libghostty-vt 1.1 (stream.zig dispatch): DECCKSR is the only private DSR with a second parameter: two params on every other request drain silently, as do three on ?63.
+func TestDsrSuiteDecdsrInvalidShapesDrain(t *testing.T) {
+	if got := dsrSuiteChunkReply(t, "", "\x1b[?15;2n"); got != "" {
+		t.Fatalf("two params on printer request: reply %q, want drain", got)
+	}
+	if got := dsrSuiteChunkReply(t, "", "\x1b[?63;1;2n"); got != "" {
+		t.Fatalf("three params on DECCKSR: reply %q, want drain", got)
+	}
+}
+
+// libghostty-vt 1.1 (XTQMODKEYS): `CSI ? 4 m` echoes the tracked modifyOtherKeys level; the resource is 4 only (unsupported resources drain), and the DECRQSS form (DCS $ q > 4 m ST) shares the payload. NB: ghostty floors the reply at 1 because its encoder is always-numeric; serow's encoder stays silent at level 0, so the report is the tracked value verbatim (deliberate divergence).
+func TestDsrSuiteXTQModKeys(t *testing.T) {
+	term, pty := newTermW(24, 80, 0)
+	feed(term, "\x1b[?4m")
+	dsrSuiteWant(t, term, pty, "\x1b[>4;0m", "?4m before set reports the tracked 0")
+
+	// State 2 (as vim/tmux set it), then the query mirrors the live level.
+	pty.Reset()
+	feed(term, "\x1b[>4;2m\x1b[?4m")
+	dsrSuiteWant(t, term, pty, "\x1b[>4;2m", "?4m after >4;2m reports 2")
+
+	// Plain `>4m` resets to 0.
+	pty.Reset()
+	feed(term, "\x1b[>4m\x1b[?4m")
+	dsrSuiteWant(t, term, pty, "\x1b[>4;0m", "?4m after reset reports 0")
+
+	// Pipeline-shape state 1 also echoes verbatim.
+	pty.Reset()
+	feed(term, "\x1b[>4;1m\x1b[?4m")
+	dsrSuiteWant(t, term, pty, "\x1b[>4;1m", "?4m under state 1 reports 1")
+
+	// Unsupported resources drain; the DECRQSS form shares the payload.
+	pty.Reset()
+	feed(term, "\x1b[?21m")
+	dsrSuiteWant(t, term, pty, "", "?21m unsupported drains")
+
+	pty.Reset()
+	feedDCS(t, term, "\x1b[>4;2m\x1bP$q>4m\x1b\\")
+	dsrSuiteWant(t, term, pty, "\x1bP1$r>4;2m\x1b\\", "DECRQSS >4m under state 2")
 }

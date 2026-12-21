@@ -2,7 +2,7 @@ package crosswords
 
 import "testing"
 
-// TestCanSubCancelsOSCClipboard — RFC 0013 §1.2 (ghostty #14812 posture): a CAN inside an OSC cancels the command silently. The plain-OSC 52 family was the live hazard: the pre-fix parser dispatched the half-written command at the cancel byte, so a clipboard write landed with its payload never closed. Now: no store, no unknownSeq, and the machine keeps working.
+// TestCanSubCancelsOSCClipboard — legacy RFC 0013 §1.2 (ghostty #14812 posture): a CAN inside an OSC cancels the command silently. The plain-OSC 52 family was the live hazard: the pre-fix parser dispatched the half-written command at the cancel byte, so a clipboard write landed with its payload never closed. Now: no store, no unknownSeq, and the machine keeps working.
 func TestCanSubCancelsOSCClipboard(t *testing.T) {
 	term, spy, _ := newSpyTerm(2, 20, 0)
 	// CAN in the middle of an OSC 52 store payload (never closed).
@@ -26,7 +26,7 @@ func TestCanSubCancelsOSCClipboard(t *testing.T) {
 	}
 }
 
-// TestCanSubCancelsKittyAPC — the APC half (RFC 0013 §1.2): CAN/SUB drops the half-written kitty command silently — no reply, no store, no unknownSeq (ApcAbort's contract); a BEL-terminated query afterwards still answers.
+// TestCanSubCancelsKittyAPC — the APC half (legacy RFC 0013 §1.2): CAN/SUB drops the half-written kitty command silently — no reply, no store, no unknownSeq (ApcAbort's contract); a BEL-terminated query afterwards still answers.
 func TestCanSubCancelsKittyAPC(t *testing.T) {
 	term, spy, pty := newSpyTerm(2, 20, 0)
 	// a=q query, cancelled before its terminator: nothing may answer.

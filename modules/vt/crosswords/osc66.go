@@ -1,4 +1,4 @@
-// osc66.go is the kitty text-sizing protocol (OSC 66) at ghostty parser parity; crane lands frames as multicell grid blocks (textblock.go), ghostty drops them stream-side.
+// osc66.go is the kitty text-sizing protocol (OSC 66) at ghostty parser parity; serow lands frames as multicell grid blocks (textblock.go), ghostty drops them stream-side.
 package crosswords
 
 import (

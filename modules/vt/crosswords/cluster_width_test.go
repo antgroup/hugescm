@@ -5,7 +5,7 @@ import (
 
 	"github.com/antgroup/hugescm/modules/displaywidth"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Self-consistency contract: displaywidth's first-cluster (len, width) must predict both the printed cell's absorbed codepoint count (base + Extra.Zerowidth tail) and its printed width.

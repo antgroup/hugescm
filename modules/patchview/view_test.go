@@ -153,18 +153,9 @@ func TestDefaultStatusBar_LongPathDoesNotOverflowWidth(t *testing.T) {
 // JoinVertical(header, mainContent, footer) total exceeds pv.height, the
 // alt-screen renderer pushes the diff pane up into the file list region.
 //
-// SKIPPED on master: the current renderFooter() always produces a footer
-// whose width equals pv.width-1, but FooterBg uses Padding(0,1) so the
-// final block is pv.width+1 wide and wraps to 2 lines on EVERY width.
-// That makes the total view height = window+1 unconditionally. It is a
-// known cosmetic issue (footer takes 2 lines instead of 1, eating one
-// row of diff content) but does NOT reproduce the file-list-overwrite
-// BUG, so we treat it as out-of-scope for this PR and skip these cases
-// until the footer is fixed. Once renderFooter is corrected, drop t.Skip
-// to re-enable the contract.
+// renderFooter keeps its content inside FooterBg's one-column padding,
+// so the footer stays one row and the totals hold for every width.
 func TestPatchView_RenderedSizeFitsWindow(t *testing.T) {
-	t.Skip("known issue: renderFooter() always overflows by 1 column due to FooterBg padding; re-enable after footer fix")
-
 	patches := makeTestPatches(5)
 
 	cases := []struct{ w, h int }{
@@ -222,13 +213,7 @@ func TestPatchView_HeaderHeightMatchesRenderedHeader(t *testing.T) {
 
 // TestPatchView_FooterHeightStaysOne keeps the footer assumption explicit
 // (footerHeight constant is 1).
-//
-// SKIPPED on master for the same reason as TestPatchView_RenderedSizeFitsWindow:
-// the current renderFooter() unconditionally produces a 2-line block due
-// to padding overflow. Re-enable once the footer is fixed.
 func TestPatchView_FooterHeightStaysOne(t *testing.T) {
-	t.Skip("known issue: renderFooter() always wraps to 2 lines; re-enable after footer fix")
-
 	patches := makeTestPatches(2)
 	pv := newTestPatchView(t, patches, 200, 30)
 	if got := lipgloss.Height(pv.renderFooter()); got != footerHeight {

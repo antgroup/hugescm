@@ -12,7 +12,7 @@ import (
 // Inject bursts) races N snapshot readers, a resizer, a keyer, and a selector;
 // the surface must stay self-consistent (geometry matches the grid), the feed
 // must be deterministic when replayed serially, and Close must release every
-// goroutine. Runs under `go test -race ./pkg/vt/ -run TestStressConcurrent`.
+// goroutine. Runs under `go test -race ./modules/vt/ -run TestStressConcurrent`.
 
 const stressConcurrentMs = 500
 
@@ -21,7 +21,7 @@ func TestStressConcurrent(t *testing.T) {
 		t.Skip("stress tier: skipped in -short")
 	}
 	ms := stressConcurrentMs
-	if v, ok := os.LookupEnv("CRANE_VT_STRESS_MS"); ok {
+	if v, ok := os.LookupEnv("SEROW_VT_STRESS_MS"); ok {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			ms = n
 		}

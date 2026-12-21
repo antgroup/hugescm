@@ -1,6 +1,7 @@
 package diffbug
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -28,15 +29,16 @@ func TestDiffText(t *testing.T) {
 	}
 	p, err := diferenco.Unified(t.Context(), &diferenco.Options{
 		From: &diferenco.File{
-			Name: "a.go",
+			Name: "a.txt",
 		},
 		To: &diferenco.File{
-			Name: "a.go",
+			Name: "b.txt",
 		},
-		S1: string(bytesA),
-		S2: string(bytesB),
+		R1: bytes.NewReader(bytesA),
+		R2: bytes.NewReader(bytesB),
 	})
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "binary diff\n")
 		return
 	}
 	e := diferenco.NewUnifiedEncoder(os.Stderr, diferenco.WithColor(color.NewColorConfig()))

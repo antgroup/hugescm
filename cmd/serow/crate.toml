@@ -1,0 +1,15 @@
+name = "serow"
+description = "Serow - HugeSCM commit and review workbench"
+destination = "bin"
+version = "0.30.0"
+# Serow is native UI only: drop mygo's WebKit/web-view support. The whole
+# -ldflags argument rides one environment variable because bali appends
+# each goflags token to `go build` and a repeated -ldflags pair is
+# last-wins (the -X stamps would be lost). The Makefile target fills it:
+#   SEROW_LDFLAGS='-s -w -X ...' bali -M cmd/serow build ...
+goflags = [
+    "-tags",
+    "mygo_nowebview",
+    "-ldflags",
+    "$SEROW_LDFLAGS",
+]

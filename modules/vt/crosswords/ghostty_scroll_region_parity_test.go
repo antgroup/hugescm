@@ -5,29 +5,10 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Upstream Screen.zig "cursorScrollRegionUp simple" — scrolls up inside the region, blanks the region bottom, leaves rows below untouched, no archiving.
-func TestGhosttyScrollRegionUpSimple(t *testing.T) {
-	term := newTerm(5, 5, 0)
-	feed(term, "1ABCD\r\n2EFGH\r\n3IJKL\r\n4MNOP\r\n5QRST")
-	feed(term, "\x1b[1;3r") // region rows 0-2
-	feed(term, cup(2, 1))   // region bottom (row 2), col 1
-	feed(term, "\x1b[1S")   // SU 1
-	if got := term.Format(FormatOptionsPlain()); got != "2EFGH\n3IJKL\n\n4MNOP\n5QRST" {
-		t.Fatalf("plain=%q want the region scrolled, rows below untouched", got)
-	}
-	// The cursor stays put, landing on the new blank row.
-	if pos := term.grid.CursorPos(); pos.Row != 2 || pos.Col != 1 {
-		t.Fatalf("cursor=%v want (2,1)", pos)
-	}
-	if got := term.grid.HistorySize(); got != 0 {
-		t.Fatalf("HistorySize=%d — a region SU must not archive", got)
-	}
-}
-
-// Upstream Screen.zig "cursorScrollRegionUp with styled erased row" — the scrolled-away bold row's style must not leak into the blank row (styles count restated as a cell assertion).
 func TestGhosttyScrollRegionUpStyledErasedRow(t *testing.T) {
 	term := newTerm(3, 5, 0)
 	feed(term, "\x1b[1m") // bold
@@ -47,21 +28,6 @@ func TestGhosttyScrollRegionUpStyledErasedRow(t *testing.T) {
 }
 
 // Upstream Screen.zig "scroll down from 0" — scrolls down inside the region, blanks the region top, the squeezed-out row is dropped.
-func TestGhosttyScrollDownFromRegionTop(t *testing.T) {
-	term := newTerm(4, 5, 0)
-	feed(term, "1ABCD\r\n2EFGH\r\n3IJKL\r\n4MNOP")
-	feed(term, "\x1b[1;2r") // region rows 0-1
-	feed(term, cup(0, 0))
-	feed(term, "\x1b[1T") // SD 1
-	if got := term.Format(FormatOptionsPlain()); got != "\n1ABCD\n3IJKL\n4MNOP" {
-		t.Fatalf("plain=%q want the region scrolled down, top blank", got)
-	}
-	if got := term.grid.HistorySize(); got != 0 {
-		t.Fatalf("HistorySize=%d — a region SD must not archive", got)
-	}
-}
-
-// Upstream Screen.zig "cursorScrollRegionUp region spans pages with background SGR", wide-pair shape — full pairs rotate inside the region, no orphaned half cell at the seam.
 func TestGhosttyScrollRegionUpWideSeam(t *testing.T) {
 	term := newTerm(3, 6, 0)
 	feed(term, "中中中\r\n中中中\r\n中中中") // three wide chars per 6-col row

@@ -7,14 +7,14 @@ Byte-level VT corpus committed as the corpus-e2e regression set.
   (`test/fuzz-libghostty/corpus/*-initial`, commit a60e9e2a5; MIT license).
   94 files, hand-curated byte seeds (plain text, crlf, tab-bs, C0 cooks,
   OSC payloads, escape sequences). They are INPUTS ONLY: the e2e runner
-  (`pkg/vt/corpus_e2e_test.go`) feeds each file through the real
+  (`modules/vt/corpus_e2e_test.go`) feeds each file through the real
   `Surface.Inject` ingress under several chunkings and asserts
   chunk-invariance + the committed fingerprint ledger.
 - `fingerprints.txt` — one line per corpus file:
   `<file> <fnv1a-64 hex> <unknown-seq-count>`. The runner fails on any
   mismatch (screen drift or unknown-drift). Regenerate deliberately with:
 
-  CRANE_CORPUS_WRITE_GOLDEN=1 go test ./pkg/vt/ -run 'TestCorpusE2EFingerprints' -v
+  SEROW_CORPUS_WRITE_GOLDEN=1 go test ./modules/vt/ -run 'TestCorpusE2EFingerprints' -v
 
 Any code change that rewrites the ledger must say why in the commit message.
 
@@ -40,7 +40,17 @@ review ticket):
   every 17th line); keys: space, jj, /search, n. Ends on the second hit page.
 - `top-quit.vt` (932 B) — procps-ng top 3.3.15 `-d 1`; keys: two 1.2 s
   waits, q. Ends one frame after the first refresh.
+- `agent-claude.vt` (11.7 KB, 2026-12-05) — a REAL agent TUI session,
+  Claude Code 2.1.293 under a throwaway HOME: onboarding theme + folder-trust
+  accepted, one prompt (`Reply with exactly the word OK and nothing else.`),
+  captured to the response's settled frame (40 s cap). Recorded at 100x30
+  (the TUI's realistic minimum), not the 20x8 gate dims; the gate replays it
+  at 20x8 and the rio differential also covers 80x24 — all three agree.
+  This stream exposed the formatter's styled-blank trim gap (row tails that
+  are spaces with background/underline/strikeout/inverse were dropped; rio's
+  `renders_on_blank` keeps them); the fix landed with the vector, and the
+  ledger regeneration only ADDED this line — the five earlier fingerprints
+  are unchanged.
 
-Capture scripts live in `tools/vtcap/main.go` (`scripts` map); neither the
-tool nor the fixture-byte provenance is regenerated automatically — recapture
-is a deliberate ledger rewrite.
+Recapturing is manual: neither the fixture bytes nor their provenance is
+regenerated automatically — a recapture is a deliberate ledger rewrite.

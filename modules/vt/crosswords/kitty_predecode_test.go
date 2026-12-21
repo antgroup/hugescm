@@ -55,6 +55,21 @@ func TestKittyPredecodeParityAndOffLockCallable(t *testing.T) {
 	}
 }
 
+// Deleting the store must release the memoized decoded frame with it.
+func TestKittyPredecodeClearedWithStore(t *testing.T) {
+	pixels := []byte{0xFF, 0x00, 0x00, 0x80, 0x00, 0xFF, 0x00, 0xFF}
+	b64 := base64.StdEncoding.EncodeToString(pixels)
+	term := New(4, 8, 0, CursorShapeBlock)
+	term.PrematchKittyTransmit([]byte("\x1b_Ga=T,f=32,s=2,v=1;" + b64 + "\x1b\\"))
+	if term.kittyPredec.gd == nil {
+		t.Fatal("setup: memo not filled")
+	}
+	term.Advance([]byte("\x1b_Ga=d,d=A\x1b\\"))
+	if term.kittyPredec.gd != nil || term.kittyPredec.payload != nil || term.kittyPredec.payloadB64 != nil {
+		t.Fatal("store delete left the decoded frame memoized")
+	}
+}
+
 func TestKittyPredecodeChunkedAndTruncationDecline(t *testing.T) {
 	pixels := []byte{0xFF, 0x00, 0x00, 0x80, 0x00, 0xFF, 0x00, 0xFF}
 	enc := base64.StdEncoding.EncodeToString(pixels)
@@ -99,7 +114,7 @@ func TestKittyPredecodeChunkedAndTruncationDecline(t *testing.T) {
 // BenchmarkPrematchPlainTextChunk prices the pre-pass on a no-ESC chunk.
 func BenchmarkPrematchPlainTextChunk(b *testing.B) {
 	term := newTerm(24, 80, 0)
-	chunk := bytes.Repeat([]byte("crane: plain child output line with no escape sequences at all\r\n"), 16)
+	chunk := bytes.Repeat([]byte("serow: plain child output line with no escape sequences at all\r\n"), 16)
 	b.ReportAllocs()
 
 	for b.Loop() {

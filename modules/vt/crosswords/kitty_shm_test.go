@@ -16,7 +16,7 @@ func TestKittyShmMediaReadsAndUnlinks(t *testing.T) {
 	if _, err := os.Stat("/dev/shm"); err != nil {
 		t.Skip("no /dev/shm on this platform — the darwin leg runs the same reader via raw shm_open")
 	}
-	name := "/crane-graphics-test-shm"
+	name := "/serow-graphics-test-shm"
 	path := "/dev/shm" + name
 	pix := []byte{0xFF, 0x00, 0x00, 0xFF}
 	if err := os.WriteFile(path, pix, 0o600); err != nil {
@@ -38,7 +38,7 @@ func TestKittyShmMediaReadsAndUnlinks(t *testing.T) {
 	}
 
 	// a=T display path over the same medium, second object.
-	name2 := "/crane-graphics-test-shm2"
+	name2 := "/serow-graphics-test-shm2"
 	if err := os.WriteFile("/dev/shm"+name2, pix, 0o600); err != nil {
 		t.Fatalf("setup: create shm object 2: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestKittyShmMediaWindowedRead(t *testing.T) {
 	if _, err := os.Stat("/dev/shm"); err != nil {
 		t.Skip("no /dev/shm on this platform")
 	}
-	name := "/crane-graphics-test-shm-win"
+	name := "/serow-graphics-test-shm-win"
 	body := []byte{0x01, 0x02, 0x03, 0x04, 0x05, 0x06}
 	if err := os.WriteFile("/dev/shm"+name, body, 0o600); err != nil {
 		t.Fatalf("setup: %v", err)
@@ -95,16 +95,16 @@ func TestKittyShmMediaRejections(t *testing.T) {
 			{"bare slash", "/", "EINVAL: invalid data"},
 			{"NUL byte", "kos\x00ca", "EINVAL: invalid data"},
 			{"past NAME_MAX", strings.Repeat("k", 256), "EINVAL: invalid data"},
-			{"missing object", "/crane-no-such-shm", "ENOENT: file not found"},
-			{"missing object, no slash", "crane-relaxed-missing", "ENOENT: file not found"},
-			{"missing object, redundant slashes", "///crane-no-such-shm", "ENOENT: file not found"},
+			{"missing object", "/serow-no-such-shm", "ENOENT: file not found"},
+			{"missing object, no slash", "serow-relaxed-missing", "ENOENT: file not found"},
+			{"missing object, redundant slashes", "///serow-no-such-shm", "ENOENT: file not found"},
 			{"NAME_MAX passes the gate", strings.Repeat("k", 255), "ENOENT: file not found"},
 		}
 		for _, tc := range cases {
 			if got := send(tc.payload); !strings.Contains(got, tc.want) {
 				t.Errorf("%s: response=%q, want containing %q", tc.name, got, tc.want)
 			}
-			if _, err := os.Stat("/dev/shm/crane-no-such-shm"); err == nil {
+			if _, err := os.Stat("/dev/shm/serow-no-such-shm"); err == nil {
 				t.Errorf("%s: unexpectedly created an object", tc.name)
 			}
 		}
@@ -136,7 +136,7 @@ func TestKittyShmMediaRelaxedNameRoundTrip(t *testing.T) {
 		t.Skip("no /dev/shm on this platform — the darwin leg runs the same reader via raw shm_open")
 	}
 	pix := []byte{0x0A, 0x0B, 0x0C, 0x0D}
-	spellings := []string{"crane-relaxed-shm", "//crane-relaxed-shm"}
+	spellings := []string{"serow-relaxed-shm", "//serow-relaxed-shm"}
 	for _, spelling := range spellings {
 		path := "/dev/shm/" + strings.TrimLeft(spelling, "/")
 		if err := os.WriteFile(path, pix, 0o600); err != nil {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // ghostty_stream_core_parity_test.go - upstream stream_terminal.zig deltas.
@@ -17,7 +17,7 @@ func TestGhosttySyncHoldTerminalOwnedTransitions(t *testing.T) {
 	spy := &spyDelegate{}
 	term.SetDelegate(spy)
 
-	// upstream answers ?2026s/r immediately; crane save/restores silently and the restore
+	// upstream answers ?2026s/r immediately; serow save/restores silently and the restore
 	// re-arms the armed window through the same interception as ?h/?l.
 	feed(term, "\x1b[?2026s\x1b[?2026r")
 	if _, pending := term.SyncTimeout(); !pending {

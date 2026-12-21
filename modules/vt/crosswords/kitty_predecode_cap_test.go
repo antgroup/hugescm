@@ -30,8 +30,8 @@ func kittyCapCmd(w, h int) *kittyCommand {
 // keep the skip-decode copy, large frames fall back to the decoded-payload
 // memo (same behavior as an encoded miss).
 func TestKittyPredecodeEncodedCap(t *testing.T) {
-	restore := kittyPredecodeEncodedMax
-	defer func() { kittyPredecodeEncodedMax = restore }()
+	old := kittyPredecodeEncodedMax
+	t.Cleanup(func() { kittyPredecodeEncodedMax = old })
 	kittyPredecodeEncodedMax = 64 // 2x1 RGBA (12 base64 chars) fits; 16x16 (1368) does not
 
 	smallPx, smallB64 := kittyCapPixels(2, 1, 7)
@@ -97,8 +97,8 @@ func TestKittyPredecodeEncodedRejectsDifferentPayload(t *testing.T) {
 // over-cap frame replaces the decoded fields, so it must also drop the previous
 // frame's encoded copy instead of leaving it paired with the new pixels.
 func TestKittyPredecodeEncodedCapClearsOnReplace(t *testing.T) {
-	restore := kittyPredecodeEncodedMax
-	defer func() { kittyPredecodeEncodedMax = restore }()
+	old := kittyPredecodeEncodedMax
+	t.Cleanup(func() { kittyPredecodeEncodedMax = old })
 	kittyPredecodeEncodedMax = 64
 
 	smallPx, smallB64 := kittyCapPixels(2, 1, 5)

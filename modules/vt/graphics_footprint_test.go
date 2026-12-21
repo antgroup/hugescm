@@ -216,12 +216,9 @@ func kittyImageAPC(id uint32, w, h int) []byte {
 		base64.StdEncoding.EncodeToString(buf.Bytes()) + "\x1b\\")
 }
 
-// TestImpliedImageStaleViewClampsToScreen: a stale LARGE SetCellSize
-// view (a pane resized between frames) must not book more rows than the
-// live screen has — the renderer re-fits the image to the pane, so the
-// advance has to agree or scrolling shows blank rows.
+// TestImpliedImageStaleViewClampsToScreen: a stale LARGE SetCellSize view must not book rows beyond the live screen.
 func TestImpliedImageStaleViewClampsToScreen(t *testing.T) {
-	s := newTestSurface(t, 20, 9) // the live screen: 20x9
+	s := newTestSurface(t, 20, 9) // live screen: 20x9
 	rs := s.NewRenderState()
 	s.SetCellSize(8, 16, 80*8, 24*16, 1) // a stale 80x24 pane view
 

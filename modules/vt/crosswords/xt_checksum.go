@@ -1,6 +1,6 @@
 package crosswords
 
-import "github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+import "github.com/antgroup/hugescm/modules/vt/grid"
 
 // DECRQCRA (CSI Pi;Pg;Pt;Pl;Pb;Pr*y) + XTCHECKSUM (CSI Ps#y) checksums, gated behind [SetXTChecksumReport] (default off — checksumming leaks content cell-by-cell; closed keeps the pre-feature drain): `*y` takes <=6 params (Pi echoed, Pg ignored, 1-based rectangle with 0 = screen edge), `#y` 0 restores the DEC checksum else carries the flag bits positionally. Reply = `DCS Pi !~ XXXX ST` (zero-padded), written even for an empty rectangle; RIS and DECSTR restore [SetXTChecksumDefault], and the CSI leaves only the live flags.
 

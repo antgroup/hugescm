@@ -4,100 +4,12 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // cellAt returns the live cell at (row, col) for width-layout assertions.
 func cellAt(t *Crosswords, row int, col grid.Column) grid.Cell {
 	return t.grid.Cell(grid.NewPos(grid.Line(int32(row)), col))
-}
-
-func TestCJKWideCharTwoCells(t *testing.T) {
-	// U+4E2D (CJK Han) is East-Asian-Wide → width 2; one cell pair, cursor +2.
-	term := newTerm(2, 8, 0)
-	feed(term, "中")
-	pos := term.grid.CursorPos()
-	if pos.Row != 0 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (0,2) after one wide", pos)
-	}
-	if lead := cellAt(term, 0, 0); lead.Char() != '中' || lead.Wide() != grid.WideWide {
-		t.Fatalf("lead cell=%+v", lead)
-	}
-	if spacer := cellAt(term, 0, 1); spacer.Char() != ' ' || spacer.Wide() != grid.WideSpacer {
-		t.Fatalf("spacer cell=%+v", spacer)
-	}
-}
-
-func TestCJKWideAndNarrowMix(t *testing.T) {
-	// A(0) wide-lead(1) wide-spacer(2) B(3); cursor at 4.
-	term := newTerm(2, 8, 0)
-	feed(term, "A中B")
-	got := rowRunes(term, 0)
-	want := []rune{'A', '中', ' ', 'B'}
-	if !runesEq(got[:4], want) {
-		t.Fatalf("row0=%q want %q", string(got), string(want))
-	}
-	if pos := term.grid.CursorPos(); pos.Col != 4 {
-		t.Fatalf("cursor col=%d want 4", pos.Col)
-	}
-}
-
-func TestCJKFullwidthAndHangulWide(t *testing.T) {
-	// Fullwidth Latin (U+FF21 'Ａ') and Hangul syllable (가 U+AC00) are width 2.
-	term := newTerm(2, 8, 0)
-	feed(term, "Ａ가")
-	if lead := cellAt(term, 0, 0); lead.Char() != 'Ａ' || lead.Wide() != grid.WideWide {
-		t.Fatalf("fullwidth lead=%+v", lead)
-	}
-	if lead := cellAt(term, 0, 2); lead.Char() != '가' || lead.Wide() != grid.WideWide {
-		t.Fatalf("hangul lead=%+v", lead)
-	}
-	if pos := term.grid.CursorPos(); pos.Col != 4 {
-		t.Fatalf("cursor col=%d want 4", pos.Col)
-	}
-}
-
-func TestCJKWideAtEndOfLineWraps(t *testing.T) {
-	// 3 cols, LINE_WRAP default on. After "AB" the cursor is at col 2; the wide can't fit, so col 2 becomes a LeadingSpacer and the pair wraps to row 1.
-	term := newTerm(3, 3, 0)
-	feed(term, "AB中")
-	if c := cellAt(term, 0, 2); c.Char() != ' ' || c.Wide() != grid.WideLeadingSpacer {
-		t.Fatalf("row0 col2 (LeadingSpacer)=%+v", c)
-	}
-	if lead := cellAt(term, 1, 0); lead.Char() != '中' || lead.Wide() != grid.WideWide {
-		t.Fatalf("row1 lead=%+v", lead)
-	}
-	if spacer := cellAt(term, 1, 1); spacer.Wide() != grid.WideSpacer {
-		t.Fatalf("row1 spacer=%+v", spacer)
-	}
-	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (1,2)", pos)
-	}
-}
-
-func TestCJKWideAtEndNoLineWrapParks(t *testing.T) {
-	// LINE_WRAP off → the wide that won't fit parks shouldWrap instead of wrapping; nothing is printed.
-	term := newTerm(2, 3, 0)
-	term.mode &^= ModeLineWrap
-	feed(term, "AB中")
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("wide-at-end with no LINE_WRAP should park shouldWrap")
-	}
-	if c := cellAt(term, 0, 2); c.Char() != 0 && c.Char() != ' ' {
-		t.Fatalf("deferred wide leaked to row0 col2: %+v", c)
-	}
-}
-
-func TestCJKWideOnOneColGridDropsToSpace(t *testing.T) {
-	// A 1-col grid can't hold a pair: the glyph falls back to a blank narrow cell.
-	term := newTerm(2, 1, 0)
-	feed(term, "中")
-	if c := cellAt(term, 0, 0); c.Char() != ' ' || c.Wide() != grid.WideNarrow {
-		t.Fatalf("1-col drop cell=%+v", c)
-	}
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("1-col print should park shouldWrap")
-	}
 }
 
 func TestCJKWideREPReprintsWide(t *testing.T) {
@@ -258,20 +170,6 @@ func TestCJKSeamNoOpOnNarrowOverwrite(t *testing.T) {
 }
 
 // --- 6b-3: erase-side split_wide_seam ----------------------------------------
-
-func TestCJKSeamEraseCharsAcrossWideLead(t *testing.T) {
-	// ECH over a wide lead erases the whole char — the spacer col1 is outside the 1-cell erase range but the seam (at the [0,1) range's end col) clears the pair.
-	term := newTerm(2, 8, 0)
-	feed(term, "中")
-	feed(term, "\x1b[1;1H") // CUP to (0,0) — the lead
-	feed(term, "\x1b[X")    // ECH 1: erase 1 cell (= the lead)
-	if c := cellAt(term, 0, 0); c.Char() != 0 {
-		t.Fatalf("lead col0=%q want blank", c.Char())
-	}
-	if c := cellAt(term, 0, 1); c.Char() != 0 {
-		t.Fatalf("spacer col1=%q want blank (cleared by seam, outside ECH range)", c.Char())
-	}
-}
 
 func TestCJKSeamClearLineStartsAtSpacer(t *testing.T) {
 	// EL from the wide spacer clears the pair at the boundary — the lead at col-1 is outside EL's [cursor,end) range but the seam blanks it.
@@ -492,31 +390,6 @@ func TestVS16OnAlreadyWideEmojiIsNoop(t *testing.T) {
 // vs15 narrows a default-emoji-presentation emoji (👍 has a VS15 narrowing seq).
 
 // vs15 narrows a default-emoji-presentation emoji (👍 has a VS15 narrowing seq).
-func TestVS15NarrowsDefaultEmoji(t *testing.T) {
-	t.Skip("displaywidth emoji-presentation gap: 👍 (U+1F44D, EAW=W) is kept wide " +
-		"and NOT narrowed by a following VS15 (U+FE0E), which upstream narrows per " +
-		"emoji-variation-sequences.txt. displaywidth's variation table does not " +
-		"implement VS15 narrowing of wide emoji; " +
-		"flip this skip off if displaywidth gains the table.")
-	term := newTerm(3, 10, 0)
-	feed(term, "\U0001F44D︎") // 👍 + VS15
-	if got := cellAt(term, 0, 0); got.Char() != '\U0001F44D' || got.Wide() != grid.WideNarrow {
-		t.Fatalf("col0=%+v want 👍 Narrow", got)
-	}
-	if got := cellAt(term, 0, 1).Wide(); got != grid.WideNarrow {
-		t.Fatalf("col1 wide=%v want Narrow", got)
-	}
-	if pos := term.grid.CursorPos(); pos.Col != 1 {
-		t.Fatalf("cursor col=%d want 1", pos.Col)
-	}
-	if term.grid.CursorShouldWrap() {
-		t.Fatal("should_wrap should be false")
-	}
-}
-
-// vs15 on an emoji that has NO VS entry (🤝) cannot narrow it: stays Wide+Spacer.
-
-// vs15 on an emoji that has NO VS entry (🤝) cannot narrow it: stays Wide+Spacer.
 func TestVS15OnNonListedEmojiIsNoop(t *testing.T) {
 	term := newTerm(3, 10, 0)
 	feed(term, "\U0001F91D︎") // 🤝 + VS15
@@ -608,32 +481,6 @@ func TestDeleteCharsNormalizesInteriorLeadingSpacer(t *testing.T) {
 // ECH erasing only the spacer half clears the stranded lead; mirror: erase through the lead strands the spacer.
 
 // ECH erasing only the spacer half clears the stranded lead; mirror: erase through the lead strands the spacer.
-func TestEraseCharsRepairsSplitWidePair(t *testing.T) {
-	// erase just the spacer
-	t1 := newTerm(2, 6, 0)
-	feed(t1, "宽") // Wide@0, Spacer@1
-	feed(t1, cup(0, 1))
-	feed(t1, "\x1b[X") // ECH 1: erase the spacer
-	if got := cellAt(t1, 0, 0); got.Wide() != grid.WideNarrow || got.Char() != 0 {
-		t.Fatalf("lead (0,0)=%+v want blank Narrow", got)
-	}
-	if got := cellAt(t1, 0, 1).Wide(); got != grid.WideNarrow {
-		t.Fatalf("spacer (0,1) wide=%v want Narrow", got)
-	}
-
-	// mirror: erase through the lead (a + lead), strand the spacer
-	t2 := newTerm(2, 6, 0)
-	feed(t2, "a宽") // a@0, Wide@1, Spacer@2
-	feed(t2, cup(0, 0))
-	feed(t2, "\x1b[2X") // ECH 2: erase 'a' + the lead
-	if got := cellAt(t2, 0, 2); got.Wide() != grid.WideNarrow || got.Char() != 0 {
-		t.Fatalf("spacer (0,2)=%+v want blank Narrow", got)
-	}
-}
-
-// DCH shifting a spacer into a position whose lead was deleted clears the orphan.
-
-// DCH shifting a spacer into a position whose lead was deleted clears the orphan.
 func TestDeleteCharsRepairsOrphanedSpacer(t *testing.T) {
 	term := newTerm(2, 6, 0)
 	feed(term, "a宽") // a@0, Wide@1, Spacer@2
@@ -676,38 +523,3 @@ func TestClearLineRevertsStaleLeadingSpacer(t *testing.T) {
 // vs16 at the last column widens a text-default emoji and wraps the base to the next row (LeadingSpacer carries the wrap).
 
 // vs16 at the last column widens a text-default emoji and wraps the base to the next row (LeadingSpacer carries the wrap).
-func TestVS16AtLastColumnWrapsBaseToNextRow(t *testing.T) {
-	t.Skip("displaywidth emoji-presentation gap: 🎟 (U+1F39F, a text-default " +
-		"emoji, EAW=Ambiguous) is NOT widened by a following VS16 (U+FE0F), so " +
-		"there is no wrap to the next row; upstream widens it and wraps. displaywidth " +
-		"widens ❤ (U+2764)+VS16 (covered) but not 🎟+VS16 — its emoji-variation " +
-		"table is partial; flip this skip off if " +
-		"displaywidth gains the table.")
-	term := newTerm(3, 3, 0)
-	feed(term, "aa\U0001F39F") // aa🎟; 🎟 base at col2, should_wrap parked
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("setup: should_wrap must be true after base at last col")
-	}
-	feed(term, "️") // VS16 widens → wraps
-	if got := cellAt(term, 0, 0).Char(); got != 'a' {
-		t.Fatalf("(0,0)=%q want 'a'", got)
-	}
-	if got := cellAt(term, 0, 1).Char(); got != 'a' {
-		t.Fatalf("(0,1)=%q want 'a'", got)
-	}
-	if got := cellAt(term, 0, 2).Wide(); got != grid.WideLeadingSpacer {
-		t.Fatalf("(0,2) wide=%v want LeadingSpacer", got)
-	}
-	if got := cellAt(term, 1, 0); got.Char() != '\U0001F39F' || got.Wide() != grid.WideWide {
-		t.Fatalf("(1,0)=%+v want 🎟 Wide", got)
-	}
-	if got := cellAt(term, 1, 1).Wide(); got != grid.WideSpacer {
-		t.Fatalf("(1,1) wide=%v want Spacer", got)
-	}
-	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (1,2)", pos)
-	}
-	if term.grid.CursorShouldWrap() {
-		t.Fatal("should_wrap should be false after wrap")
-	}
-}

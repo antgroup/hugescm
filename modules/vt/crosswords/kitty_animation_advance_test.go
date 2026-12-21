@@ -374,3 +374,38 @@ func TestKittyAnimationStoppedAndReanchorPins(t *testing.T) {
 			due, live, base.Add(90*time.Millisecond))
 	}
 }
+
+// TestKittyFrameSequencePlayback pins the drill/zoom frame sequence: a gapless root, two a=f-appended frames with explicit gaps, the a=a r=1 z= root gap, and s=3 playback cycling root → 2 → 3 → root.
+func TestKittyFrameSequencePlayback(t *testing.T) {
+	term := newTerm(4, 8, 10)
+	red := func(int, int) [4]byte { return [4]byte{255, 0, 0, 255} }
+	green := func(int, int) [4]byte { return [4]byte{0, 255, 0, 255} }
+	blue := func(int, int) [4]byte { return [4]byte{0, 0, 255, 255} }
+	kittyAnimPlace(t, term, 71, 1, 1, red)
+	kittySendFrame(t, term, "i=71,f=32,s=1,v=1,x=0,y=0,z=10", kittyAnimRGBA(1, 1, green))
+	kittySendFrame(t, term, "i=71,f=32,s=1,v=1,x=0,y=0,z=10", kittyAnimRGBA(1, 1, blue))
+	// The root is created gapless; a=a r=1 z= is the only way to give it a gap.
+	sendKittyAPC(term, "a=a,i=71,r=1,z=10")
+	anim := kittyRunSeed(t, term, 71)
+	if anim.frameCount() != 3 || anim.rootGapMS != 10 {
+		t.Fatalf("setup: frames=%d rootGap=%d, want 3/10", anim.frameCount(), anim.rootGapMS)
+	}
+
+	step := func(at time.Duration, want []byte, idx, loop uint32) {
+		t.Helper()
+		if !term.KittyAnimationAdvance(base.Add(at)) {
+			t.Fatalf("advance at +%v did not progress", at)
+		}
+		if got := kittyAnimStoredPixels(t, term, 71); !bytes.Equal(got, want) {
+			t.Fatalf("advance at +%v pixels=%X, want %X", at, got, want)
+		}
+		if anim.currentIdx != idx || anim.currentLoop != loop {
+			t.Fatalf("advance at +%v idx=%d loop=%d, want %d/%d", at, anim.currentIdx, anim.currentLoop, idx, loop)
+		}
+	}
+
+	step(10*time.Millisecond, []byte{0, 255, 0, 255}, 1, 0) // frame 2
+	step(20*time.Millisecond, []byte{0, 0, 255, 255}, 2, 0) // frame 3
+	step(30*time.Millisecond, []byte{255, 0, 0, 255}, 0, 1) // wrap to the root, one loop done
+	step(40*time.Millisecond, []byte{0, 255, 0, 255}, 1, 1) // second cycle
+}

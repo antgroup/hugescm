@@ -1,7 +1,9 @@
 package command
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -194,6 +196,9 @@ type ScanRefs struct {
 	Pattern []string `arg:"" optional:"" name:"pattern" help:"Matching pattern, all references are displayed by default"`
 	CWD     string   `short:"C" name:"cwd" help:"Specify repository location" default:"." type:"path"`
 	Oldest  bool     `short:"O" name:"oldest" help:"Sort by time from oldest to newest"`
+	Merged  bool     `short:"M" name:"merged" help:"Only show merged branches"`
+	JSON    bool     `name:"json" help:"Output references in JSON format"`
+	Raw     bool     `name:"raw" help:"Output reference names line by line in plain text"`
 }
 
 func (c *ScanRefs) fixup() {
@@ -229,13 +234,53 @@ func (c *ScanRefs) Run(ctx context.Context, g *Globals) error {
 		fmt.Fprintf(os.Stderr, "scan references error: %v\n", err)
 		return err
 	}
+	if c.Merged {
+		filtered := references.Items[:0]
+		for _, item := range references.Items {
+			if item.Broken || item.Name == references.Current {
+				continue
+			}
+			if !item.Merged() {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		references.Items = filtered
+	}
 	if len(references.Items) == 0 {
 		return nil
+	}
+	if c.JSON {
+		return c.emitJSON(references)
+	}
+	if c.Raw {
+		return c.emitRaw(references)
 	}
 	p := tea.NewProgram(newModel(references))
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "show references error: %v\n", err)
 		return err
+	}
+	return nil
+}
+
+func (c *ScanRefs) emitJSON(references *refs.References) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(references); err != nil {
+		fmt.Fprintf(os.Stderr, "encode references error: %v\n", err)
+		return err
+	}
+	return nil
+}
+
+func (c *ScanRefs) emitRaw(references *refs.References) error {
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush() // nolint
+	for _, item := range references.Items {
+		if _, err := fmt.Fprintln(w, item.Name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

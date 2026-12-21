@@ -1,6 +1,9 @@
 package graphemes
 
-import "unicode/utf8"
+import (
+	"log/slog"
+	"unicode/utf8"
+)
 
 // FromString returns an iterator for the grapheme clusters in the input string.
 // Iterate while Next() is true, and access the grapheme via Value().
@@ -89,14 +92,20 @@ func (iter *Iterator[T]) Next() bool {
 	remaining := iter.data[iter.pos:]
 	advance, _, err := iter.split(remaining, true)
 	if err != nil {
-		panic(err)
+		slog.Error("uax29: split function failed; stopping iteration", "err", err)
+		iter.pos = len(iter.data)
+		return false
 	}
 	if advance <= 0 {
-		panic("splitFunc returned a zero or negative advance")
+		slog.Error("uax29: split function returned a non-positive advance; stopping iteration", "advance", advance)
+		iter.pos = len(iter.data)
+		return false
 	}
 	iter.pos += advance
 	if iter.pos > len(iter.data) {
-		panic("splitFunc advanced beyond end of data")
+		slog.Error("uax29: split function advanced past the data; stopping iteration", "pos", iter.pos, "len", len(iter.data))
+		iter.pos = len(iter.data)
+		return false
 	}
 	return true
 }

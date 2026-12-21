@@ -38,6 +38,9 @@ const afterGlueSet = _Extend | _ZWJ | _SpacingMark
 //     chains glue, and a precomposed syllable followed by a non-jamo breaks
 //     (Korean text keeps the fast lane).
 func GlueAfter(a, b rune) bool {
+	if a < 0x80 && b < 0x80 {
+		return false
+	}
 	pb := runeProperty(b)
 	if pb.is(afterGlueSet) {
 		return true

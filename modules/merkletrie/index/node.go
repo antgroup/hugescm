@@ -31,11 +31,24 @@ type FragmentsGetter func(ctx context.Context, e *index.Entry) *index.Entry
 
 // NewRootNode returns the root node of a computed tree from a index.Index,
 func NewRootNode(ctx context.Context, idx *index.Index, fn FragmentsGetter) noder.Noder {
+	return NewRootNodeWithMatcher(ctx, idx, fn, nil)
+}
+
+// NewRootNodeWithMatcher is NewRootNode pruned by a matcher: an entry
+// whose directories the matcher does not reach is left out, so both
+// sides of a merkletrie diff drop the same subtrees instead of one side
+// reporting the other's pruned entries as changes. Files are never
+// gated themselves, the way the filesystem and tree noders read a
+// matcher.
+func NewRootNodeWithMatcher(ctx context.Context, idx *index.Index, fn FragmentsGetter, matcher noder.Matcher) noder.Noder {
 	const rootNode = ""
 
 	m := map[string]*Node{rootNode: {isDir: true}}
 
 	for _, e := range idx.Entries {
+		if !pathAllowed(matcher, e.Name) {
+			continue
+		}
 		parts := strings.Split(e.Name, "/")
 
 		var fullpath string
@@ -65,6 +78,25 @@ func NewRootNode(ctx context.Context, idx *index.Index, fn FragmentsGetter) node
 	}
 
 	return m[rootNode]
+}
+
+// pathAllowed reports whether a slash path survives the matcher: every
+// directory on the way must match. A name with no directory left is a
+// file of the current level and passes, as matchers gate directories
+// only.
+func pathAllowed(matcher noder.Matcher, name string) bool {
+	for matcher != nil && matcher.Len() != 0 {
+		dir, rest, ok := strings.Cut(name, "/")
+		if !ok {
+			return true
+		}
+		sub, found := matcher.Match(dir)
+		if !found {
+			return false
+		}
+		matcher, name = sub, rest
+	}
+	return true
 }
 
 func (n *Node) String() string {

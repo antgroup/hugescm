@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // The Vt snapshot (contents_formatted) is the differential oracle's serialization interface, so these lock the roundtrip / cursor-visibility / agreement contract byte-for-byte. feed + newTerm are the package's existing helpers (the suite's inputs don't trigger ?2026 sync, so the direct parser path is equivalent).
@@ -83,6 +83,38 @@ func TestFormatterPlainAndVtAgreeOnText(t *testing.T) {
 	}
 }
 
+// TestFormatterKeepsStyledBlankTails: a space that still paints (background,
+// underline, strikeout, inverse) is content; a foreground-only blank run is
+// not (rio's renders_on_blank rule, the agent-TUI input box regression).
+func TestFormatterKeepsStyledBlankTails(t *testing.T) {
+	cases := []struct {
+		name string
+		feed string
+		want string
+	}{
+		{"bg-printed-spaces", "\x1b[44m   \x1b[0m", "\x1b[0;44m   "},
+		{"bg-only-erase", "\x1b[44m\x1b[K", "\x1b[0;44m        "},
+		{"inverse", "\x1b[7m \x1b[0m", "\x1b[0;7m "},
+		{"underline", "\x1b[4m \x1b[0m", "\x1b[0;4m "},
+		{"strikeout", "\x1b[9m \x1b[0m", "\x1b[0;9m "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			term := newTerm(2, 8, 0)
+			feed(term, tc.feed)
+			if snap := term.ContentsFormatted(); !bytes.Contains(snap, []byte(tc.want)) {
+				t.Fatalf("styled blank tail trimmed: want %q in %q", tc.want, snap)
+			}
+		})
+	}
+	// A foreground-only run paints nothing on its spaces: keep trimming it.
+	term := newTerm(2, 8, 0)
+	feed(term, "\x1b[31m   \x1b[0m")
+	if snap := term.ContentsFormatted(); bytes.Contains(snap, []byte("   ")) {
+		t.Fatalf("fg-only blank run should trim: %q", snap)
+	}
+}
+
 func TestCellTextIncludesZeroWidthMarks(t *testing.T) {
 	term := newTerm(2, 10, 10)
 	feed(term, "éX") // e + U+0301 + X
@@ -100,5 +132,18 @@ func TestCellTextIncludesZeroWidthMarks(t *testing.T) {
 	}
 	if got := cellText(0, 1); got != "X" {
 		t.Fatalf("cell_text(0,1)=%q want X", got)
+	}
+}
+
+func TestFormatterPlainTrimsStyleOnlyBlanks(t *testing.T) {
+	term := newTerm(3, 8, 0)
+	feed(term, "\x1b[44m\x1b[K")
+	if got := term.Format(FormatOptionsPlain()); got != "" {
+		t.Fatalf("plain = %q, want empty (a background-erased row is not text)", got)
+	}
+	term = newTerm(3, 8, 0)
+	feed(term, "hi\x1b[44m\x1b[K")
+	if got := term.Format(FormatOptionsPlain()); got != "hi" {
+		t.Fatalf("plain = %q, want %q", got, "hi")
 	}
 }

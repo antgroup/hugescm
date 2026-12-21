@@ -3,10 +3,10 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
-// RFC 0019 C0-2 pin: 2027 lays a ZWJ family as wide pair + zero-width tails.
+// legacy RFC 0019 C0-2 pin: 2027 lays a ZWJ family as wide pair + zero-width tails.
 
 // printEsc feeds prefixes the legacy-lane reset before the payload.
 func printEsc(term *Crosswords, s string) { feed(term, s) }
@@ -75,5 +75,5 @@ func TestZWJLegacyLaneConsistent(t *testing.T) {
 	if runes[pos.Col-2] != 'X' || runes[pos.Col-1] != 'Y' {
 		t.Fatalf("legacy follower misplaced: cursor col=%d row=%q (the XY must sit right behind the cursor)", pos.Col, string(runes))
 	}
-	t.Logf("legacy family row (RFC 0005 ledger, twins by design today): %q", string(runes))
+	t.Logf("legacy family row (legacy RFC 0005 ledger, twins by design today): %q", string(runes))
 }

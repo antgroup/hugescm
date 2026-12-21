@@ -4,7 +4,7 @@ package crosswords
 import (
 	"math"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // windowOps answers XTWINOPS (`CSI Ps ; Ps ; Ps t`) — params default 0, so a bare `CSI t` reads as function 0; the xterm 14/16/18/21/22/23 subset and DECSLPP (Ps >= 24) are answered, unsupported subfunctions keep the drain.
@@ -94,22 +94,29 @@ func (t *Crosswords) tertiaryDA() {
 	t.writePTY([]byte("\x1bP!|00000000\x1b\\"))
 }
 
-// deviceStatusPrivate answers the private-form DSRs: DECXCPR (`CSI ? 6 n`) reports `CSI ? {row} ; {col} R` (no page element — the kitty/tmux form, vim parses both), `CSI ? 996 n` the color-scheme query (mode-independent); XTSMGRAPHICS (?S) stays drained.
-func (t *Crosswords) deviceStatusPrivate(fn int) {
+// deviceStatusPrivate answers the private-form DSRs: DECXCPR (`CSI ? 6 n`) reports `CSI ? {row} ; {col} R` (no page element — the kitty/tmux form, vim parses both), `CSI ? 996 n` the color-scheme query (mode-independent); the DECDSR feature checks (ghostty 1.1 / esctest numbers) answer with the no-hardware replies — printer ?15→?13n, UDK ?25→?21n, locator ?55→?50n + type ?56→?57;0n, DECMSR ?62→macro-space `CSI 0*{`, integrity ?75→?70n, sessions ?85→?83n, DECCKSR ?63→`DCS {id}!~0000 ST` (no DECDMAC so the checksum is zero; the echoed id rides the DCS even when 0); XTSMGRAPHICS (?S) stays drained.
+func (t *Crosswords) deviceStatusPrivate(fn, checksumID int) {
 	switch fn {
 	case 6:
 		// Region-relative under origin mode, mirroring DSR 6.
-		pos := t.grid.CursorPos()
-		row, col := int(pos.Row)+1, int(pos.Col)+1
-		if t.mode.Has(ModeOrigin) {
-			if row -= int(t.scrollStart); row < 1 {
-				row = 1
-			}
-			if col -= int(t.marginLeft); col < 1 {
-				col = 1
-			}
-		}
+		row, col := t.cursorReport()
 		t.writeTTYf("\x1b[?%d;%dR", row, col)
+	case 15:
+		t.writePTY([]byte("\x1b[?13n"))
+	case 25:
+		t.writePTY([]byte("\x1b[?21n"))
+	case 55:
+		t.writePTY([]byte("\x1b[?50n"))
+	case 56:
+		t.writePTY([]byte("\x1b[?57;0n"))
+	case 62:
+		t.writePTY([]byte("\x1b[0*{"))
+	case 63:
+		t.writeTTYf("\x1bP%d!~0000\x1b\\", checksumID)
+	case 75:
+		t.writePTY([]byte("\x1b[?70n"))
+	case 85:
+		t.writePTY([]byte("\x1b[?83n"))
 	case 996:
 		t.colorSchemeQuery()
 	}

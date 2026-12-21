@@ -70,6 +70,13 @@ Built on Git's principles without its historical constraints.
 |----------|-------------|
 | [cdc.md](./docs/cdc.md) | CDC Chunking - Content-Defined Chunking implementation and configuration |
 | [hot.md](./docs/hot.md) | hot command - Git repository maintenance tool for cleanup, migration, and optimization |
+| [status-perf-large-file.md](./docs/status-perf-large-file.md) | status/add performance optimization for large files |
+
+### Desktop Client
+
+| Document | Description |
+|----------|-------------|
+| [Serow](./docs/desktop/README.md) | Commit and review workbench for large HugeSCM repositories (experimental) |
 
 ## Build
 

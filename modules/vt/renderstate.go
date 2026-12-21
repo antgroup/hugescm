@@ -5,7 +5,7 @@ import (
 
 	"github.com/antgroup/hugescm/modules/graphics"
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // renderstate.go is the read side of the pull model: snapshots pulled under the Surface lock, rendered without it.
@@ -16,6 +16,22 @@ type ViewportSelection struct {
 	IsBlock                              bool
 	// StartClipped/EndClipped mark an end the viewport edge cut off, so the silhouette rounds no corner there.
 	StartClipped, EndClipped bool
+}
+
+// RowMeta is one viewport row's passive shell-integration metadata: the
+// OSC 133/633 prompt mark, the command line stamped on a prompt row, and
+// the nonzero exit code of its finished command.
+type RowMeta struct {
+	Prompt      grid.SemanticPrompt
+	CommandLine string
+	ExitCode    int
+}
+
+// promptCacheKey invalidates the sticky-command cache when the viewport
+// offset, row contents or prompt metadata move.
+type promptCacheKey struct {
+	offset, history, cols int
+	rowGen, promptGen     uint64
 }
 
 // RenderState is the host-pulled snapshot; build once with the [Surface], Update before each render.
@@ -30,6 +46,15 @@ type RenderState struct {
 	rows [][]grid.RenderCell
 	// dirty[i] is the render-skip hint; [ResetDirty] clears it locally, never the grid.
 	dirty []bool
+	// meta[i] is viewport row i's shell-integration metadata, refreshed
+	// every Update even when the cell snapshot stays frozen.
+	meta []RowMeta
+	// aboveMeta is the nearest prompt row above the viewport top, used by
+	// the sticky command header.
+	aboveMeta RowMeta
+	aboveOK   bool
+	aboveKey  promptCacheKey
+	aboveSet  bool
 
 	columns       int
 	cursorLine    int
@@ -52,8 +77,15 @@ type RenderState struct {
 
 	// virtualPlacements is the kitty U=1 registry snapshot; same reuse-in-place contract as overlays.
 	virtualPlacements []graphics.VirtualPlacement
+	// virtualVersion gates the registry snapshot: rebuilt only when the core's placements changed.
+	virtualVersion uint64
 	// virtualImages is the kitty transmit-only store snapshot; same reuse-in-place contract.
 	virtualImages []graphics.PlacedImage
+	// virtualImagesVersion gates the store snapshot: rebuilt only when the core's images changed.
+	virtualImagesVersion uint64
+
+	// spare is the retired-row free list: Update pops a buffer per changed row and pushes back the row it replaced, so steady state never allocates.
+	spare [][]grid.RenderCell
 
 	// glossary is the Glyph Protocol snapshot; Record bytes are shared READ-ONLY.
 	glossary        []crosswords.GlyphRegistration
@@ -63,6 +95,8 @@ type RenderState struct {
 	snapExtras map[grid.ExtrasKey]*grid.CellExtra
 	// snapExtrasNew counts new interning since the last rebuild — the CADENCE trigger, not a size check.
 	snapExtrasNew int
+	// snapByID caches this Update's extras-id resolution; the table is immutable under the lock.
+	snapByID map[uint32]*grid.CellExtra
 }
 
 // NewRenderState builds an empty RenderState bound to the surface.
@@ -70,7 +104,7 @@ func NewRenderState(s *Surface) *RenderState {
 	return &RenderState{surface: s}
 }
 
-// Overlays returns the inline-image placements; stable across a lock-free render, empty until the first image.
+// Overlays returns the inline-image placements; stable across a lock-free render, Pixels alias immutable bytes — consume before the next Update.
 func (rs *RenderState) Overlays() []graphics.PlacedImage { return rs.overlays }
 
 // VirtualPlacements returns the kitty U=1 placement registry; nil until a=p;U=1 / a=T;U=1 lands.
@@ -81,7 +115,7 @@ func (rs *RenderState) VirtualPlacements() []graphics.VirtualPlacement {
 // VirtualImages returns the kitty transmit-only store as source-only placements; reuse contract as [Overlays].
 func (rs *RenderState) VirtualImages() []graphics.PlacedImage { return rs.virtualImages }
 
-// Glossary returns the Glyph Protocol registrations in FIFO order; empty until the first registration.
+// Glossary returns the Glyph Protocol registrations in FIFO order; Record/Colrv0 alias immutable vt storage.
 func (rs *RenderState) Glossary() []crosswords.GlyphRegistration { return rs.glossary }
 
 // GlossaryStamp returns the glossary mutation stamp; invalidation compares stamps instead of diffing.
@@ -92,11 +126,15 @@ func (rs *RenderState) Update() {
 	s := rs.surface
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// CRANE_IMAGE_LOCK_TRACE: registered after Unlock ⇒ runs first; the stamp ends at the true release edge.
+	// SEROW_IMAGE_LOCK_TRACE: registered after Unlock ⇒ runs first; the stamp ends at the true release edge.
 	defer lockHoldAt("renderstate.update")()
 
 	term := s.term
+	if rs.snapByID != nil {
+		clear(rs.snapByID)
+	}
 	g := term.Grid()
+	prevOffset := rs.displayOffset
 	rs.columns = g.Columns()
 	screenLines := g.ScreenLines()
 	displayOffset := g.DisplayOffset()
@@ -105,7 +143,7 @@ func (rs *RenderState) Update() {
 	rs.historySize = int64(g.HistorySize())
 
 	// Full-damage coalescer: while set every row is re-copied AND reports dirty.
-	fullDamage := term.ConsumeFullDamage()
+	fullDamage, scrollShift, scrollOK := term.ConsumeDamage()
 
 	// Grow/shrink the snapshot buffers to the current screen height; a grow appends nil slots (nil never reuses).
 	for len(rs.rows) < screenLines {
@@ -114,25 +152,48 @@ func (rs *RenderState) Update() {
 	}
 	rs.rows = rs.rows[:screenLines]
 	rs.dirty = rs.dirty[:screenLines]
+	for len(rs.meta) < screenLines {
+		rs.meta = append(rs.meta, RowMeta{})
+	}
+	rs.meta = rs.meta[:screenLines]
+	if len(rs.spare) > screenLines {
+		rs.spare = rs.spare[:screenLines]
+	}
+
+	// A full-screen scroll moves frozen snapshot rows with the grid; only newly exposed rows need copying.
+	rotate := fullDamage && scrollOK && scrollShift != 0 && prevOffset == 0 && displayOffset == 0 &&
+		screenLines > 0 && scrollShift > -screenLines && scrollShift < screenLines
+	if rotate {
+		rs.rotateSnapshotRows(scrollShift)
+	}
 
 	// Snapshot each visible row: read+reset the grid row's Dirty, then copy only the rows that changed.
 	for i := range screenLines {
 		gridLine := grid.Line(int32(i) - int32(displayOffset))
 		gridRow := g.Row(gridLine)
+		rs.meta[i] = RowMeta{Prompt: gridRow.SemanticPrompt, CommandLine: gridRow.CommandLine, ExitCode: gridRow.CommandExitCode}
 		dirty := gridRow.Dirty
 		rs.dirty[i] = dirty || fullDamage
 		gridRow.Dirty = false
 		prev := rs.rows[i]
+		if rotate && !dirty && prev != nil && len(prev) == gridRow.Len() {
+			continue
+		}
 		if !dirty && !fullDamage && prev != nil && len(prev) == gridRow.Len() {
 			rs.rows[i] = prev // unchanged row: keep the frozen earlier snapshot
 			continue
 		}
-		rs.rows[i] = rs.copyRow(g, gridRow, i)
+		rs.rows[i] = rs.copyRowInto(rs.takeSpare(gridRow.Len()), g, gridRow, i)
+		rs.putSpare(prev)
 		// The CADENCE check runs after the copied row is assigned into rs.rows, so a rebuild cannot drop its entries.
 		if rs.snapExtrasNew > snapExtrasCap {
 			rs.rebuildSnapExtras()
 		}
 	}
+	if len(rs.spare) > screenLines {
+		rs.spare = rs.spare[:screenLines]
+	}
+	rs.updateCommandAbove(g, displayOffset)
 
 	// Cursor: the grid position is reported even when the viewport is scrolled.
 	cursor := g.CursorPos()
@@ -149,8 +210,14 @@ func (rs *RenderState) Update() {
 	rs.overlays = append(rs.overlays[:0], term.ReadGraphics()...)
 
 	// Kitty U=1 snapshot: placement registry + transmit-only store, copied under the same lock.
-	rs.virtualPlacements = append(rs.virtualPlacements[:0], term.ReadKittyVirtualPlacements()...)
-	rs.virtualImages = append(rs.virtualImages[:0], term.ReadKittyImages()...)
+	if v := term.KittyVirtualVersion(); v != rs.virtualVersion {
+		rs.virtualVersion = v
+		rs.virtualPlacements = append(rs.virtualPlacements[:0], term.ReadKittyVirtualPlacements()...)
+	}
+	if v := term.KittyImageVersion(); v != rs.virtualImagesVersion {
+		rs.virtualImagesVersion = v
+		rs.virtualImages = append(rs.virtualImages[:0], term.ReadKittyImages()...)
+	}
 
 	// Glyph Protocol snapshot: reloaded only when the glossary stamp moved; Record bytes alias vt-owned storage.
 	if v := term.GlossaryVersion(); v != rs.glossaryVersion {
@@ -179,15 +246,60 @@ func (rs *RenderState) Update() {
 	}
 }
 
+// takeSpare pops a reusable buffer of at least n cells.
+func (rs *RenderState) takeSpare(n int) []grid.RenderCell {
+	if k := len(rs.spare); k > 0 {
+		buf := rs.spare[k-1]
+		rs.spare = rs.spare[:k-1]
+		if cap(buf) >= n {
+			return buf[:n]
+		}
+	}
+	return make([]grid.RenderCell, n)
+}
+
+// putSpare retires a replaced row buffer for reuse; it keeps only its capacity.
+func (rs *RenderState) putSpare(buf []grid.RenderCell) {
+	if buf == nil {
+		return
+	}
+	rs.spare = append(rs.spare, buf[:0])
+}
+
+// rotateSnapshotRows shifts frozen rows so the next update copies only newly exposed ones, recycling the rows that fall off.
+func (rs *RenderState) rotateSnapshotRows(shift int) {
+	n := len(rs.rows)
+	if shift > 0 {
+		for _, row := range rs.rows[:shift] {
+			rs.putSpare(row)
+		}
+		copy(rs.rows, rs.rows[shift:])
+		clear(rs.rows[n-shift:])
+		return
+	}
+	k := -shift
+	for _, row := range rs.rows[n-k:] {
+		rs.putSpare(row)
+	}
+	copy(rs.rows[k:], rs.rows[:n-k])
+	clear(rs.rows[:k])
+}
+
 // copyRow returns a detached copy of a grid row, rehydrating extras and resolving block roles top-down against the rows above.
 func (rs *RenderState) copyRow(g *grid.Grid, gridRow *grid.Row, line int) []grid.RenderCell {
+	return rs.copyRowInto(make([]grid.RenderCell, gridRow.Len()), g, gridRow, line)
+}
+
+// copyRowInto fills dst from gridRow; dst must have the row's length.
+func (rs *RenderState) copyRowInto(dst []grid.RenderCell, g *grid.Grid, gridRow *grid.Row, line int) []grid.RenderCell {
 	src := gridRow.All()
-	dst := make([]grid.RenderCell, len(src))
 	// Style runs resolve once per run; the run key is the cell's WHOLE packed value, not the id.
 	lastID := ^uint32(0)
 	var lastBGOnly bool
 	lastBgPacked := ^uint64(0)
 	var rcTmpl grid.RenderCell
+	var lastExtrasID uint32
+	var lastExtras *grid.CellExtra
 	for i, c := range src {
 		rc := &dst[i]
 		bgOnly := c.IsBGOnly()
@@ -223,12 +335,26 @@ func (rs *RenderState) copyRow(g *grid.Grid, gridRow *grid.Row, line int) []grid
 		rc.Wide = c.Wide()
 		rc.Block = grid.BlockRef{}
 		// Extras exist only on text cells: a bg-only cell's extras field is the BgRgb blue byte.
-		if !bgOnly && c.ExtrasID() != 0 {
-			ext := rs.snapExtra(g.ExtrasContent(c.ExtrasID()))
-			if ext != nil {
-				rc.Extra = ext
-				if ext.TextBlock.Scale != 0 {
-					rc.Block = grid.BlockRef{Role: grid.BlockLead, Line: int32(line), Col: int32(i)}
+		if !bgOnly {
+			if id := c.ExtrasID(); id != 0 {
+				ext := lastExtras
+				if id != lastExtrasID {
+					if cached, ok := rs.snapByID[id]; ok {
+						ext = cached
+					} else {
+						ext = rs.snapExtra(g, id)
+						if rs.snapByID == nil {
+							rs.snapByID = make(map[uint32]*grid.CellExtra)
+						}
+						rs.snapByID[id] = ext
+					}
+					lastExtrasID, lastExtras = id, ext
+				}
+				if ext != nil {
+					rc.Extra = ext
+					if ext.TextBlock.Scale != 0 {
+						rc.Block = grid.BlockRef{Role: grid.BlockLead, Line: int32(line), Col: int32(i)}
+					}
 				}
 			}
 		}
@@ -287,15 +413,19 @@ func (rs *RenderState) blockLeadAbove(line, col int) (int, int, bool) {
 // snapExtrasCap bounds [RenderState.snapExtras]; the rebuild trigger is a cadence counter, not map size.
 const snapExtrasCap = 4096
 
-// snapExtra interns content into the snapshot's extras map; nil/empty content resolves to nil.
-func (rs *RenderState) snapExtra(e *grid.CellExtra) *grid.CellExtra {
+// snapExtra interns id's content into the snapshot's extras map; nil/empty content resolves to nil.
+func (rs *RenderState) snapExtra(g *grid.Grid, id uint32) *grid.CellExtra {
+	e := g.ExtrasContent(id)
 	if e == nil || e.IsEmpty() {
 		return nil
 	}
 	if rs.snapExtras == nil {
 		rs.snapExtras = make(map[grid.ExtrasKey]*grid.CellExtra)
 	}
-	key := grid.ExtrasKeyOf(*e)
+	key, ok := g.ExtrasKey(id)
+	if !ok {
+		key = grid.ExtrasKeyOf(*e)
+	}
 	if p, ok := rs.snapExtras[key]; ok {
 		return p
 	}
@@ -414,6 +544,52 @@ func (rs *RenderState) HistorySize() int { return int(rs.historySize) }
 
 // AltScreen reports whether the alternate screen (full-screen TUIs) is active.
 func (rs *RenderState) AltScreen() bool { return rs.altScreen }
+
+// RowMeta returns the shell-integration metadata of viewport row line.
+func (rs *RenderState) RowMeta(line int) RowMeta {
+	if line < 0 || line >= len(rs.meta) {
+		return RowMeta{}
+	}
+	return rs.meta[line]
+}
+
+// CommandAbove returns the nearest prompt row above the viewport top
+// when the viewport has scrolled past its prompt; the host draws it as a
+// sticky command header. The top visible row being a prompt hides it.
+func (rs *RenderState) CommandAbove() (RowMeta, bool) {
+	if !rs.aboveOK {
+		return RowMeta{}, false
+	}
+	return rs.aboveMeta, true
+}
+
+// updateCommandAbove refreshes the sticky command header's source row;
+// it scans scrollback only when the offset, rows or prompt metadata moved.
+func (rs *RenderState) updateCommandAbove(g *grid.Grid, offset int) {
+	key := promptCacheKey{
+		offset: offset, history: g.HistorySize(), cols: g.Columns(),
+		rowGen: g.RowMoveGen(), promptGen: g.PromptGen(),
+	}
+	if rs.aboveSet && key == rs.aboveKey {
+		return
+	}
+	rs.aboveKey, rs.aboveSet = key, true
+	rs.aboveOK = false
+	rs.aboveMeta = RowMeta{}
+	top := grid.Line(-offset)
+	if g.Row(top).SemanticPrompt == grid.SemanticPromptPrompt {
+		return
+	}
+	oldest := -g.HistorySize()
+	for r := int(top) - 1; r >= oldest; r-- {
+		row := g.Row(grid.Line(int32(r)))
+		if row.SemanticPrompt == grid.SemanticPromptPrompt {
+			rs.aboveMeta = RowMeta{Prompt: row.SemanticPrompt, CommandLine: row.CommandLine, ExitCode: row.CommandExitCode}
+			rs.aboveOK = true
+			return
+		}
+	}
+}
 
 // Selection returns the live drag selection in viewport coordinates, or nil when there is none.
 func (rs *RenderState) Selection() *ViewportSelection {

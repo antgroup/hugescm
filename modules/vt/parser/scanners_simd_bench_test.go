@@ -1,10 +1,10 @@
-//go:build crane_simd && goexperiment.simd
+//go:build serow_simd && goexperiment.simd
 
 package parser
 
 import "testing"
 
-// scanners_simd_bench_test.go — the scanner-level A/B under the crane_simd gate: the vector find* (this build's entry points) against the always-compiled SWAR find* over identical corpora, live (GOEXPERIMENT=simd go test -tags crane_simd -bench 'BenchmarkScannerAB' -benchmem). SetBytes makes the lines MB/s; pair one run with GODEBUG=simd=+512 to see the runtime's 64-lane AVX-512 path against the default 16-lane clamp.
+// scanners_simd_bench_test.go — the scanner-level A/B under the serow_simd gate: the vector find* (this build's entry points) against the always-compiled SWAR find* over identical corpora, live (GOEXPERIMENT=simd go test -tags serow_simd -bench 'BenchmarkScannerAB' -benchmem). SetBytes makes the lines MB/s; pair one run with GODEBUG=simd=+512 to see the runtime's 64-lane AVX-512 path against the default 16-lane clamp.
 
 // benchScannerData builds a stop-free printable corpus (the FULL-scan case: both implementations must walk every byte); stops(kib) drops one ESC per the given spacing to measure the exit path separately — a corpus WITH dense stops measures only the head.
 func benchScannerData(kib int) []byte {
@@ -52,7 +52,7 @@ func benchScannerAB(b *testing.B, name string, f, swar func([]byte) int, data []
 	})
 }
 
-// BenchmarkScannerAB: the two dominant stop classes stand in for all four scanners (findOscBoundary's table brackets findStringC0's; findNonPrintable's adds only ge80/eq7f; findDcsBoundary is the wide side). Both f and swar run in the SAME build: f = this build's crane_simd entry point (the vector path), swar = the always-compiled baseline.
+// BenchmarkScannerAB: the two dominant stop classes stand in for all four scanners (findOscBoundary's table brackets findStringC0's; findNonPrintable's adds only ge80/eq7f; findDcsBoundary is the wide side). Both f and swar run in the SAME build: f = this build's serow_simd entry point (the vector path), swar = the always-compiled baseline.
 func BenchmarkScannerAB(b *testing.B) {
 	for _, c := range []struct {
 		name string

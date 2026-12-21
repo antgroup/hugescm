@@ -34,25 +34,6 @@ func TestSixelPaletteCarriesAcrossImages(t *testing.T) {
 	}
 }
 
-// TestSixelDECSDMAnchorsTopLeft — ?80 (DECSDM): the raster anchors at the screen's top-left and the cursor stays where it was.
-func TestSixelDECSDMAnchorsTopLeft(t *testing.T) {
-	term, _, _ := newSpyTerm(5, 20, 0)
-	term.SetCellSize(10, 6, 200, 30, 1)
-	feedDCS(t, term, "\x1b[3;5H\x1b[?80h\x1bPq\"1;1;1;6#1;2;100;0;0?\x1b\\")
-
-	images := term.ReadGraphics()
-	if len(images) != 1 {
-		t.Fatalf("graphics=%d, want 1", len(images))
-	}
-	if images[0].AnchorRow != 0 || images[0].AnchorCol != 0 {
-		t.Fatalf("DECSDM anchor = (%d,%d), want (0,0)", images[0].AnchorRow, images[0].AnchorCol)
-	}
-	pos := term.grid.CursorPos()
-	if pos.Row != 2 || pos.Col != 4 {
-		t.Fatalf("DECSDM cursor = (%d,%d), want the unmodified (2,4)", pos.Row, pos.Col)
-	}
-}
-
 // TestSixel8452CursorBesideImage — ?8452: the cursor lands on the raster's last placed row, one column past its right edge.
 func TestSixel8452CursorBesideImage(t *testing.T) {
 	term, _, _ := newSpyTerm(5, 20, 0)

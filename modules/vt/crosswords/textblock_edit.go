@@ -1,7 +1,7 @@
 package crosswords
 
 import (
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // OSC 66 edit controls erase whole every block an edit would tear (kitty text-sizing spec, "Interaction with other terminal controls"); kept divergence: IRM insert does not shift blocks right.

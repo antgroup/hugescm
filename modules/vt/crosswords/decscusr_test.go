@@ -82,16 +82,6 @@ func TestDecscusrInvalidIdsAreNoOps(t *testing.T) {
 	}
 }
 
-// TestSetCursorShapeLive pins the host-facing setter: it changes the
-// live glyph and the default DECSCUSR 0 resets to.
-func TestSetCursorShapeLive(t *testing.T) {
-	term := newTerm(6, 20, 100)
-	term.SetCursorShape(CursorShapeUnderline)
-	scusrWant(t, term, CursorShapeUnderline, false, "host setter is live")
-	feed(term, "\x1b[ q")
-	scusrWant(t, term, CursorShapeUnderline, false, "DECSCUSR 0 resets to the host default")
-}
-
 // A multi-parameter DECSCUSR reads only the FIRST parameter group (xterm Ps shape): `CSI 2;1 q` is id 2 (block, steady), not id 1.
 func TestDecscusrMultiParamTakesFirst(t *testing.T) {
 	term := newTerm(24, 80, 0)
@@ -162,4 +152,14 @@ func TestDECSCUSRInvalidPsIsNoOp(t *testing.T) {
 	if term.cursorShape != term.defaultCursorShape || term.blinkingCursor {
 		t.Fatalf("DECSCUSR 0 = %v blink=%v, want default+steady", term.cursorShape, term.blinkingCursor)
 	}
+}
+
+// TestSetCursorShapeLive pins the host-facing setter: it changes the
+// live glyph and the default DECSCUSR 0 resets to.
+func TestSetCursorShapeLive(t *testing.T) {
+	term := newTerm(6, 20, 100)
+	term.SetCursorShape(CursorShapeUnderline)
+	scusrWant(t, term, CursorShapeUnderline, false, "host setter is live")
+	feed(term, "\x1b[ q")
+	scusrWant(t, term, CursorShapeUnderline, false, "DECSCUSR 0 resets to the host default")
 }

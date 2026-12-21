@@ -103,7 +103,38 @@ func (w *Worktree) Status(ctx context.Context, verbose bool) (Status, error) {
 	return w.status(ctx, hash)
 }
 
+// StatusPaths is the watcher's incremental read: the status of paths
+// only, root-relative and slash-separated, where a path also covers
+// everything below it. Both diffs are pruned to the named paths'
+// directories, so untouched parts of the tree are neither walked nor
+// hashed. An empty list, ".", or a path outside the worktree means the
+// whole tree, as Status.
+func (w *Worktree) StatusPaths(ctx context.Context, paths []string) (Status, error) {
+	scope, full := statusPathScope(paths)
+	if full {
+		return w.Status(ctx, false)
+	}
+	var hash plumbing.Hash
+	ref, err := w.Current()
+	if err != nil && !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil, err
+	}
+	if err == nil {
+		hash = ref.Hash()
+	}
+	return w.statusScoped(ctx, hash, scope)
+}
+
 func (w *Worktree) status(ctx context.Context, commit plumbing.Hash) (Status, error) {
+	return w.statusScoped(ctx, commit, nil)
+}
+
+// statusScoped is status narrowed to the scope's root-relative paths
+// (nil keeps the whole tree). The matcher prunes the traversal on all
+// three sides — HEAD tree, index, worktree — so a diff never reports
+// the other side's pruned entries as changes; rows outside the scope
+// are dropped at the end, which also keeps sparse-checkout semantics.
+func (w *Worktree) statusScoped(ctx context.Context, commit plumbing.Hash, scope []string) (Status, error) {
 	s := make(Status)
 
 	// Load the index only once per Status() call and share it between
@@ -119,18 +150,37 @@ func (w *Worktree) status(ctx context.Context, commit plumbing.Hash) (Status, er
 		return nil, err
 	}
 
-	left, err := w.diffCommitWithStagingFromIndex(ctx, commit, idx, false)
+	matcher := w.statusMatcher(scope)
+	var sparse noder.SparseMatcher
+	if scope != nil && len(w.Core.SparseDirs) != 0 {
+		sparse = noder.NewSparseMatcher(w.Core.SparseDirs)
+	}
+	kept := func(name string) bool {
+		if scope == nil {
+			return true
+		}
+		if !pathInScope(name, scope) {
+			return false
+		}
+		return sparse == nil || sparse.Match(name)
+	}
+
+	left, err := w.diffCommitWithStagingFromIndex(ctx, commit, idx, false, matcher)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, ch := range left {
+		name := nameFromAction(&ch)
+		if !kept(name) {
+			continue
+		}
 		a, err := ch.Action()
 		if err != nil {
 			return nil, err
 		}
 
-		fs := s.File(nameFromAction(&ch))
+		fs := s.File(name)
 		fs.Worktree = Unmodified
 
 		switch a {
@@ -148,18 +198,22 @@ func (w *Worktree) status(ctx context.Context, commit plumbing.Hash) (Status, er
 	// full-file BLAKE3 computation.
 	cache := w.buildWorktreeCache(ctx, idx)
 
-	right, err := w.diffStagingWithWorktreeFromIndex(ctx, idx, cache, false, true)
+	right, err := w.diffStagingWithWorktreeFromIndex(ctx, idx, cache, false, true, matcher)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, ch := range right {
+		name := nameFromAction(&ch)
+		if !kept(name) {
+			continue
+		}
 		a, err := ch.Action()
 		if err != nil {
 			return nil, err
 		}
 
-		fs := s.File(nameFromAction(&ch))
+		fs := s.File(name)
 		if fs.Staging == Untracked {
 			fs.Staging = Unmodified
 		}
@@ -178,6 +232,54 @@ func (w *Worktree) status(ctx context.Context, commit plumbing.Hash) (Status, er
 	return s, nil
 }
 
+// statusPathScope cleans the paths a scoped status is asked about.
+// Anything that would not name a place inside the worktree (or names
+// the whole tree) asks for the full scan: the watcher's list is a hint,
+// never an authority.
+func statusPathScope(paths []string) ([]string, bool) {
+	if len(paths) == 0 {
+		return nil, true
+	}
+	scope := make([]string, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		p = path.Clean(filepath.ToSlash(strings.TrimSpace(p)))
+		if p == "" || p == dot || path.IsAbs(p) || hasDotDot(p) {
+			return nil, true
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		scope = append(scope, p)
+	}
+	if len(scope) == 0 {
+		return nil, true
+	}
+	return scope, false
+}
+
+// statusMatcher gates the two diffs: the scope's own trie when one is
+// given (its ancestors come with it, as NewSparseTreeMatcher inserts
+// every component), otherwise the sparse-checkout mask as before.
+func (w *Worktree) statusMatcher(scope []string) noder.Matcher {
+	if scope != nil {
+		return noder.NewSparseTreeMatcher(scope)
+	}
+	return noder.NewSparseTreeMatcher(w.Core.SparseDirs)
+}
+
+// pathInScope reports whether a slash path is a scoped path or sits
+// below one.
+func pathInScope(name string, scope []string) bool {
+	for _, p := range scope {
+		if name == p || strings.HasPrefix(name, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func nameFromAction(ch *merkletrie.Change) string {
 	name := ch.To.String()
 	if name == "" {
@@ -192,15 +294,15 @@ func (w *Worktree) diffCommitWithStaging(ctx context.Context, commit plumbing.Ha
 	if err != nil {
 		return nil, err
 	}
-	return w.diffCommitWithStagingFromIndex(ctx, commit, idx, reverse)
+	return w.diffCommitWithStagingFromIndex(ctx, commit, idx, reverse, w.statusMatcher(nil))
 }
 
 // diffCommitWithStagingFromIndex reuses an already loaded *index.Index,
 // avoiding a second odb.Index() decode. It re-builds the mindex root
 // each call on purpose: the merkletrie iterator mutates per-node
 // children slices in place, so a mindex root may be consumed by at
-// most one DiffTreeContext.
-func (w *Worktree) diffCommitWithStagingFromIndex(ctx context.Context, commit plumbing.Hash, idx *index.Index, reverse bool) (merkletrie.Changes, error) {
+// most one DiffTreeContext. matcher gates both sides alike.
+func (w *Worktree) diffCommitWithStagingFromIndex(ctx context.Context, commit plumbing.Hash, idx *index.Index, reverse bool, matcher noder.Matcher) (merkletrie.Changes, error) {
 	var t *object.Tree
 	if !commit.IsZero() {
 		c, err := w.odb.Commit(ctx, commit)
@@ -216,10 +318,10 @@ func (w *Worktree) diffCommitWithStagingFromIndex(ctx context.Context, commit pl
 
 	var from noder.Noder
 	if t != nil {
-		from = object.NewTreeRootNode(t, noder.NewSparseTreeMatcher(w.Core.SparseDirs), true)
+		from = object.NewTreeRootNode(t, matcher, true)
 	}
 
-	indexRoot := mindex.NewRootNode(ctx, idx, w.resolveFragmentsIndex)
+	indexRoot := mindex.NewRootNodeWithMatcher(ctx, idx, w.resolveFragmentsIndex, matcher)
 	if reverse {
 		return merkletrie.DiffTreeContext(ctx, indexRoot, from, diffTreeIsEquals)
 	}
@@ -308,7 +410,7 @@ func (w *Worktree) diffStagingWithWorktree(ctx context.Context, reverse, exclude
 		return nil, err
 	}
 	cache := w.buildWorktreeCache(ctx, idx)
-	return w.diffStagingWithWorktreeFromIndex(ctx, idx, cache, reverse, excludeIgnoredChanges)
+	return w.diffStagingWithWorktreeFromIndex(ctx, idx, cache, reverse, excludeIgnoredChanges, w.statusMatcher(nil))
 }
 
 // diffStagingWithWorktreeFromIndex reuses an already loaded
@@ -316,10 +418,11 @@ func (w *Worktree) diffStagingWithWorktree(ctx context.Context, reverse, exclude
 // root is built on every call because merkletrie consumes it
 // destructively (see diffCommitWithStagingFromIndex). cache may be
 // nil; when non-nil the worktree-side Hash() will consult the cache
-// first and skip full-file BLAKE3 on a hit.
-func (w *Worktree) diffStagingWithWorktreeFromIndex(ctx context.Context, idx *index.Index, cache *filesystem.Cache, reverse, excludeIgnoredChanges bool) (merkletrie.Changes, error) {
-	from := mindex.NewRootNode(ctx, idx, w.resolveFragmentsIndex)
-	to := filesystem.NewRootNodeWithCache(w.baseDir, noder.NewSparseTreeMatcher(w.Core.SparseDirs), cache)
+// first and skip full-file BLAKE3 on a hit. matcher gates both sides
+// alike.
+func (w *Worktree) diffStagingWithWorktreeFromIndex(ctx context.Context, idx *index.Index, cache *filesystem.Cache, reverse, excludeIgnoredChanges bool, matcher noder.Matcher) (merkletrie.Changes, error) {
+	from := mindex.NewRootNodeWithMatcher(ctx, idx, w.resolveFragmentsIndex, matcher)
+	to := filesystem.NewRootNodeWithCache(w.baseDir, matcher, cache)
 
 	var c merkletrie.Changes
 	var err error
@@ -493,6 +596,19 @@ func (w *Worktree) doAddDirectory(ctx context.Context, idx *index.Index, s Statu
 
 func isPathInDirectory(path, directory string) bool {
 	return directory == "." || strings.HasPrefix(path, directory+"/")
+}
+
+// statusInDir reports whether the status knows any path under directory.
+// A removed tree still has its files in the status even after the
+// directory itself no longer answers lstat.
+func statusInDir(s Status, directory string) bool {
+	directory = filepath.ToSlash(filepath.Clean(directory))
+	for name := range s {
+		if isPathInDirectory(name, directory) {
+			return true
+		}
+	}
+	return false
 }
 
 // AddWithOptions file contents to the index,  updates the index using the
@@ -697,12 +813,32 @@ func (w *Worktree) doAdd(ctx context.Context, path string, ignorePattern []ignor
 			return plumbing.ZeroHash, err2
 		}
 	}
+	// A tracked path gone from the worktree is still stageable: git's add
+	// records the deletion, and doAddFile owns that branch. A directory
+	// that went with it is gone only as a path -- the status still lists
+	// the files under it, so doAddDirectory stages their deletions. Every
+	// other lstat failure (permission, a skipped status read) stays one:
+	// it must not masquerade as a deletion.
+	deleted, dirGone := false, false
 	if err != nil {
-		return h, err
+		if !errors.Is(err, os.ErrNotExist) {
+			return h, err
+		}
+		switch {
+		case s.IsDeleted(path):
+			deleted = true
+		case statusInDir(s, path):
+			dirGone = true
+		default:
+			return h, err
+		}
 	}
-	if fi.IsDir() {
+	switch {
+	case deleted:
+		added, h, err = w.doAddFile(ctx, idx, s, path, ignorePattern, dryRun)
+	case dirGone || fi.IsDir():
 		added, err = w.doAddDirectory(ctx, idx, s, path, ignorePattern, dryRun)
-	} else {
+	default:
 		added, h, err = w.doAddFile(ctx, idx, s, path, ignorePattern, dryRun)
 	}
 	if err != nil {

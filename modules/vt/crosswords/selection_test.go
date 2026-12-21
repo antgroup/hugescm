@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Selection-model parity tests over a bare EMPTY Crosswords: the empty cell (C == 0) sits in the hard-coded semanticEscapeChars, so semantic search treats an empty adjacent cell as a boundary; `(rows, cols)` probes use basco's New convention.
@@ -163,6 +163,15 @@ func TestSelectionBlock(t *testing.T) {
 	wantStart, wantEnd := selPos(0, 2), selPos(5, 3)
 	if !got.IsBlock || got.Start != wantStart || got.End != wantEnd {
 		t.Fatalf("got=%+v want {start=(0,2) end=(5,3) is_block}", got)
+	}
+}
+
+// block_selection_last_column_zero_width: a right-to-left block anchored on the last column covers nothing.
+func TestSelectionBlockLastColumnZeroWidth(t *testing.T) {
+	s := NewSelection(SelectionBlock, selPos(4, 9), SideLeft)
+	s.Update(selPos(1, 9), SideRight)
+	if got := s.toRange(selTerm(10, 10)); got != nil {
+		t.Fatalf("got=%+v want nil (zero-width block at the last column)", got)
 	}
 }
 

@@ -2,7 +2,7 @@
 package crosswords
 
 import (
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
@@ -37,7 +37,7 @@ const (
 	ModeReportAssociatedText Mode = 1 << 22
 	ModeMouseReportX10       Mode = 1 << 23
 	ModeGraphemeCluster      Mode = 1 << 24
-	// ModeUrxvtMouse: urxvt-1015 (decimal coords, no +32); crane extension.
+	// ModeUrxvtMouse: urxvt-1015 (decimal coords, no +32); serow extension.
 	ModeUrxvtMouse Mode = 1 << 25
 	// ModeReportColorScheme is kitty mode 2031 (?997;n on host scheme flip).
 	ModeReportColorScheme Mode = 1 << 26
@@ -68,6 +68,8 @@ const (
 	ModeSRM             Mode = 1 << 43
 	// ModeNCSM is DECNCSM (?95): suppress the screen clear on a DECCOLM switch (honored at conformance level 5 / unset).
 	ModeNCSM Mode = 1 << 44
+	// ModeWin32Input is win32-input-mode (?9001): the console host asks for full Win32 key events.
+	ModeWin32Input Mode = 1 << 45
 )
 
 // ModeMouse is the union of the mouse-reporting bits.
@@ -118,7 +120,7 @@ const (
 	PrivateUtf8Mouse             NamedPrivateMode = 1005
 	PrivateSgrMouse              NamedPrivateMode = 1006
 	PrivateAlternateScroll       NamedPrivateMode = 1007
-	// PrivateUrxvtMouse (?1015): urxvt decimal coords, a crane extension.
+	// PrivateUrxvtMouse (?1015): urxvt decimal coords, a serow extension.
 	PrivateUrxvtMouse   NamedPrivateMode = 1015
 	PrivateUrgencyHints NamedPrivateMode = 1042
 	// PrivateUseLegacyAlternateScreen (?47): buffer swap, no save/clear.
@@ -157,6 +159,8 @@ const (
 	PrivateHorizontalCursorCoupling NamedPrivateMode = 60
 	// PrivateNoClearOnColumnMode (?95, DECNCSM) suppresses the DECCOLM clear (level-5 feature).
 	PrivateNoClearOnColumnMode NamedPrivateMode = 95
+	// PrivateWin32Input (?9001) is win32-input-mode, set by the Windows console host.
+	PrivateWin32Input NamedPrivateMode = 9001
 )
 
 // NamedPrivateModeFromRaw decodes a raw mode to constant or sentinel.

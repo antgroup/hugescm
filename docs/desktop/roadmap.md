@@ -16,29 +16,37 @@
 
 | 域 | 状态 |
 |---|---|
-| 工作区 | 一窗一仓、最近仓库、会话恢复、文件 tab |
+| 工作区 | 同进程多窗口、每窗一仓、最近仓库、初始化 / 克隆仓库、会话恢复、文件 tab |
 | Files | 工作树树、文件操作（回收站优先）、多选、hex / 图片、语法高亮、文件历史、blame |
 | 编辑器 | 可编辑 tab、保存与冲突、关闭确认、崩溃恢复、Markdown 源码与预览、Go LSP |
-| Changes / Diff | 勾选即暂存、行级暂存、Discard、commit / amend / undo；统一 / 分屏与三态比较 |
-| History / Graph / Stashes | 分页与搜索、详情卡、单提交 diff、泳道、ref 语义色；stash 全操作 |
-| 搜索 / Doctor | ripgrep 搜索替换（glob / 正则）；zeta 六项、git 七项体检与动作 |
-| 终端 | pty、4 pane 分屏、查找、主题、链接、剪贴板、图片、通知、拖放 |
-| 设置 / 导航 | 五区设置、系统字体、缩放、profiles、可配置键位、中英界面；Command Center 与分支选择器 |
-| 发布 | `make crane-package` 产出 tarball；Linux 附 `.desktop`；macOS 为未签名 `Crane.app` |
+| Changes / Diff | 勾选即暂存、行级暂存、行范围 Discard、未跟踪行 / 多选 Add to .gitignore、commit（空提交 / 签名 / 跳过 hooks / 模板 / 非交互与超时保护）/ amend / undo；统一 / 分屏与三态比较 |
+| History / Graph / Stashes | 分页与搜索、详情卡、单提交 diff、泳道、ref 语义色；引用对比（任意 ref / 工作树 / merge-base）；提交处 checkout / 建 branch / tag / 复制；stash 全量 / 仅暂存 / 带消息 / drop all（双后端） |
+| 远端与引用 | Fetch（全部 remote + prune）/ 单 remote Fetch / Pull / Sync / Push 或 Publish Branch / Push tags；remote 列表、增删与 URL 编辑（git 与 zeta 单 origin）；Set Upstream；远端分支检出、分支重命名 / 删除、tag 新建（轻量 / 附注）/ 删除；UI 发起 merge / rebase / cherry-pick / revert 与冲突解决 / Continue / Abort（双后端） |
+| 搜索 / Diagnostics | ripgrep 搜索替换（glob / 正则）；zeta 六项、git 七项诊断与动作 |
+| 终端 | pty、4 pane 分屏、查找、主题、链接、剪贴板、图片、通知、拖放；被动 shell 集成（历史 / 输出 / 目录、提示行 guide、sticky 命令标题、命令导航）；tasks.json / Go / Make / npm 任务终端（dependsOn / problemMatcher 与 Task Problems 跳转） |
+| 设置 / 导航 | 五区设置、系统字体、缩放、profiles、可配置键位、中英界面；Command Center / 命令面板与分支选择器 |
+| 发布 | `make serow-package` 产出 tarball；Linux 附 `.desktop`；macOS 为未签名 `Serow.app`（含 `.icns`） |
 
 ## 3. 近期方向
 
 1. **大仓性能**：真实基准仓与可回归指标、冷启动测量、统一 loader 进度 /
-   取消、zeta 后端 status 增量。
-2. **发布底座**：macOS 签名 / 公证 / `.icns`、更新器、Windows 实机验证。
-3. **可访问性**：读屏顺序与公告、剩余浮层焦点管理、全交互面名称门禁。
-4. **测试与文档**：`t.Skip` 分类、实机清单制度化、文档随代码同步。
+   取消。
+2. **发布底座**：macOS 签名 / 公证、更新器、Windows 实机验证。
+3. **可访问性**：可访问名称、朗读顺序与公告门禁已落地（见
+   [quality.md](quality.md) §2）；剩余浮层焦点管理与真机读屏人工复核。
+4. **测试与文档**：`t.Skip` 分类已落地（`make skip-audit` 与 CI 门禁，见
+   [quality.md](quality.md) §1.1）；实机清单已入 [quality.md](quality.md) §3；
+   剩余：文档随代码同步。
 
 ## 4. 非目标
 
-远端操作（fetch / pull / push / publish / PR）；代码评审、合并、变基与冲突
-解决；AI message 或 review；插件体系；多窗口与工作区多根；编辑器 split。
-这些动作终端可以兜底，提前纳入会把产品拖成半年工程。
+远端只保留 fetch / pull / push；不做 force push、远端引用删除、publish / PR、
+代码评审、AI message 或 review、插件体系、工作区多根、跨窗口共享状态与
+拖拽标签、编辑器 split、多 worktree（zeta 设计期即决定不做，git worktree
+由终端兜底）。
+从 UI 发起 merge / rebase / cherry-pick / revert 已放行（冲突直接进合并编辑器，
+不提供交互式 merge message 编辑器）；zeta 的 commit 签名不在范围（无密钥环
+读取路径，能力位保持 false）。
 
 ## 5. 冻结决策
 
@@ -52,10 +60,9 @@
 
 ## 6. 开放问题
 
-1. 是否提供 pull-only（只读远端）作为折中？
-2. 大仓基准选哪个仓库，性能目标如何写死？
-3. 发布签名与更新器采用什么基础设施？
-4. Windows 是否进入正式支持矩阵，条件是什么？
+1. 大仓基准选哪个仓库，性能目标如何写死？
+2. 发布签名与更新器采用什么基础设施？
+3. Windows 是否进入正式支持矩阵，条件是什么？
 
 ## 7. 节奏
 

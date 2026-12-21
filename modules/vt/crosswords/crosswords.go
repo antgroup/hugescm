@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/antgroup/hugescm/modules/graphics"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
@@ -25,8 +25,14 @@ type graphicsScreen struct {
 
 // Crosswords is the terminal core; it implements parser.Perform so PTY bytes drive it directly.
 type Crosswords struct {
+	// grid aliases the active page; mainGrid is the primary screen and inactiveGrid the VT alternate.
 	grid         *grid.Grid
+	mainGrid     *grid.Grid
 	inactiveGrid *grid.Grid
+	// extraPages holds console API screen buffers (CreateConsoleScreenBuffer); activePage names the visible one.
+	extraPages map[grid.Page]*grid.Grid
+	activePage grid.Page
+	nextPage   uint16
 
 	mode        Mode
 	scrollStart grid.Line
@@ -46,8 +52,8 @@ type Crosswords struct {
 
 	// printScratch is the print path's reusable byte carrier, main-loop only.
 	printScratch []byte
-	// bulkW is printCpBulk's per-segment width scratch, reusable, main-loop only.
-	bulkW []uint8
+	// sliceWidths is printSliceFast's per-segment width scratch, reusable, main-loop only.
+	sliceWidths []uint8
 
 	cursorShape        CursorShape
 	defaultCursorShape CursorShape
@@ -72,6 +78,17 @@ type Crosswords struct {
 	attrChangeExtent uint16
 	linesPerPage     uint16
 	linesPerScreen   uint16
+
+	// osc133 holds the OSC 133 semantic-content flow: prompt/input inherit
+	// continuation marks into the print flow (wrap/LF), output keys the ED 2
+	// no-archive gate (ghostty 1.1). Zero = output, so shells without 133
+	// integration see the old behavior.
+	osc133 osc133Flow
+	// osc133Redraw is the A/N redraw= option: the shell-redraw mode a resize
+	// blanks prompts by; separate from the flow so 133;D does not drop it.
+	osc133Redraw promptRedrawMode
+	// pendingCommand is the OSC 633;E command line waiting for 633;C.
+	pendingCommand string
 
 	title      string
 	titleStack []string
@@ -120,6 +137,10 @@ type Crosswords struct {
 	kittyPendingImages []kittyPendingImage
 	// kittyChunked is the m=1 chunk accumulator; the m=0 chunk stitches and dispatches.
 	kittyChunked map[uint32]*kittyChunkedTransmission
+	// kittyVirtualVersion advances on every virtual-placement mutation; render snapshots gate on it.
+	kittyVirtualVersion uint64
+	// kittyImageVersion advances on every transmit-store mutation; render snapshots gate on it.
+	kittyImageVersion uint64
 	// gfxLedger is the unified graphics byte pool; the parked alt screen uncharges for the swap.
 	gfxLedger graphicLedger
 	// kittyCurrentChunkKey pins the in-progress transmission for i=-less continuation chunks.
@@ -176,6 +197,15 @@ type Crosswords struct {
 
 	// parser is the Williams machine for the sync-aware Advance path; nil fine in tests.
 	parser *parser.Parser
+	// pageParsers parses page-addressed writes to a parked page without disturbing the stream parser.
+	pageParsers map[grid.Page]*parser.Parser
+	// pageStates holds each parked page's structural state; the active page's state is live.
+	pageStates map[grid.Page]pageState
+	// apiGraphics/apiGraphicsPage stash the visible VT screen's graphics while an API page is active.
+	apiGraphics     *graphicsScreen
+	apiGraphicsPage grid.Page
+	// applyingParked marks a page-addressed apply so RIS and screen swaps leave the visible page alone.
+	applyingParked bool
 
 	// sync is the DECSET ?2026 state, buffered until the ESU (terminal_sync.go).
 	sync syncState
@@ -185,6 +215,11 @@ type Crosswords struct {
 
 	// fullDamage coalesces viewport-wide damage so the change check stays O(1).
 	fullDamage bool
+	// scrollShift is the pending full-screen scroll delta; valid only while fullDamage came from that scroll.
+	scrollShift int
+	scrollValid bool
+	// damageDirty records a non-scroll full damage since the last consume, invalidating scrollShift.
+	damageDirty bool
 
 	// selection is the live drag selection; the alt partner survives a screen swap, RIS clears both.
 	selection          *Selection
@@ -213,7 +248,9 @@ func New(rows, cols, scrollbackHistoryLimit int, cursorShape CursorShape) *Cross
 	alt := grid.New(rows, cols, 0)
 	t := &Crosswords{
 		grid:               base,
+		mainGrid:           base,
 		inactiveGrid:       alt,
+		activePage:         grid.PageMain,
 		mode:               ModeDefault,
 		scrollStart:        0,
 		scrollEnd:          grid.Line(int32(rows)),
@@ -226,12 +263,16 @@ func New(rows, cols, scrollbackHistoryLimit int, cursorShape CursorShape) *Cross
 		delegate:           noOpDelegate{},
 	}
 	t.parser = parser.New()
+	t.pageStates = map[grid.Page]pageState{grid.PageAlt: defaultPageState(rows, cols, cursorShape)}
 	t.Self = t
 	return t
 }
 
 // Grid exposes the grid for the renderer snapshot and the differential harness.
 func (t *Crosswords) Grid() *grid.Grid { return t.grid }
+
+// ParserAtGround reports whether the terminal parser is on a clean byte boundary.
+func (t *Crosswords) ParserAtGround() bool { return t.parser.AtGround() }
 
 // Mode returns the current mode bitset.
 func (t *Crosswords) Mode() Mode { return t.mode }
@@ -424,7 +465,26 @@ func (t *Crosswords) markLineDirty(line int) {
 }
 
 // markFullyDamaged sets the full-damage coalescer.
-func (t *Crosswords) markFullyDamaged() { t.fullDamage = true }
+func (t *Crosswords) markFullyDamaged() {
+	t.fullDamage = true
+	t.scrollValid = false
+	t.damageDirty = true
+}
+
+// markScrolled records a viewport-wide scroll; a prior non-scroll full damage keeps the shift invalid.
+func (t *Crosswords) markScrolled(lines int) {
+	t.fullDamage = true
+	if t.damageDirty {
+		t.scrollValid = false
+		return
+	}
+	if t.scrollValid {
+		t.scrollShift += lines
+	} else {
+		t.scrollShift = lines
+		t.scrollValid = true
+	}
+}
 
 // SelectionRange resolves the drag selection to grid-ordered bounds, or nil when none.
 func (t *Crosswords) SelectionRange() *SelectionRange {
@@ -445,6 +505,16 @@ func (t *Crosswords) ClearSelection() { t.selection = nil }
 
 // SetSize resizes via reflow and fully damages; the signature is rows-first at the ABI boundary.
 func (t *Crosswords) SetSize(rows, cols int) {
+	t.setSize(rows, cols, t.mode.Has(ModeLineWrap))
+}
+
+// SetSizeMainReflow resizes like SetSize with the caller choosing whether the primary screen reflows.
+func (t *Crosswords) SetSizeMainReflow(rows, cols int, mainReflow bool) {
+	t.setSize(rows, cols, mainReflow)
+}
+
+// setSize is the resize body; only the primary screen reflows, and only when mainReflow is set.
+func (t *Crosswords) setSize(rows, cols int, mainReflow bool) {
 	cols = max(cols, 1)
 	rows = max(rows, 1)
 	// Pre-resize geometry for the selection rotate/clear hook.
@@ -452,23 +522,35 @@ func (t *Crosswords) SetSize(rows, cols int) {
 	oldLines := t.grid.ScreenLines()
 	// Arm reflow-remap tracking only for a screen that carries placements.
 	sizeChanged := cols != oldCols || rows != oldLines
-	trackActive := sizeChanged && len(t.graphics) > 0
+	activeGrid := t.PageGrid(t.activePage)
+	parkedGrid := t.PageGrid(t.parkedGraphicsPage())
+	trackActive := sizeChanged && !isAPIPage(t.activePage) && len(t.graphics) > 0
 	trackParked := sizeChanged && len(t.inactiveGraphicsScreen.graphics) > 0
 	if trackActive {
-		t.grid.SetTrackReflowRemap(true)
+		activeGrid.SetTrackReflowRemap(true)
 	}
 	if trackParked {
-		t.inactiveGrid.SetTrackReflowRemap(true)
+		parkedGrid.SetTrackReflowRemap(true)
 	}
-	preActive, preInactive := newGraphicsRegridFrame(t.grid), newGraphicsRegridFrame(t.inactiveGrid)
+	preActive, preInactive := newGraphicsRegridFrame(activeGrid), newGraphicsRegridFrame(parkedGrid)
 	// Reflow can tear blocks (spec permits losing them): erase the doomed ones first.
-	t.eraseBlocksForResize(t.grid, oldCols, cols, rows)
-	t.eraseBlocksForResize(t.inactiveGrid, oldCols, cols, rows)
-	// Ghostty: the primary screen reflows only under DECAWM; the alt screen never reflows
-	// (role-gated, not active-gated — the alt reflows nothing even while active).
-	activeIsPrimary := !t.mode.Has(ModeAltScreen)
-	t.grid.Resize(activeIsPrimary && t.mode.Has(ModeLineWrap), rows, cols)
-	t.inactiveGrid.Resize(!activeIsPrimary && t.mode.Has(ModeLineWrap), rows, cols)
+	t.eraseBlocksForResize(activeGrid, oldCols, cols, rows)
+	t.eraseBlocksForResize(parkedGrid, oldCols, cols, rows)
+	for _, g := range t.extraPages {
+		t.eraseBlocksForResize(g, oldCols, cols, rows)
+	}
+	// Ghostty: the primary screen reflows only under DECAWM; the alt and API buffers never reflow
+	// (role-gated, not active-gated). The shell-redraw plan belongs to the PRIMARY screen (upstream
+	// passes prompt_redraw to it even while the alternate screen is active — prompts live there).
+	primaryRedraw := grid.PromptRedrawOff
+	if t.osc133.kind != osc133Output {
+		primaryRedraw = promptRedrawForResize(t.osc133Redraw)
+	}
+	t.mainGrid.Resize(mainReflow, rows, cols, primaryRedraw)
+	t.inactiveGrid.Resize(false, rows, cols, grid.PromptRedrawOff)
+	for _, g := range t.extraPages {
+		g.Resize(false, rows, cols, grid.PromptRedrawOff)
+	}
 	t.tabs = newTabStops(cols)
 
 	// Reset region and margins on every resize; a fit-only clamp strands the region.
@@ -487,12 +569,12 @@ func (t *Crosswords) SetSize(rows, cols int) {
 
 	// Inline images ride the reflow: re-anchor placements through the row map, drop destroyed ones.
 	if trackActive || trackParked {
-		t.regridGraphics(preActive, preInactive, rows-oldLines, cols)
+		t.regridGraphics(preActive, preInactive, activeGrid, parkedGrid, rows-oldLines, cols)
 		if trackActive {
-			t.grid.SetTrackReflowRemap(false)
+			activeGrid.SetTrackReflowRemap(false)
 		}
 		if trackParked {
-			t.inactiveGrid.SetTrackReflowRemap(false)
+			parkedGrid.SetTrackReflowRemap(false)
 		}
 	}
 
@@ -537,8 +619,12 @@ func (t *Crosswords) scrollUpRelative(origin grid.Line, lines int, archive bool)
 	// Kitty placements stay pinned to the viewport on a mid-region scroll; the grid plane archives.
 	t.shiftGraphicsAnchors(origin, t.scrollEnd, int32(lines), archive && origin == 0)
 	if int(origin) <= 0 {
-		// Full-region scroll: markFullyDamaged beats an O(rows) per-line walk.
-		t.markFullyDamaged()
+		// A full-screen archive scroll can reuse the snapshot rows; other full-region moves re-copy.
+		if archive && t.scrollEnd == grid.Line(t.grid.ScreenLines()) {
+			t.markScrolled(lines)
+		} else {
+			t.markFullyDamaged()
+		}
 	} else {
 		for l := int(origin); l < int(t.scrollEnd); l++ {
 			t.markLineDirty(l)
@@ -596,6 +682,8 @@ func (t *Crosswords) wrapline() {
 	t.grid.SetCursorPos(grid.NewPos(nc.Row, t.marginLeft))
 	t.grid.SetCursorShouldWrap(false)
 	t.damageCursor()
+	// The row a wrap lands on is a prompt continuation under the 133 prompt/input flow (ghostty printWrap's mark).
+	t.markOsc133Wrap()
 }
 
 func (t *Crosswords) putTab(count int) {
@@ -687,6 +775,7 @@ func (t *Crosswords) ExecuteCRLF() {
 		if col >= int(t.marginLeft) && col < int(t.marginRightEx) {
 			t.grid.SetCursorPos(pos)
 			t.regionScrollUp(t.scrollStart, 1)
+			t.markOsc133Land()
 			return
 		}
 	case int(next) < t.grid.ScreenLines():
@@ -694,6 +783,8 @@ func (t *Crosswords) ExecuteCRLF() {
 		pos.Row = next
 	}
 	t.grid.SetCursorPos(pos)
+	// An LF lands a prompt/input-flow continuation row; 133;I ends the input flow at the LF instead.
+	t.markOsc133Land()
 }
 
 // linefeed advances one row; only a cursor inside the margin slice scrolls.
@@ -703,11 +794,13 @@ func (t *Crosswords) linefeed() {
 	if next == t.scrollEnd {
 		if int(pos.Col) >= int(t.marginLeft) && int(pos.Col) < int(t.marginRightEx) {
 			t.regionScrollUp(t.scrollStart, 1)
+			t.markOsc133Land()
 		}
 	} else if int(next) < t.grid.ScreenLines() {
 		t.damageCursor()
 		t.grid.SetCursorPos(grid.NewPos(next, pos.Col))
 		t.damageCursor()
+		t.markOsc133Land()
 	}
 }
 
@@ -1018,17 +1111,27 @@ func (t *Crosswords) restoreCursorPosition() {
 	t.damageCursor()
 }
 
-// resetState is RIS; it swaps out of the alt screen with a bare swap first.
+// resetState is RIS; on a console buffer it resets that buffer alone, otherwise it returns to the primary screen before resetting both VT screens.
 func (t *Crosswords) resetState() {
-	if t.mode.Has(ModeAltScreen) {
-		t.grid, t.inactiveGrid = t.inactiveGrid, t.grid
+	if t.applyingParked || isAPIPage(t.activePage) {
+		t.resetPage()
+		if !t.applyingParked {
+			t.graphicsScreen = graphicsScreen{}
+		}
+		return
+	}
+	if t.activePage != grid.PageMain {
+		t.switchVT(grid.PageMain)
 	}
 	t.activeCharset = CharsetG0
 	t.charsets = [4]StandardCharset{StdAscii, StdAscii, StdAscii, StdAscii}
 	t.singleShift = ssNone
 	t.cursorShape = t.defaultCursorShape
-	t.grid.Reset()
+	t.mainGrid.Reset()
 	t.inactiveGrid.Reset()
+	t.pageStates = map[grid.Page]pageState{grid.PageAlt: defaultPageState(t.mainGrid.ScreenLines(), t.mainGrid.Columns(), t.defaultCursorShape)}
+	t.activePage = grid.PageMain
+	t.grid = t.mainGrid
 	t.scrollStart = 0
 	t.scrollEnd = grid.Line(int32(t.grid.ScreenLines()))
 	t.resetLeftRightMargins()
@@ -1040,6 +1143,9 @@ func (t *Crosswords) resetState() {
 	t.markFullyDamaged()
 	// RIS resets the kitty keyboard stack and modifyOtherKeys.
 	t.resetKeyboardModeState()
+	// RIS drops the 133 flow: no shell integration survives a terminal reset.
+	t.osc133 = osc133Flow{kind: osc133Output}
+	t.osc133Redraw = promptRedrawTrue
 	t.ClearSelection()
 	t.ClearGraphicsStore()
 	// Full reset clears the glossary; DECSTR does not.
@@ -1143,8 +1249,11 @@ func (t *Crosswords) rotateColumnSlice(origin grid.Line, lines int, down bool) {
 	// Snapshot the slice in row-major order, then write it back shifted.
 	rows := last - first
 	buf := make([]grid.Cell, rows*width)
+	prompts := make([]grid.SemanticPrompt, rows)
 	for l := first; l < last; l++ {
-		src := t.grid.Row(grid.Line(int32(l))).Range(grid.Column(left), grid.Column(rightEx))
+		row := t.grid.Row(grid.Line(int32(l)))
+		prompts[l-first] = row.SemanticPrompt
+		src := row.Range(grid.Column(left), grid.Column(rightEx))
 		copy(buf[(l-first)*width:], src)
 	}
 	for l := first; l < last; l++ {
@@ -1154,13 +1263,17 @@ func (t *Crosswords) rotateColumnSlice(origin grid.Line, lines int, down bool) {
 		} else {
 			srcIdx = (l - first) + count
 		}
-		dst := t.grid.Row(grid.Line(int32(l))).MutRange(grid.Column(left), grid.Column(rightEx))
+		row := t.grid.Row(grid.Line(int32(l)))
+		dst := row.MutRange(grid.Column(left), grid.Column(rightEx))
 		for j := range dst {
 			if srcIdx >= 0 && srcIdx < rows {
 				dst[j] = buf[srcIdx*width+j]
 			} else {
 				dst[j] = blank
 			}
+		}
+		if srcIdx >= 0 && srcIdx < rows {
+			row.SemanticPrompt = prompts[l-first].Combine(prompts[srcIdx])
 		}
 		t.markLineDirty(l)
 	}
@@ -1422,15 +1535,23 @@ func (t *Crosswords) insertBlankLines(lines int) {
 			t.scrollDownRelative(pos.Row, lines)
 		}
 		t.clearRowWrapAbove(pos.Row) // the row above now precedes fresh blanks: its soft-wrap claim is stale (xterm keeps it; VTE/iTerm2/ghostty drop it)
+		if !t.marginsActive() {
+			t.clearRowWrap(t.scrollEnd - 1) // the moved tail's old successor was pushed out of the region
+		}
 	}
 }
 
 // clearRowWrapAbove drops the wrap claim on the row above `l` after IL/DL moved the band below it — copying would join lines that were never one line, and a reflow would fuse them for good.
 func (t *Crosswords) clearRowWrapAbove(l grid.Line) {
-	if l <= 0 {
+	t.clearRowWrap(l - 1)
+}
+
+// clearRowWrap drops the soft-wrap claim on row l after its successor changed.
+func (t *Crosswords) clearRowWrap(l grid.Line) {
+	if l < 0 || int(l) >= t.grid.ScreenLines() {
 		return
 	}
-	row := t.grid.Row(l - 1)
+	row := t.grid.Row(l)
 	for i := range row.Inner {
 		if row.Inner[i].Marks().Has(grid.FlagWrapLine) {
 			row.Inner[i].SetWrapLine(false)
@@ -1451,6 +1572,9 @@ func (t *Crosswords) deleteLines(lines int) {
 	}
 	if clamped > 0 {
 		t.clearRowWrapAbove(pos.Row) // the deleted band carried the old successor away: the row above's soft-wrap claim is stale
+		if !t.marginsActive() && clamped < int(t.scrollEnd)-int(pos.Row) {
+			t.clearRowWrap(t.scrollEnd - grid.Line(clamped) - 1) // the last moved row now precedes a blank
+		}
 	}
 }
 
@@ -1613,7 +1737,7 @@ func (t *Crosswords) clearScreen(m ClearMode, selective bool) {
 	}
 	switch m {
 	case ClearAbove:
-		if pos.Row > 1 {
+		if pos.Row > 0 {
 			t.eraseBlocksTouching(0, pos.Row, 0, t.grid.Columns(), blank, keep, nil)
 			if skip {
 				t.fillUnprotectedRegion(0, pos.Row, blank)
@@ -1664,12 +1788,20 @@ func (t *Crosswords) clearScreen(m ClearMode, selective bool) {
 			// Guarded cells force the slow cell-by-cell walk (no fast whole-region reset).
 			t.fillUnprotectedRegion(0, grid.Line(int32(screenLines)), blank)
 			t.markFullyDamaged()
-		} else if t.mode.Has(ModeAltScreen) {
+		} else if t.activePage != grid.PageMain {
 			// Alt-screen clear is a plain wipe unless already blank-for-reset.
 			if !t.grid.RegionIsDefBlank(0, grid.Line(int32(screenLines))) || t.selection != nil {
 				t.grid.ResetRegion(0, grid.Line(int32(screenLines)))
 				t.markFullyDamaged()
 			}
+		} else if t.atOsc133Running() {
+			// While a command's output flows (OSC 133;C/D on a live integration), the erase comes from the command,
+			// not from Ctrl+L at a prompt (ghostty 1.1): macOS `clear` sends erase-scrollback + erase-screen and
+			// would scroll the prompt it just erased into the history. Plain wipe, no archive.
+			if !t.grid.RegionIsDefBlank(0, grid.Line(int32(screenLines))) || t.selection != nil {
+				t.grid.ResetRegion(0, grid.Line(int32(screenLines)))
+			}
+			t.markFullyDamaged()
 		} else {
 			// Main-screen clear archives the content rows into scrollback; a blank viewport books no damage.
 			var changed bool

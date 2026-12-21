@@ -126,6 +126,15 @@ func TestComputeDisplayDimensions(t *testing.T) {
 	if w, h := g.ComputeDisplayDimensions(0, 0, 1000, 0, 1); w != 500 || h != 500 {
 		t.Errorf("WindowPercent(50)/Auto view=1000 ⇒ (%d,%d), want (500,500)", w, h)
 	}
+	// Cell units multiply the FRACTIONAL cell step: 10 rows × 17.5px ⇒ 175, not a truncated 170.
+	g = orig
+	g.Resize = &ResizeCommand{
+		Width:  ResizeParameter{Kind: ResizeCells, N: 10},
+		Height: ResizeParameter{Kind: ResizeCells, N: 10},
+	}
+	if w, h := g.ComputeDisplayDimensions(8, 17.5, 0, 0, 1); w != 80 || h != 175 {
+		t.Errorf("Cells(10)/cell 8x17.5 ⇒ (%d,%d), want (80,175)", w, h)
+	}
 	// Cap at MAX_GRAPHIC_DIMENSIONS (a request far above 4096² clamps).
 	g = orig
 	g.Resize = &ResizeCommand{

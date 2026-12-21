@@ -3,7 +3,7 @@ package crosswords
 // Selection data layer: host drives anchor, reads via SelectionRange.
 
 import (
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Side is a Pos side — grid.Direction alias; Left/Right double as
@@ -225,6 +225,10 @@ func (s *Selection) toRange(t *Crosswords) *SelectionRange {
 	start, end := s.regionStart, s.regionEnd
 	if start.Point.Compare(end.Point) > 0 {
 		start, end = end, start
+	}
+
+	if s.Ty == SelectionBlock && start.Side == SideRight && end.Side == SideLeft && start.Point.Col == end.Point.Col {
+		return nil
 	}
 
 	// Clamp selection to within grid boundaries.

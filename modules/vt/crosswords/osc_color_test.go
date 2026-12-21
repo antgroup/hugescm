@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // osc_color_test.go — the set/query/reset audit of the OSC 5 / 10..19 / 105 / 113..119 color families. Every probe below is a REAL sequence through parser.Advance (the B1 anchor discipline): the mapping table, the chain parser, the negative forms, and the reply bytes that go back on the PTY.
@@ -23,7 +23,7 @@ func TestSpecialColorKindCodes(t *testing.T) {
 		if got := k.oscResetCode(); got != reset {
 			t.Errorf("kind %d oscResetCode=%d want %d", k, got, reset)
 		}
-		// crane renders the highlight pair onto the selection overlay; the exact slot values matter (the App switch + the vt aliases key on them).
+		// serow renders the highlight pair onto the selection overlay; the exact slot values matter (the App switch + the vt aliases key on them).
 		if k == SpecialHighlightBackground && k != 12 {
 			t.Errorf("SpecialHighlightBackground = %d want 12 (OSC 17)", k)
 		}
@@ -301,7 +301,7 @@ func TestOSCDynamicChainCrossesThePaletteBoundary(t *testing.T) {
 }
 
 func TestOSC4NamedSlotsUnchanged(t *testing.T) {
-	// The documented divergence anchor: xterm/ghostty address the special attribute colors as "palette length + N" in OSC 4 (4;256..260). crane's OSC 4 parses its index as u8, so such an index is REJECTED outright — the named slots are reachable only through OSC 10/11/12 + 110/111/112, and OSC 5/105 is the only route to the specials. No palette or special state may move off a rejected sequence.
+	// The documented divergence anchor: xterm/ghostty address the special attribute colors as "palette length + N" in OSC 4 (4;256..260). serow's OSC 4 parses its index as u8, so such an index is REJECTED outright — the named slots are reachable only through OSC 10/11/12 + 110/111/112, and OSC 5/105 is the only route to the specials. No palette or special state may move off a rejected sequence.
 	term, _, _ := newSpyTerm(1, 4, 0)
 	feed(term, "\x1b]4;0;rgb:12/34/56\x07")
 	feed(term, "\x1b]4;256;rgb:12/34/56\x07")

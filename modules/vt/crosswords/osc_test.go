@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // cwd parses an OSC 7 payload, returning the decoded path and acceptance.
@@ -15,21 +15,37 @@ func oscCwd(payload string) (string, bool) {
 	return parseCurrentDirectory([]byte(payload))
 }
 
+// hostCwd maps an OSC 7 POSIX expectation onto the host grammar (Windows drops the leading slash).
+func hostCwd(p string) string {
+	if runtime.GOOS == "windows" {
+		return strings.TrimPrefix(p, "/")
+	}
+	return p
+}
+
+// bareCwd makes an OSC 9;9 absolute path valid on the host (Windows needs a drive).
+func bareCwd(p string) string {
+	if runtime.GOOS == "windows" {
+		return `C:` + strings.ReplaceAll(p, "/", `\`)
+	}
+	return p
+}
+
 // --- parseCurrentDirectory ---
 
 func TestOSCCurrentDirectoryFromFileURL(t *testing.T) {
 	// Empty host is the common shape; a named host is informational.
-	if got, ok := oscCwd("file:///home/user"); !ok || got != "/home/user" {
+	if got, ok := oscCwd("file:///home/user"); !ok || got != hostCwd("/home/user") {
 		t.Fatalf("empty host: got (%q,%v)", got, ok)
 	}
-	if got, ok := oscCwd("file://localhost/home/user"); !ok || got != "/home/user" {
+	if got, ok := oscCwd("file://localhost/home/user"); !ok || got != hostCwd("/home/user") {
 		t.Fatalf("localhost host: got (%q,%v)", got, ok)
 	}
-	if got, ok := oscCwd("file:///"); !ok || got != "/" {
+	if got, ok := oscCwd("file:///"); !ok || got != hostCwd("/") {
 		t.Fatalf("bare root: got (%q,%v)", got, ok)
 	}
 	// Schemes are case-insensitive.
-	if got, ok := oscCwd("FILE:///home/user"); !ok || got != "/home/user" {
+	if got, ok := oscCwd("FILE:///home/user"); !ok || got != hostCwd("/home/user") {
 		t.Fatalf("uppercase scheme: got (%q,%v)", got, ok)
 	}
 }
@@ -40,13 +56,13 @@ func TestOSCCurrentDirectoryHostnames(t *testing.T) {
 		t.Skip("no hostname available on this host")
 	}
 	// Own hostname: either case, FQDN root dot — all accepted.
-	if got, ok := oscCwd("file://" + local + "/tmp"); !ok || got != "/tmp" {
+	if got, ok := oscCwd("file://" + local + "/tmp"); !ok || got != hostCwd("/tmp") {
 		t.Fatalf("local %q: got (%q,%v)", local, got, ok)
 	}
-	if got, ok := oscCwd("file://" + strings.ToUpper(local) + "/tmp"); !ok || got != "/tmp" {
+	if got, ok := oscCwd("file://" + strings.ToUpper(local) + "/tmp"); !ok || got != hostCwd("/tmp") {
 		t.Fatalf("uppercase local: got (%q,%v)", got, ok)
 	}
-	if got, ok := oscCwd("file://" + local + "./tmp"); !ok || got != "/tmp" {
+	if got, ok := oscCwd("file://" + local + "./tmp"); !ok || got != hostCwd("/tmp") {
 		t.Fatalf("FQDN-root-dot local: got (%q,%v)", got, ok)
 	}
 }
@@ -256,26 +272,29 @@ func TestOSCParseHyperlink(t *testing.T) {
 	}
 }
 
-func TestOSCParseSemanticPrompt(t *testing.T) {
+func TestOSCParseSemanticPromptKind(t *testing.T) {
 	tests := []struct {
 		params [][]byte
 		want   grid.SemanticPrompt
 		ok     bool
 	}{
 		{[][]byte{[]byte("133"), []byte("A")}, grid.SemanticPromptPrompt, true},
+		{[][]byte{[]byte("133"), []byte("N")}, grid.SemanticPromptPrompt, true},
+		{[][]byte{[]byte("133"), []byte("A"), []byte("k=c")}, grid.SemanticPromptContinuation, true},
+		{[][]byte{[]byte("133"), []byte("A"), []byte("k=s")}, grid.SemanticPromptContinuation, true},
+		{[][]byte{[]byte("133"), []byte("A"), []byte("k=x")}, grid.SemanticPromptPrompt, true},
 		{[][]byte{[]byte("133"), []byte("P")}, grid.SemanticPromptPrompt, true},
 		{[][]byte{[]byte("133"), []byte("P"), []byte("k=c")}, grid.SemanticPromptContinuation, true},
 		{[][]byte{[]byte("133"), []byte("P"), []byte("k=s")}, grid.SemanticPromptContinuation, true},
 		{[][]byte{[]byte("133"), []byte("P"), []byte("k=d")}, grid.SemanticPromptPrompt, true},
-		// Non-A/P subcommands carry no mark.
-		{[][]byte{[]byte("133"), []byte("B")}, grid.SemanticPromptNone, false},
-		{[][]byte{[]byte("133"), []byte("D")}, grid.SemanticPromptNone, false},
+		// The redraw option alone does not disturb the kind.
+		{[][]byte{[]byte("133"), []byte("A"), []byte("redraw=last"), []byte("cl=line")}, grid.SemanticPromptPrompt, true},
 	}
 	for _, tc := range tests {
-		got, ok := parseSemanticPrompt(tc.params)
+		got, ok := parseSemanticPromptKind(tc.params)
 		if ok != tc.ok || got != tc.want {
-			t.Fatalf("parseSemanticPrompt(%q) = (%v,%v) want (%v,%v)",
-				tc.params[1], got, ok, tc.want, tc.ok)
+			t.Fatalf("parseSemanticPromptKind(%v) = (%v,%v) want (%v,%v)",
+				tc.params, got, ok, tc.want, tc.ok)
 		}
 	}
 }
@@ -499,12 +518,12 @@ func TestOSCTitleDroppedWhole(t *testing.T) {
 func TestOSCCwd(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
 	feed(term, "\x1b]7;file:///tmp\x07")
-	if term.currentDirectory != "/tmp" || spy.cwd != "/tmp" {
+	if want := hostCwd("/tmp"); term.currentDirectory != want || spy.cwd != want {
 		t.Fatalf("cwd=%q spy=%q", term.currentDirectory, spy.cwd)
 	}
 	// Remote host leaves ours in place.
 	feed(term, "\x1b]7;file://not-this-machine.invalid/var\x07")
-	if term.currentDirectory != "/tmp" {
+	if want := hostCwd("/tmp"); term.currentDirectory != want {
 		t.Fatalf("remote cwd clobbered: %q", term.currentDirectory)
 	}
 	// Empty payload clears stored cwd (rio #1983).
@@ -746,32 +765,35 @@ func TestOSCSetUserVarDropped(t *testing.T) {
 // TestOSC99Cwd asserts OSC 9;9 cwd flows to setCurrentDirectory + OnCwd.
 func TestOSC99Cwd(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
-	// Bare-path form (a shell emitting `/tmp/x` directly).
-	feed(term, "\x1b]9;9;/tmp/x\x07")
-	if spy.cwd != "/tmp/x" {
-		t.Fatalf("9;9 bare path: spy.cwd=%q want /tmp/x", spy.cwd)
+	// Bare-path form (a shell emitting an absolute path directly).
+	x := bareCwd("/tmp/x")
+	feed(term, "\x1b]9;9;"+x+"\x07")
+	if spy.cwd != x {
+		t.Fatalf("9;9 bare path: spy.cwd=%q want %q", spy.cwd, x)
 	}
 	// OSC 9;9 must NOT fire desktopNotification (prior fall-through bug).
 	if spy.notifyT != "" || spy.notifyB != "" {
 		t.Errorf("9;9 fired a desktop notification: title=%q body=%q (want none)", spy.notifyT, spy.notifyB)
 	}
 	// Quoted path strips (ConEmu-style shells quote the cwd).
-	feed(term, "\x1b]9;9;\"/tmp/quoted\"\x07")
-	if spy.cwd != "/tmp/quoted" {
-		t.Fatalf("quoted cwd=%q want /tmp/quoted", spy.cwd)
+	quoted := bareCwd("/tmp/quoted")
+	feed(term, "\x1b]9;9;\""+quoted+"\"\x07")
+	if spy.cwd != quoted {
+		t.Fatalf("quoted cwd=%q want %q", spy.cwd, quoted)
 	}
-	feed(term, "\x1b]9;9;'/tmp/single'\x07")
-	if spy.cwd != "/tmp/single" {
-		t.Fatalf("single-quoted cwd=%q want /tmp/single", spy.cwd)
+	single := bareCwd("/tmp/single")
+	feed(term, "\x1b]9;9;'"+single+"'\x07")
+	if spy.cwd != single {
+		t.Fatalf("single-quoted cwd=%q want %q", spy.cwd, single)
 	}
 	// Relative path drops: host never chdir'd, stale cwd survives.
 	feed(term, "\x1b]9;9;..\x07")
-	if spy.cwd != "/tmp/single" {
+	if spy.cwd != single {
 		t.Fatalf("relative cwd stored: %q", spy.cwd)
 	}
 	// Invalid UTF-8 drops.
 	feed(term, "\x1b]9;9;/tmp/\xff\x07")
-	if spy.cwd != "/tmp/single" {
+	if spy.cwd != single {
 		t.Fatalf("invalid-UTF-8 cwd stored: %q", spy.cwd)
 	}
 	// Empty payload (and quoted-empty) clears, matching OSC 7 empty door.
@@ -779,15 +801,15 @@ func TestOSC99Cwd(t *testing.T) {
 	if spy.cwd != "" {
 		t.Fatalf("empty 9;9 did not clear: %q", spy.cwd)
 	}
-	feed(term, "\x1b]9;9;/tmp/again\x07")
+	feed(term, "\x1b]9;9;"+bareCwd("/tmp/again")+"\x07")
 	feed(term, "\x1b]9;9;\"\"\x07")
 	if spy.cwd != "" {
 		t.Fatalf("quoted-empty 9;9 did not clear: %q", spy.cwd)
 	}
 	// The file:// form still decodes through parseCurrentDirectory.
 	feed(term, "\x1b]9;9;file:///tmp/from-url\x07")
-	if spy.cwd != "/tmp/from-url" {
-		t.Fatalf("file:// cwd=%q want /tmp/from-url", spy.cwd)
+	if want := hostCwd("/tmp/from-url"); spy.cwd != want {
+		t.Fatalf("file:// cwd=%q want %q", spy.cwd, want)
 	}
 }
 
@@ -973,7 +995,7 @@ func TestOSC7PercentEncodedEndToEnd(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
 	feed(term, "\x1b]7;file:///home/My%20Files\x07")
 
-	want := "/home/My Files"
+	want := hostCwd("/home/My Files")
 	if term.currentDirectory != want {
 		t.Fatalf("currentDirectory=%q want %q", term.currentDirectory, want)
 	}

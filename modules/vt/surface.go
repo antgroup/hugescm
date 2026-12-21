@@ -14,40 +14,55 @@ import (
 	utf8enc "unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // surface.go: every terminal access takes [Surface.mu]; callbacks are schedule-only.
 
 // Surface is one terminal: a locked Crosswords, the host delegate, and the child output sink.
+// consolePage is one page's console buffer extent and the scroll count when it was sized.
+type consolePage struct {
+	lines, cols, base int
+}
+
 type Surface struct {
 	id        SurfaceID
 	delegate  SurfaceDelegate
 	mu        sync.Mutex
-	reent     reentWatch // CRANE_VT_LOCK_DEBUG holder witness; observational, never changes locking
+	reent     reentWatch // SEROW_VT_LOCK_DEBUG holder witness; observational, never changes locking
 	term      *crosswords.Crosswords
 	out       io.Writer
 	altIsMeta atomic.Bool
+	// trustWin32 lets the child's ?9001 enable win32 input records; hosts set it.
+	trustWin32 atomic.Bool
 	// XTSHIFTESCAPE state: the program owns shift+click; host checks [MouseShiftCapture] first.
 	mouseShiftCapture atomic.Bool
 	// Dedups the mode 2048 report across the Resize + SetCellSize emission sites.
 	last2048 []byte
+	// Mouse motion dedupe: the last reported cell under the current event/format bits.
+	mouseSig       crosswords.Mode
+	mouseCellValid bool
+	mouseCol       uint16
+	mouseRow       uint16
 	// Set by OnColorChange; cleared by the next [RenderState.Update]. Not an [Action].
 	paletteDirty atomic.Bool
 
 	// Answers OSC 4/10..12 queries for slots with no program override; nil drops the reply.
-	colorResolver func(int) *crosswords.ColorRGB
+	colorResolver atomic.Pointer[func(int) *crosswords.ColorRGB]
 	// Same contract as colorResolver for OSC 5 / 13..19; sets fan out via [Action].
-	specialColorResolver func(crosswords.SpecialColor) *crosswords.ColorRGB
+	specialColorResolver atomic.Pointer[func(crosswords.SpecialColor) *crosswords.ColorRGB]
 	// Answers OSC 52 load (`?`) with host clipboard text; nil replies empty.
-	clipboardLoader func(crosswords.ClipboardKind) string
+	clipboardLoader atomic.Pointer[func(crosswords.ClipboardKind) string]
 	// kittyClipReader/Writer answer OSC 5522 read/commit out of [Surface.mu]; nil → EPERM.
-	kittyClipReader func(crosswords.KittyClipReadRequest) crosswords.KittyClipReadReply
-	kittyClipWriter func(crosswords.KittyClipWriteRequest) crosswords.KittyClipStatus
+	kittyClipReader atomic.Pointer[func(crosswords.KittyClipReadRequest) crosswords.KittyClipReadReply]
+	kittyClipWriter atomic.Pointer[func(crosswords.KittyClipWriteRequest) crosswords.KittyClipStatus]
 
 	// Memoizes the last regex compile (one live query, no map); touched under [Surface.mu].
 	searchReKey  string // "" = no memo; the fold-spelling prefix is part of the key
 	searchReMemo *regexp.Regexp
+
+	// console holds per-page console buffer metadata; absent = viewport-sized.
+	console map[grid.Page]consolePage
 
 	// replyAcc is one Advance's reply stream; replyOps its deferred host ops in ask order.
 	replyAcc []byte
@@ -155,8 +170,8 @@ func (s *Surface) runReplyLocked(op func()) []byte {
 // Answers a deferred OSC 52 load; the reply replays at its ask position after the lock.
 func (s *Surface) resolveClipboardLoad(op pendingHostOp) {
 	var text string
-	if s.clipboardLoader != nil {
-		text = s.clipboardLoader(op.kind)
+	if f := s.clipboardLoader.Load(); f != nil {
+		text = (*f)(op.kind)
 	}
 	out := s.runReplyLocked(func() { op.reply(text) })
 	_, _ = s.out.Write(out)
@@ -165,8 +180,8 @@ func (s *Surface) resolveClipboardLoad(op pendingHostOp) {
 // Answers a deferred OSC 5522 read; nil reader → EPERM. Reply splices at the ask position.
 func (s *Surface) resolveKittyClipRead(op pendingHostOp) {
 	res := crosswords.KittyClipReadReply{Status: crosswords.KittyClipStatusEPERM}
-	if s.kittyClipReader != nil {
-		res = s.kittyClipReader(op.kittyRead)
+	if f := s.kittyClipReader.Load(); f != nil {
+		res = (*f)(op.kittyRead)
 	}
 	out := s.runReplyLocked(func() { op.kittyReply(res) })
 	_, _ = s.out.Write(out)
@@ -175,8 +190,8 @@ func (s *Surface) resolveKittyClipRead(op pendingHostOp) {
 // Answers a deferred OSC 5522 commit; nil writer → EPERM; finish runs exactly once.
 func (s *Surface) resolveKittyClipWrite(op pendingHostOp) {
 	status := crosswords.KittyClipStatusEPERM
-	if s.kittyClipWriter != nil {
-		status = s.kittyClipWriter(op.kittyWrite)
+	if f := s.kittyClipWriter.Load(); f != nil {
+		status = (*f)(op.kittyWrite)
 	}
 	out := s.runReplyLocked(func() { op.kittyFinish(status) })
 	_, _ = s.out.Write(out)
@@ -403,22 +418,22 @@ func PasteNormal(text string) string {
 const injectChunkCap = 64 << 10
 
 // Inject feeds child bytes chunked; kitty predecode runs off-lock. Wakeup fires after unlock.
-func (s *Surface) Inject(bytes []byte) {
-	if len(bytes) == 0 {
+func (s *Surface) Inject(b []byte) {
+	if len(b) == 0 {
 		return
 	}
 	if s.reent.detect("Inject") {
 		return
 	}
 	// Off-lock kitty predecode; a frame straddling a chunk boundary decodes under the lock.
-	s.term.PrematchKittyTransmit(bytes)
-	for len(bytes) > 0 {
-		n := min(len(bytes), injectChunkCap)
-		chunk := bytes[:n]
+	s.term.PrematchKittyTransmit(b)
+	for len(b) > 0 {
+		n := min(len(b), injectChunkCap)
+		chunk := b[:n]
 		s.lockedAdvanceReplies(func() {
 			s.term.Advance(chunk)
 		})
-		bytes = bytes[n:]
+		b = b[n:]
 	}
 	s.delegate.Wakeup(s.id)
 }
@@ -428,7 +443,14 @@ func (s *Surface) Resize(cols, rows, pixelWidth, pixelHeight uint16) {
 	report := func() []byte {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.term.SetSize(int(rows), int(cols))
+		// A console buffer wider than the window keeps its parked columns; reflowing the primary
+		// screen would fold them away instead of surfacing them at the same buffer coordinates.
+		main := s.term.PageGrid(grid.PageMain)
+		if p, ok := s.console[grid.PageMain]; (ok && p.cols > int(cols)) || main.HasRightOverflow() {
+			s.term.SetSizeMainReflow(int(rows), int(cols), false)
+		} else {
+			s.term.SetSize(int(rows), int(cols))
+		}
 		return s.cellReportLocked()
 	}()
 	if len(report) > 0 {
@@ -474,39 +496,36 @@ func (s *Surface) cellReportLocked() []byte {
 
 // ScrollDisplayPage jumps one page toward history (up) or live screen (down); flags full damage.
 func (s *Surface) ScrollDisplayPage(up bool) {
-	func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	s.scrollDisplay(func() {
 		if up {
 			s.term.Grid().ScrollDisplayPageUp()
 		} else {
 			s.term.Grid().ScrollDisplayPageDown()
 		}
-		s.term.MarkFullyDamaged()
-	}()
-	s.delegate.Wakeup(s.id) // schedule-only, outside the lock (Scroll's discipline)
+	})
 }
 
 // ScrollDisplayEdge pins the viewport at the top of history or the live bottom.
 func (s *Surface) ScrollDisplayEdge(top bool) {
-	func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	s.scrollDisplay(func() {
 		if top {
 			s.term.Grid().ScrollDisplayTop()
 		} else {
 			s.term.Grid().ScrollDisplayBottom()
 		}
-		s.term.MarkFullyDamaged()
-	}()
-	s.delegate.Wakeup(s.id) // schedule-only, outside the lock
+	})
 }
 
 func (s *Surface) Scroll(delta int) {
+	s.scrollDisplay(func() { s.term.Grid().ScrollDisplayDelta(delta) })
+}
+
+// scrollDisplay runs one viewport scroll under the lock, flags full damage, and wakes the host outside it.
+func (s *Surface) scrollDisplay(scroll func()) {
 	func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.term.Grid().ScrollDisplayDelta(delta)
+		scroll()
 		s.term.MarkFullyDamaged()
 	}()
 	s.delegate.Wakeup(s.id)
@@ -588,6 +607,7 @@ func (s *Surface) ScrollWheelH(cells int32, col, row uint16, mods Modifiers) boo
 	mouseMode, sgr, utf8, urxvt := func() (bool, bool, bool, bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.mouseSigLocked()
 		m := s.term.Mode()
 		return m&crosswords.ModeMouse != 0,
 			m.Has(crosswords.ModeSgrMouse),
@@ -613,6 +633,9 @@ func (s *Surface) ScrollWheelH(cells int32, col, row uint16, mods Modifiers) boo
 	}
 	// Write-through: a consumed report must not yank the scrolled-back viewport.
 	s.writeThrough(out)
+	s.mu.Lock()
+	s.setMouseCellLocked(col, row)
+	s.mu.Unlock()
 	return true
 }
 
@@ -635,6 +658,7 @@ func (s *Surface) MouseButton(col, row uint16, button uint8, pressed bool, mods 
 	mouseMode, x10, sgr, utf8, urxvt := func() (bool, bool, bool, bool, bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.mouseSigLocked()
 		m := s.term.Mode()
 		return m&crosswords.ModeMouse != 0,
 			m.Has(crosswords.ModeMouseReportX10),
@@ -656,6 +680,9 @@ func (s *Surface) MouseButton(col, row uint16, button uint8, pressed bool, mods 
 	// The program owns the click: write-through, and clear a live selection on press.
 	var rb [24]byte
 	s.writeThrough(mouseReport(rb[:0], encoded, col, row, pressed, sgr, utf8, urxvt))
+	s.mu.Lock()
+	s.setMouseCellLocked(col, row)
+	s.mu.Unlock()
 	if pressed {
 		func() {
 			s.mu.Lock()
@@ -674,6 +701,7 @@ func (s *Surface) MouseMotion(col, row uint16, button uint8, mods Modifiers) boo
 	drag, motion, sgr, utf8, urxvt := func() (bool, bool, bool, bool, bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.mouseSigLocked()
 		m := s.term.Mode()
 		return m.Has(crosswords.ModeMouseDrag),
 			m.Has(crosswords.ModeMouseMotion),
@@ -703,9 +731,39 @@ func (s *Surface) MouseMotion(col, row uint16, button uint8, mods Modifiers) boo
 	if enc > 255 {
 		enc = 255 // saturating u8 arithmetic
 	}
+	s.mu.Lock()
+	dup := s.mouseCellRepeatLocked(col, row)
+	s.mu.Unlock()
+	if dup {
+		return false
+	}
 	var rb [24]byte
 	s.Write(mouseReport(rb[:0], uint8(enc), col, row, true, sgr, utf8, urxvt))
+	s.mu.Lock()
+	s.setMouseCellLocked(col, row)
+	s.mu.Unlock()
 	return true
+}
+
+// mouseSigLocked snapshots the mouse event/format bits; a change forgets the last cell.
+func (s *Surface) mouseSigLocked() {
+	m := s.term.Mode() & (crosswords.ModeMouse | crosswords.ModeSgrMouse | crosswords.ModeUtf8Mouse | crosswords.ModeUrxvtMouse)
+	if m != s.mouseSig {
+		s.mouseSig = m
+		s.mouseCellValid = false
+	}
+}
+
+// mouseCellRepeatLocked reports whether col,row is the last cell already written.
+func (s *Surface) mouseCellRepeatLocked(col, row uint16) bool {
+	s.mouseSigLocked()
+	return s.mouseCellValid && s.mouseCol == col && s.mouseRow == row
+}
+
+// setMouseCellLocked records the cell of the report just written.
+func (s *Surface) setMouseCellLocked(col, row uint16) {
+	s.mouseCol, s.mouseRow = col, row
+	s.mouseCellValid = true
 }
 
 // mouseReport encodes one report into buf[:0] (caller scratch); SGR form when asked, else X10.
@@ -857,25 +915,62 @@ func (s *Surface) SetAltIsMeta(enabled bool) { s.altIsMeta.Store(enabled) }
 // AltIsMeta reports whether Alt acts as meta.
 func (s *Surface) AltIsMeta() bool { return s.altIsMeta.Load() }
 
+// SetWin32InputTrust declares whether the child may enable win32 input via ?9001.
+func (s *Surface) SetWin32InputTrust(trusted bool) { s.trustWin32.Store(trusted) }
+
+// Win32Input reports whether win32-input-mode is trusted and enabled; takes Surface.mu.
+func (s *Surface) Win32Input() bool {
+	if !s.trustWin32.Load() {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.Mode().Has(crosswords.ModeWin32Input)
+}
+
 // SetColorResolver installs the OSC 4/10..12 fallback resolver; pure read, fires under the lock.
-func (s *Surface) SetColorResolver(r func(int) *crosswords.ColorRGB) { s.colorResolver = r }
+func (s *Surface) SetColorResolver(r func(int) *crosswords.ColorRGB) {
+	if r == nil {
+		s.colorResolver.Store(nil)
+		return
+	}
+	s.colorResolver.Store(&r)
+}
 
 // SetSpecialColorResolver installs the OSC 5/13..19 fallback resolver; same pure-read contract.
 func (s *Surface) SetSpecialColorResolver(r func(crosswords.SpecialColor) *crosswords.ColorRGB) {
-	s.specialColorResolver = r
+	if r == nil {
+		s.specialColorResolver.Store(nil)
+		return
+	}
+	s.specialColorResolver.Store(&r)
 }
 
 // SetClipboardLoader installs the OSC 52 load callback; runs unlocked, must not re-enter the Surface.
-func (s *Surface) SetClipboardLoader(f func(crosswords.ClipboardKind) string) { s.clipboardLoader = f }
+func (s *Surface) SetClipboardLoader(f func(crosswords.ClipboardKind) string) {
+	if f == nil {
+		s.clipboardLoader.Store(nil)
+		return
+	}
+	s.clipboardLoader.Store(&f)
+}
 
 // SetKittyClipboardReader installs the OSC 5522 read callback; nil → EPERM.
 func (s *Surface) SetKittyClipboardReader(f func(crosswords.KittyClipReadRequest) crosswords.KittyClipReadReply) {
-	s.kittyClipReader = f
+	if f == nil {
+		s.kittyClipReader.Store(nil)
+		return
+	}
+	s.kittyClipReader.Store(&f)
 }
 
 // SetKittyClipboardWriter installs the OSC 5522 commit callback; nil → EPERM.
 func (s *Surface) SetKittyClipboardWriter(f func(crosswords.KittyClipWriteRequest) crosswords.KittyClipStatus) {
-	s.kittyClipWriter = f
+	if f == nil {
+		s.kittyClipWriter.Store(nil)
+		return
+	}
+	s.kittyClipWriter.Store(&f)
 }
 
 // SetColorScheme feeds dark/light (kitty 2031); only an armed and changed scheme reports.
@@ -947,17 +1042,80 @@ func (s *Surface) Dims() (cols, rows int) {
 	return g.Columns(), g.ScreenLines()
 }
 
-// GridMatch is one Ctrl+F hit in full-grid space (negative Line = scrollback history).
+// GridMatch is one Ctrl+F hit on a logical line (negative Line is scrollback); EndLine equals Line unless soft-wrapped.
 type GridMatch struct {
 	Line     int32
 	StartCol uint16
+	EndLine  int32
 	EndCol   uint16
+	// endSet marks EndLine as authoritative; false leaves a legacy zero value meaning "same line".
+	endSet bool
+}
+
+// LastLine is EndLine, clamped up to Line so zero-value single-row matches stay valid.
+func (m GridMatch) LastLine() int32 {
+	if m.endSet || m.EndLine != 0 {
+		if m.EndLine < m.Line {
+			return m.Line
+		}
+		return m.EndLine
+	}
+	return m.Line
+}
+
+// SegmentAt returns the match's inclusive column span on line, clipped to columns; ok is false off the match.
+func (m GridMatch) SegmentAt(line int32, columns int) (start, end uint16, ok bool) {
+	if columns <= 0 || line < m.Line || line > m.LastLine() {
+		return 0, 0, false
+	}
+	if line == m.Line {
+		start = m.StartCol
+	}
+	end = uint16(columns - 1)
+	if line == m.LastLine() {
+		end = m.EndCol
+	}
+	if int(start) >= columns {
+		return 0, 0, false
+	}
+	if int(end) >= columns {
+		end = uint16(columns - 1)
+	}
+	if end < start {
+		end = start
+	}
+	return start, end, true
 }
 
 // SearchOptions tunes [Surface.SearchGrid]; Regex falls back to literal on compile failure.
 type SearchOptions struct {
 	Regex         bool
 	CaseSensitive bool
+}
+
+// CommandMark is one command-start row from OSC 133/633 prompt markers,
+// in grid Line coordinates (negative values are scrollback).
+type CommandMark struct {
+	Line        int32
+	CommandLine string
+	ExitCode    int
+}
+
+// CommandMarks scans the buffer for prompt-start rows in line order
+// (oldest first); continuation rows are skipped.
+func (s *Surface) CommandMarks() []CommandMark {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.term.Grid()
+	var out []CommandMark
+	for l := g.TopmostLine(); l <= g.BottommostLine(); l++ {
+		row := g.Row(l)
+		if row.SemanticPrompt != grid.SemanticPromptPrompt {
+			continue
+		}
+		out = append(out, CommandMark{Line: int32(l), CommandLine: row.CommandLine, ExitCode: row.CommandExitCode})
+	}
+	return out
 }
 
 // SearchGrid scans the full grid for `query` (spacers skipped); runs under [Surface.mu].
@@ -982,7 +1140,7 @@ func (s *Surface) SearchLineRange() (top, bot int32) {
 	return int32(g.TopmostLine()), int32(g.BottommostLine())
 }
 
-// SearchGridSlice scans at most `rows` lines from `from`, with the epoch captured under the same lock.
+// SearchGridSlice scans at most rows physical lines from from, never splitting a wrapped logical line, and returns the epoch under the same lock.
 func (s *Surface) SearchGridSlice(query string, opts SearchOptions, from int32, rows int) (matches []GridMatch, next int32, done bool, epoch uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -991,13 +1149,23 @@ func (s *Surface) SearchGridSlice(query string, opts SearchOptions, from int32, 
 		rows = 1 // a degenerate budget still advances one line (the crawl's progress guarantee)
 	}
 	g := s.term.Grid()
-	bot := int32(g.BottommostLine())
-	from = max(from, int32(g.TopmostLine()))
+	top, bot := int32(g.TopmostLine()), int32(g.BottommostLine())
+	from = max(from, top)
 	if from > bot {
 		return nil, bot + 1, true, epoch
 	}
-	next = min(from+int32(rows)-1, bot) + 1
-	return s.scanGridRange(query, opts, from, next-1), next, next > bot, epoch
+	start := from
+	if from > top && lineContinuesFromPrev(g, grid.Line(from)) {
+		start = int32(logicalLineEnd(g, grid.Line(from), grid.Line(bot))) + 1
+	}
+	to := min(from+int32(rows)-1, bot)
+	if start > to {
+		next = min(int32(logicalLineEnd(g, grid.Line(to), grid.Line(bot)))+1, bot+1)
+		return nil, next, next > bot, epoch
+	}
+	end := int32(logicalLineEnd(g, grid.Line(to), grid.Line(bot)))
+	next = min(end+1, bot+1)
+	return s.scanGridRange(query, opts, start, end), next, next > bot, epoch
 }
 
 // scanGrid is SearchGrid's core, called with mu held (searchReFor's memo also expects the lock).
@@ -1006,14 +1174,21 @@ func (s *Surface) scanGrid(query string, opts SearchOptions) []GridMatch {
 	return s.scanGridRange(query, opts, int32(g.TopmostLine()), int32(g.BottommostLine()))
 }
 
-// scanGridRange is the scan core over [from, to]; called with mu held.
+// searchPos is one kept rune's physical position inside a logical line.
+type searchPos struct {
+	line int32
+	col  int
+}
+
+// scanGridRange is the scan core over [from, to] under mu; each soft-wrapped group is one logical line spanning physical rows.
 func (s *Surface) scanGridRange(query string, opts SearchOptions, from, to int32) []GridMatch {
 	if query == "" {
 		return nil
 	}
 	g := s.term.Grid()
+	bot := int32(g.BottommostLine())
 	from = max(from, int32(g.TopmostLine()))
-	to = min(to, int32(g.BottommostLine()))
+	to = min(to, bot)
 	if from > to {
 		return nil
 	}
@@ -1027,32 +1202,41 @@ func (s *Surface) scanGridRange(query string, opts SearchOptions, from, to int32
 	n := len(needle)
 
 	var hits []GridMatch
-	var buf []byte     // per-row search text (UTF-8; case-folded for the literal path), reused
-	var colOf []int    // reused per row; buf rune i ↔ col i (1 rune : 1 cell)
-	var byteOffs []int // per-rune start byte in buf (rune-aligned), reused
-	var spans [][2]int // per-match byte spans, reused
-	for line := from; line <= to; line++ {
-		row := g.Row(grid.Line(line))
-		if row == nil {
-			continue
-		}
-		// buf accumulates kept-cell runes; byteOffs maps a match's byte span back to cell columns.
+	var buf []byte      // logical-line search text (UTF-8; case-folded for the literal path), reused
+	var pos []searchPos // reused per line; buf rune i ↔ pos[i]
+	var byteOffs []int  // per-rune start byte in buf (rune-aligned), reused
+	var spans [][2]int  // per-match byte spans, reused
+	for line := from; line <= to; {
+		endLine := int32(logicalLineEnd(g, grid.Line(line), grid.Line(bot)))
 		buf = buf[:0]
-		colOf = colOf[:0]
+		pos = pos[:0]
 		byteOffs = byteOffs[:0]
-		for c := 0; c < len(row.Inner); c++ {
-			cell := row.At(grid.Column(c))
-			if cell.IsSpacer() || cell.IsLeadingSpacer() {
+		for l := line; l <= endLine; l++ {
+			row := g.Row(grid.Line(l))
+			if row == nil {
 				continue
 			}
-			byteOffs = append(byteOffs, len(buf))
-			if caseFold {
-				buf = utf8enc.AppendRune(buf, foldLower(cell.Char()))
-			} else {
-				// utf8enc.AppendRune encodes an out-of-range rune as U+FFFD, like the string(runes) form.
-				buf = utf8enc.AppendRune(buf, cell.Char())
+			hi := len(row.Inner) - 1
+			if l < endLine {
+				// Padding before a wrap is not text; trimming it keeps the join contiguous.
+				for hi >= 0 && row.At(grid.Column(hi)).Char() == 0 {
+					hi--
+				}
 			}
-			colOf = append(colOf, c)
+			for c := 0; c <= hi; c++ {
+				cell := row.At(grid.Column(c))
+				if cell.IsSpacer() || cell.IsLeadingSpacer() {
+					continue
+				}
+				byteOffs = append(byteOffs, len(buf))
+				if caseFold {
+					buf = utf8enc.AppendRune(buf, foldLower(cell.Char()))
+				} else {
+					// utf8enc.AppendRune encodes an out-of-range rune as U+FFFD, like the string(runes) form.
+					buf = utf8enc.AppendRune(buf, cell.Char())
+				}
+				pos = append(pos, searchPos{line: l, col: c})
+			}
 		}
 
 		// spans: per-match [startByte, endByte) into buf.
@@ -1082,22 +1266,52 @@ func (s *Surface) scanGridRange(query string, opts SearchOptions, from, to int32
 			if startR < 0 || lastR < 0 {
 				continue
 			}
-			if startR >= len(colOf) || lastR >= len(colOf) {
+			if startR >= len(pos) || lastR >= len(pos) {
 				continue
 			}
-			end := colOf[lastR]
+			first, last := pos[startR], pos[lastR]
+			end := last.col
 			// A match ending on a wide lead reports through its spacer; consumers count full cells.
-			if end+1 < len(row.Inner) && row.At(grid.Column(end)).IsWide() {
+			if row := g.Row(grid.Line(last.line)); row != nil && end+1 < row.Len() && row.At(grid.Column(end)).IsWide() {
 				end++
 			}
 			hits = append(hits, GridMatch{
-				Line:     line,
-				StartCol: uint16(colOf[startR]),
+				Line:     first.line,
+				StartCol: uint16(first.col),
+				EndLine:  last.line,
 				EndCol:   uint16(end),
+				endSet:   true,
 			})
 		}
+		line = endLine + 1
 	}
 	return hits
+}
+
+// lineWraps reports whether line's last cell carries the soft-wrap continuation marker.
+func lineWraps(g *grid.Grid, line grid.Line) bool {
+	row := g.Row(line)
+	if row == nil || row.Len() == 0 {
+		return false
+	}
+	col := row.Len() - 1
+	if last := int(g.LastColumn()); col > last {
+		col = last
+	}
+	return row.At(grid.Column(col)).WrapLine()
+}
+
+// lineContinuesFromPrev reports whether line starts inside the logical line above it.
+func lineContinuesFromPrev(g *grid.Grid, line grid.Line) bool {
+	return line > g.TopmostLine() && lineWraps(g, line-1)
+}
+
+// logicalLineEnd walks the soft-wrap chain from line, stopping at ceil.
+func logicalLineEnd(g *grid.Grid, line, ceil grid.Line) grid.Line {
+	for line < ceil && lineWraps(g, line) {
+		line++
+	}
+	return line
 }
 
 // searchReFor compiles `query` per SearchOptions, memoizing the last pattern and failures.
@@ -1202,6 +1416,71 @@ func (s *Surface) NewRenderState() *RenderState {
 	return NewRenderState(s)
 }
 
+// StateSnapshot serializes the full buffer and terminal modes as a VT replay blob.
+func (s *Surface) StateSnapshot() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.FormatState()
+}
+
+// ParserAtGround reports whether the terminal parser is between sequences, so a byte stream can resume from here.
+func (s *Surface) ParserAtGround() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.ParserAtGround()
+}
+
+// StateSnapshotAtGround returns the state dump and grid size only on a clean parser boundary; a buffered synchronized-update tail is appended so the receiver resumes from the same bytes.
+func (s *Surface) StateSnapshotAtGround() (blob []byte, cols, rows int, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.term.ParserAtGround() {
+		return nil, 0, 0, false
+	}
+	blob = s.term.FormatState()
+	blob = append(blob, s.term.SyncTail()...)
+	g := s.term.Grid()
+	return blob, g.Columns(), g.ScreenLines(), true
+}
+
+// StateSnapshotBinary returns the revisioned binary state at any parser boundary; false means the
+// state carries a transient accumulation (mid-sixel, chunked kitty) or a pending sequence the
+// encoder cannot reproduce. Completed graphics are included.
+func (s *Surface) StateSnapshotBinary() ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.EncodeStateBinary()
+}
+
+// StateSnapshotBinarySplit also returns the prefix length that ends after the active screen rows.
+func (s *Surface) StateSnapshotBinarySplit() ([]byte, int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.EncodeStateBinarySplit()
+}
+
+// ApplyStateBinary installs a binary state snapshot into a fresh emulator.
+func (s *Surface) ApplyStateBinary(blob []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.ApplyStateBinary(blob)
+}
+
+// ApplyStateBinaryScreen installs only the visible screen and parser state from a binary snapshot;
+// the receiver can paint before the scrollback restore completes.
+func (s *Surface) ApplyStateBinaryScreen(blob []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.ApplyStateBinaryScreen(blob)
+}
+
+// ApplyStateBinaryScreenPrefix installs the active screen from a split snapshot prefix.
+func (s *Surface) ApplyStateBinaryScreenPrefix(blob []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.term.ApplyStateBinaryScreenPrefix(blob)
+}
+
 // Key encodes a key event against terminal state and sends via [Write]; true = consumed.
 func (s *Surface) Key(ev *KeyEvent) bool {
 	if ev == nil {
@@ -1228,6 +1507,7 @@ func (s *Surface) encodeContext() EncodeContext {
 		ModifyOtherKeys: level,
 		HasOtherKeys:    hasOtherKeys,
 		AltIsMeta:       s.altIsMeta.Load(),
+		Win32Input:      s.trustWin32.Load() && m.Has(crosswords.ModeWin32Input),
 	}
 }
 
@@ -1338,10 +1618,10 @@ func (l surfaceDelegateListener) OnColorChange(index int, color *crosswords.Colo
 
 // OnColorQuery answers via the host resolver inside the critical section; nil drops the reply.
 func (l surfaceDelegateListener) OnColorQuery(index int) *crosswords.ColorRGB {
-	if l.s.colorResolver == nil {
-		return nil
+	if r := l.s.colorResolver.Load(); r != nil {
+		return (*r)(index)
 	}
-	return l.s.colorResolver(index)
+	return nil
 }
 
 // OnSpecialColorChange fans OSC 5 / 13..19 set/reset; the host re-publishes its theme from it.
@@ -1356,8 +1636,8 @@ func (l surfaceDelegateListener) OnSpecialColorChange(kind crosswords.SpecialCol
 
 // OnSpecialColorQuery answers via the host resolver; same in-lock contract as OnColorQuery.
 func (l surfaceDelegateListener) OnSpecialColorQuery(kind crosswords.SpecialColor) *crosswords.ColorRGB {
-	if l.s.specialColorResolver == nil {
-		return nil
+	if r := l.s.specialColorResolver.Load(); r != nil {
+		return (*r)(kind)
 	}
-	return l.s.specialColorResolver(kind)
+	return nil
 }

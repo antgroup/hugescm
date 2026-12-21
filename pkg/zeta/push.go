@@ -72,6 +72,7 @@ func (r *Repository) putObject(ctx context.Context, t transport.Transport, refna
 			progressbar.OptionShowBytes(true),
 			progressbar.OptionEnableColorCodes(true),
 			progressbar.OptionUseANSICodes(true),
+			progressbar.OptionSetWriter(os.Stderr),
 			progressbar.OptionSetDescription(title),
 			progressbar.OptionFullWidth(),
 			progressbar.OptionSetTheme(progress.MakeTheme()))

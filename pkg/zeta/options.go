@@ -334,8 +334,8 @@ func (o *CommitOptions) loadConfigAuthorAndCommitter(r *Repository) error {
 	if date, ok := os.LookupEnv(ENV_ZETA_AUTHOR_DATE); ok {
 		o.Author.When = fallbackParseTime(date)
 	}
-	if date, ok := os.LookupEnv(ENV_ZETA_AUTHOR_DATE); ok {
-		o.Author.When = fallbackParseTime(date)
+	if date, ok := os.LookupEnv(ENV_ZETA_COMMITTER_DATE); ok {
+		o.Committer.When = fallbackParseTime(date)
 	}
 	if o.Author.When.IsZero() {
 		o.Author.When = time.Now()

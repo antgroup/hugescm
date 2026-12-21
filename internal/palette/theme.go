@@ -5,20 +5,20 @@ package palette
 import (
 	"github.com/antgroup/hugescm/modules/vt"
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
-	"github.com/egoist/mygo/ui"
+	"github.com/antgroup/hugescm/modules/vt/grid"
+	"github.com/egoist/mygo/style"
 )
 
 // Theme is one complete terminal palette.
 type Theme struct {
 	Name         string
 	Label        string
-	BG, FG       ui.Color
-	Cursor       ui.Color
-	Sel          ui.Color
+	BG, FG       style.Color
+	Cursor       style.Color
+	Sel          style.Color
 	SelDeclared  bool // the theme declared its own selection alpha
-	ANSI         [16]ui.Color
-	CursorAccent ui.Color
+	ANSI         [16]style.Color
+	CursorAccent style.Color
 
 	// light-theme optimizer state; the cache is per shell
 	trueOptOn        bool
@@ -26,63 +26,64 @@ type Theme struct {
 	trueOptDire      float64
 	trueOptReduceSat bool
 	trueOptKeepExact bool
-	trueOptCache     map[uint64]ui.Color
-	trueOptCachePrev map[uint64]ui.Color
+	trueOptCache     map[uint64]style.Color
+	trueOptCachePrev map[uint64]style.Color
 }
+
+// IsLight reports whether the theme's background reads as light.
+func (t Theme) IsLight() bool { return isLightBg(lighten(t.BG)) }
+
+// IsDark reports whether the theme's background reads as dark.
+func (t Theme) IsDark() bool { return !t.IsLight() }
 
 // ResolveColor resolves a grid color against the theme.
-func (t Theme) ResolveColor(c grid.Color, isFG bool, rs *vt.RenderState) ui.Color {
-	return ResolveColorTh(t, c, isFG, rs)
-}
-
-// PaletteSpecial resolves a dynamic-color slot, falling back to the theme.
-func PaletteSpecial(rs *vt.RenderState, fallback ui.Color, slot grid.NamedColor) ui.Color {
-	if rs == nil {
-		return fallback
-	}
-	if c, ok := rs.PaletteColor(int(slot)); ok {
-		return ui.RGB(c.R, c.G, c.B)
-	}
-	return fallback
-}
-
-// ResolveColorTh resolves a grid color against a terminal theme.
-func ResolveColorTh(th Theme, c grid.Color, isFG bool, rs *vt.RenderState) ui.Color {
-	defaulted := PaletteSpecial(rs, th.FG, grid.NamedForeground)
+func (t Theme) ResolveColor(c grid.Color, isFG bool, rs *vt.RenderState) style.Color {
+	defaulted := PaletteSpecial(rs, t.FG, grid.NamedForeground)
 	if !isFG {
-		defaulted = PaletteSpecial(rs, th.BG, grid.NamedBackground)
+		defaulted = PaletteSpecial(rs, t.BG, grid.NamedBackground)
 	}
 	switch c.Kind {
 	case grid.ColorDefault:
 		return defaulted
 	case grid.ColorIndexed:
 		if rgb, ok := rs.PaletteColor(int(c.Index)); ok {
-			return ui.RGB(rgb.R, rgb.G, rgb.B)
+			return style.RGB(rgb.R, rgb.G, rgb.B)
 		}
-		return IndexedColor(th, int(c.Index))
+		return IndexedColor(t, int(c.Index))
 	case grid.ColorSpec:
-		return ui.RGB(c.R, c.G, c.B)
+		return style.RGB(c.R, c.G, c.B)
 	case grid.ColorNamed:
 		switch {
 		case c.Named == grid.NamedForeground:
-			return PaletteSpecial(rs, th.FG, grid.NamedForeground)
+			return PaletteSpecial(rs, t.FG, grid.NamedForeground)
 		case c.Named == grid.NamedBackground:
-			return PaletteSpecial(rs, th.BG, grid.NamedBackground)
+			return PaletteSpecial(rs, t.BG, grid.NamedBackground)
 		case c.Named == grid.NamedLightForeground:
-			return th.ANSI[15]
+			return t.ANSI[15]
 		case c.Named >= grid.NamedLightBlack && c.Named <= grid.NamedLightWhite:
-			return th.ANSI[8+int(c.Named-grid.NamedLightBlack)]
+			return t.ANSI[8+int(c.Named-grid.NamedLightBlack)]
 		case c.Named < 16:
-			return th.ANSI[int(c.Named)]
+			return t.ANSI[int(c.Named)]
 		}
 		return defaulted
 	}
 	return defaulted
 }
 
+// PaletteSpecial resolves a dynamic-color slot, falling back to the theme.
+func PaletteSpecial(rs *vt.RenderState, fallback style.Color, slot grid.NamedColor) style.Color {
+	if rs == nil {
+		return fallback
+	}
+	if c, ok := rs.PaletteColor(int(slot)); ok {
+		return style.RGB(c.R, c.G, c.B)
+	}
+	return fallback
+}
+
 // ColorSlot answers OSC 4/10/11/12 color queries.
 func (t Theme) ColorSlot(slot int) *crosswords.ColorRGB {
-	var c ui.Color
+	var c style.Color
 	switch {
 	case slot >= 0 && slot < 16:
 		c = t.ANSI[slot]
@@ -107,7 +108,7 @@ func (t Theme) ColorSlot(slot int) *crosswords.ColorRGB {
 
 // SpecialColor answers OSC 5/13..19 color queries.
 func (t Theme) SpecialColor(kind crosswords.SpecialColor) *crosswords.ColorRGB {
-	var c ui.Color
+	var c style.Color
 	switch kind {
 	case crosswords.SpecialHighlightBackground:
 		c = t.Sel
@@ -121,7 +122,7 @@ func (t Theme) SpecialColor(kind crosswords.SpecialColor) *crosswords.ColorRGB {
 }
 
 // IndexedColor expands the xterm 256-color cube and gray ramp.
-func IndexedColor(th Theme, i int) ui.Color {
+func IndexedColor(th Theme, i int) style.Color {
 	switch {
 	case i < 16:
 		return th.ANSI[i]
@@ -134,9 +135,9 @@ func IndexedColor(th Theme, i int) ui.Color {
 			}
 			return uint8(55 + v*40)
 		}
-		return ui.RGB(step(s[0]), step(s[1]), step(s[2]))
+		return style.RGB(step(s[0]), step(s[1]), step(s[2]))
 	default:
 		v := uint8(i-232)*10 + 8
-		return ui.RGB(v, v, v)
+		return style.RGB(v, v, v)
 	}
 }

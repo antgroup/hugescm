@@ -110,7 +110,7 @@ func TestRegridTracksOnlyTheCarryingScreens(t *testing.T) {
 	if got := term.grid.ReflowRemap(); got != nil {
 		t.Fatal("placement-free active grid built a reflow remap while only the parked screen carries placements — the fast path was lost")
 	}
-	if got := term.inactiveGrid.ReflowRemap(); got == nil {
+	if got := term.mainGrid.ReflowRemap(); got == nil {
 		t.Fatal("parked screen carries placements but was not armed for its own reflow")
 	}
 	// The carrying screen still reflows: the anchor survives the same resize (the row it lands on is the wrap algebra's; the row-precision pin lives in TestRegridShrinkColsRidesWrappedRow — this pin is the arming).

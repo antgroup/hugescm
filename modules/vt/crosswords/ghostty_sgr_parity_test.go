@@ -5,7 +5,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Upstream: sgr.zig "sgr: Parser" — empty params and short color segments (ESC[m implies unset; RGB missing its third component discards the whole color).

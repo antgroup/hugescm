@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/graphemes"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
@@ -120,14 +120,14 @@ func (t *Crosswords) PrintStr(s string) {
 	for k < len(s) && s[k] >= 0x20 && s[k] <= 0x7E {
 		k++
 	}
-	t.printStrBulk(s[:k])
+	t.printSliceASCIIFill(s[:k])
 	for _, c := range s[k:] {
 		t.Print(c)
 	}
 }
 
-// PrintStrASCII is the parser-only bulk seam; bytes pre-verified ASCII.
-func (t *Crosswords) PrintStrASCII(s string) {
+// PrintSliceASCII is the parser-only bulk seam; bytes pre-verified ASCII.
+func (t *Crosswords) PrintSliceASCII(s string) {
 	if t.singleShift != ssNone ||
 		t.charsets[t.activeCharset] != StdAscii ||
 		t.mode.Has(ModeInsert) {
@@ -136,11 +136,11 @@ func (t *Crosswords) PrintStrASCII(s string) {
 		}
 		return
 	}
-	t.printStrBulk(s)
+	t.printSliceASCIIFill(s)
 }
 
-// printStrBulk writes a pre-gated printable-ASCII run into the rows.
-func (t *Crosswords) printStrBulk(s string) {
+// printSliceASCIIFill writes a pre-gated printable-ASCII run into the rows.
+func (t *Crosswords) printSliceASCIIFill(s string) {
 	n := len(s)
 	// Pen cannot change within one run; template hoisted per call.
 	tmpl := t.cellTemplate()
@@ -194,19 +194,12 @@ func (t *Crosswords) printStrBulk(s string) {
 		}
 		// Cross-row LeadingSpacer clear not here; wide-half gate owns it.
 		src := s[i : i+m]
-		j := 0
-		for ; j+8 <= m; j += 8 {
-			seg[j] = base | grid.Cell(src[j])
-			seg[j+1] = base | grid.Cell(src[j+1])
-			seg[j+2] = base | grid.Cell(src[j+2])
-			seg[j+3] = base | grid.Cell(src[j+3])
-			seg[j+4] = base | grid.Cell(src[j+4])
-			seg[j+5] = base | grid.Cell(src[j+5])
-			seg[j+6] = base | grid.Cell(src[j+6])
-			seg[j+7] = base | grid.Cell(src[j+7])
-		}
-		for ; j < m; j++ {
-			seg[j] = base | grid.Cell(src[j])
+		if m >= asciiStoreMin && asciiStoreEnabled {
+			storeASCII(&seg[0], src, base)
+		} else {
+			for j := range m {
+				seg[j] = base | grid.Cell(src[j])
+			}
 		}
 		// Extras id interned/shareable; bypasses Put's auto-mark, so note.
 		if tmpl.ExtrasID() != 0 {
@@ -521,9 +514,36 @@ func (w *csiCursor) csiPrivateFinal(intermediates []byte, action rune) {
 				w.t.unsetPrivateMode(int(g[0]))
 			}
 		}
+	case 'm':
+		// XTQMODKEYS (`CSI ? 4 m`) — echo the tracked modifyOtherKeys level (xterm reports the setter's value verbatim).
+		if w.nextParamOr(0) == 4 {
+			if _, more := w.take(); !more {
+				lv, _ := w.t.ModifyOtherKeys()
+				w.t.writeTTYf("\x1b[>4;%dm", lv)
+				break
+			}
+		}
+		// Unsupported resource or extra parameter: silent, but observed (the dispatch matrix pins it).
+		w.t.unknownSeq(KindCsi, "CSI ?"+string(action))
+		w.drain()
 	case 'n':
-		// ? private DSR — DECXCPR (?6n) answers; XTSMGRAPHICS (?S) drains.
-		w.t.deviceStatusPrivate(w.nextParamOr(0))
+		// ? private DSR — DECXCPR (?6n), the DECDSR feature checks, DECCKSR's echo id (only it may carry a second parameter); XTSMGRAPHICS (?S) drains.
+		fn := w.nextParamOr(0)
+		var id int
+		if g, more := w.take(); more {
+			if len(g) > 0 {
+				id = int(g[0])
+			}
+			if fn != 63 {
+				w.drain()
+				return
+			}
+			if _, over := w.take(); over {
+				w.drain()
+				return
+			}
+		}
+		w.t.deviceStatusPrivate(fn, id)
 		w.drain()
 	case 'J', 'K':
 		// DECSED/DECSEL (?J/?K) = selective erase; >1 param is invalid.
@@ -562,7 +582,7 @@ func (w *csiCursor) csiPrivateFinal(intermediates []byte, action rune) {
 	case 'W':
 		// ?W — set_tabs is a trait-default no-op; drain.
 		w.t.unknownSeq(KindCsi, "CSI ?"+string(action))
-		_ = w.nextParamOr(0)
+		_ = w.nextParamOr(0) // missing parameter uses the default
 		w.drain()
 	case 's':
 		// XTSAVE — per-mode saved slots; empty list saves nothing (ghostty shape).
@@ -797,8 +817,8 @@ func (w *csiCursor) csiIntermediateFinal(intermediates []byte, inter0 byte, acti
 		case 'k':
 			// SCP — unhandled, drain.
 			w.t.unknownSeq(KindCsi, "CSI _k")
-			_ = w.nextParamOr(0)
-			_ = w.nextParamOr(0)
+			_ = w.nextParamOr(0) // missing parameter uses the default
+			_ = w.nextParamOr(0) // missing parameter uses the default
 			w.drain()
 		default:
 			w.t.unknownSeq(KindCsi, csiName(intermediates, action))

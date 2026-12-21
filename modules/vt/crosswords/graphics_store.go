@@ -2,8 +2,10 @@
 package crosswords
 
 import (
+	"math"
+
 	"github.com/antgroup/hugescm/modules/graphics"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // nextAtlasGraphicID: fresh sixel/iTerm2 id above kitty's u32 space.
@@ -51,7 +53,7 @@ func (t *Crosswords) shiftGraphicsAnchors(rangeTop, rangeBottom grid.Line, delta
 		}
 		// rangeTop == 0: archiving-only; scroll-down must not move history.
 		// polarity mirrors archiving narrative; De Morgan scrambles the clause
-		//nolint:staticcheck
+		// nolint:staticcheck // polarity mirrors the archiving narrative
 		if !((p.AnchorRow >= int(rangeTop) || (rangeTop == 0 && delta > 0)) && p.AnchorRow < int(rangeBottom)) {
 			kept = append(kept, p) // out of region: its cells did not move
 			continue
@@ -109,12 +111,15 @@ func (t *Crosswords) dropHistoryGraphics() {
 // ClearGraphicsStore drops placements, sweeps both screens (RIS).
 func (t *Crosswords) ClearGraphicsStore() {
 	dropped := len(t.graphics) > 0 || t.kittyImages != nil || t.kittyVirtualPlacements != nil || len(t.kittyPendingImages) > 0 || t.kittyChunked != nil || t.kittyAnimations != nil ||
-		len(t.inactiveGraphicsScreen.graphics) > 0 || t.inactiveGraphicsScreen.kittyImages != nil
+		len(t.inactiveGraphicsScreen.graphics) > 0 || t.inactiveGraphicsScreen.kittyImages != nil || t.inactiveGraphicsScreen.kittyVirtualPlacements != nil
 	t.graphicsScreen = graphicsScreen{}
 	t.inactiveGraphicsScreen = graphicsScreen{}
 	t.kittyTextureContents = nil
 	t.kittyPendingImages = nil
+	t.kittyVirtualVersion++
+	t.kittyImageVersion++
 	t.clearKittyChunked()
+	t.clearKittyPredecode()
 	t.gfxLedger.reset() // store + placements + the stash die with the reset
 	if dropped {
 		t.markFullyDamaged()
@@ -145,9 +150,9 @@ func (pre graphicsRegridFrame) postFor(g *grid.Grid, linesAdded int) graphicsReg
 }
 
 // regridGraphics re-anchors post-SetSize; arm SetTrackReflowRemap first.
-func (t *Crosswords) regridGraphics(preActive, preInactive graphicsRegridFrame, rowsDelta, cols int) {
-	changedActive := remapGraphicsRegrid(&t.graphics, preActive, preActive.postFor(t.grid, rowsDelta), t.grid.ReflowRemap(), cols)
-	changedInactive := remapGraphicsRegrid(&t.inactiveGraphicsScreen.graphics, preInactive, preInactive.postFor(t.inactiveGrid, rowsDelta), t.inactiveGrid.ReflowRemap(), cols)
+func (t *Crosswords) regridGraphics(preActive, preInactive graphicsRegridFrame, activeGrid, parkedGrid *grid.Grid, rowsDelta, cols int) {
+	changedActive := remapGraphicsRegrid(&t.graphics, preActive, preActive.postFor(activeGrid, rowsDelta), activeGrid.ReflowRemap(), cols)
+	changedInactive := remapGraphicsRegrid(&t.inactiveGraphicsScreen.graphics, preInactive, preInactive.postFor(parkedGrid, rowsDelta), parkedGrid.ReflowRemap(), cols)
 	if changedActive {
 		t.syncPlacementLedger()
 	}
@@ -207,8 +212,13 @@ func (t *Crosswords) placeInlineImage(gd graphics.GraphicData, move uint8) {
 
 // placeInlineImageLayer: + z= + draw tier threaded through.
 func (t *Crosswords) placeInlineImageLayer(gd graphics.GraphicData, move uint8, z int32, layer graphics.ImageLayer) {
+	t.placeInlineImageLayerOffset(gd, move, z, layer, 0, 0)
+}
+
+// placeInlineImageLayerOffset threads the kitty X=/Y= sub-cell offsets (zero everywhere else).
+func (t *Crosswords) placeInlineImageLayerOffset(gd graphics.GraphicData, move uint8, z int32, layer graphics.ImageLayer, xOff, yOff uint32) {
 	pos := t.grid.CursorPos()
-	t.placeInlineImageAtLayer(gd, move, int(pos.Row), int(pos.Col), z, layer)
+	t.placeInlineImageAtLayerOffset(gd, move, int(pos.Row), int(pos.Col), z, layer, xOff, yOff)
 }
 
 // placeInlineImageAt: explicit anchor row/col (sixel ?80).
@@ -218,6 +228,14 @@ func (t *Crosswords) placeInlineImageAt(gd graphics.GraphicData, move uint8, anc
 
 // placeInlineImageAtLayer: + z= + draw tier threaded through.
 func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8, anchorRow, anchorCol int, z int32, layer graphics.ImageLayer) {
+	t.placeInlineImageAtLayerOffset(gd, move, anchorRow, anchorCol, z, layer, 0, 0)
+}
+
+// placeInlineImageAtLayerOffset: + the X=/Y= sub-cell pixel offsets.
+func (t *Crosswords) placeInlineImageAtLayerOffset(gd graphics.GraphicData, move uint8, anchorRow, anchorCol int, z int32, layer graphics.ImageLayer, xOff, yOff uint32) {
+	if t.graphicsDisabled() {
+		return // console buffers keep no image ledger; their images are dropped
+	}
 	// logical display dims match cell footprint; else image ignores DPI.
 	advanceRows, advanceCols := 0, 0
 	if t.cellWPx > 0 && t.cellHPx > 0 && gd.Width > 0 && gd.Height > 0 {
@@ -240,27 +258,27 @@ func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8
 			}
 		}
 		// device-px -> logical px; &dw escapes so it survives per-placement.
-		if dw, dh := gd.ComputeDisplayDimensions(int(t.cellWPx), int(t.cellHPx), viewW, viewH, t.gfxScale); dw > 0 && dh > 0 {
+		if dw, dh := gd.ComputeDisplayDimensions(t.cellWPx, t.cellHPx, viewW, viewH, t.gfxScale); dw > 0 && dh > 0 {
 			gd.DisplayWidth = &dw
 			gd.DisplayHeight = &dh
 			if move == cursorRightOfImage || move == cursorBesideImage || move == cursorKittyAdvance {
-				ch := int(t.cellHPx)
-				advanceRows = (dh + ch - 1) / ch // ceil to whole cells
+				advanceRows = int(math.Ceil(float64(dh) / t.cellHPx))
 			}
 			if move == cursorKittyAdvance {
-				cw := int(t.cellWPx)
-				advanceCols = (dw + cw - 1) / cw
+				advanceCols = int(math.Ceil(float64(dw) / t.cellWPx))
 			}
 		}
 	}
 	placed := graphics.PlacedImage{
-		AnchorCol: anchorCol,
-		AnchorRow: anchorRow,
-		ID:        gd.ID,
-		Data:      gd,
-		MoveAfter: move,
-		ZIndex:    z,
-		Layer:     layer,
+		AnchorCol:   anchorCol,
+		AnchorRow:   anchorRow,
+		ID:          gd.ID,
+		Data:        gd,
+		MoveAfter:   move,
+		ZIndex:      z,
+		Layer:       layer,
+		CellXOffset: xOff,
+		CellYOffset: yOff,
 	}
 	// Dedup-by-ID: a retrotransmit replaces the prior entry in place.
 	replaced := false
@@ -291,7 +309,7 @@ func (t *Crosswords) placeInlineImageAtLayer(gd graphics.GraphicData, move uint8
 				}
 				cols := 0
 				if t.cellWPx > 0 && gd.DisplayWidth != nil {
-					cols = (*gd.DisplayWidth + int(t.cellWPx) - 1) / int(t.cellWPx)
+					cols = int(math.Ceil(float64(*gd.DisplayWidth) / t.cellWPx))
 				}
 				if col := p.AnchorCol + cols; col > t.grid.Columns()-1 {
 					t.grid.SetCursorPos(grid.NewPos(grid.Line(p.AnchorRow+advanceRows-1), grid.Column(t.grid.Columns()-1)))
@@ -348,7 +366,7 @@ func (t *Crosswords) placedFootprintRows(p graphics.PlacedImage) int {
 	if p.Data.DisplayHeight == nil || *p.Data.DisplayHeight <= 0 || t.cellHPx <= 0 {
 		return 0
 	}
-	return (*p.Data.DisplayHeight + int(t.cellHPx) - 1) / int(t.cellHPx)
+	return int(math.Ceil(float64(*p.Data.DisplayHeight) / t.cellHPx))
 }
 
 // SetCellSize feeds cell/view px + scale; a metrics change re-fits explicit placements.
@@ -365,7 +383,7 @@ func (t *Crosswords) SetCellSize(cellW, cellH, viewW, viewH, scale float64) {
 	}
 }
 
-// refitPlacedImages re-derives explicit cell/percent/px placements; implied images keep their placement-time fit.
+// refitPlacedImages re-derives explicit cell/percent/px placements; a live implied image keeps its placement-time fit, while a restored one with no fit yet derives it now.
 func (t *Crosswords) refitPlacedImages() {
 	if t.cellWPx <= 0 || t.cellHPx <= 0 {
 		return
@@ -374,10 +392,27 @@ func (t *Crosswords) refitPlacedImages() {
 	for _, pl := range []*[]graphics.PlacedImage{&t.graphics, &t.inactiveGraphicsScreen.graphics} {
 		for i := range *pl {
 			p := &(*pl)[i]
-			if p.Data.Width <= 0 || p.Data.Height <= 0 || p.Data.Resize == nil || p.Data.IsImpliedSize() {
+			if p.Data.Width <= 0 || p.Data.Height <= 0 {
 				continue
 			}
-			dw, dh := p.Data.ComputeDisplayDimensions(int(t.cellWPx), int(t.cellHPx), int(t.viewWPx), int(t.viewHPx), t.gfxScale)
+			if p.Data.IsImpliedSize() {
+				if p.Data.DisplayWidth != nil && p.Data.DisplayHeight != nil {
+					continue
+				}
+			} else if p.Data.Resize == nil {
+				continue
+			}
+			viewW, viewH := int(t.viewWPx), int(t.viewHPx)
+			if p.Data.IsImpliedSize() {
+				// Mirror the placement-time override: an implied image fits the live grid, never a stale viewport metric.
+				if gw := int(float64(t.grid.Columns()) * t.cellWPx); gw > 0 {
+					viewW = gw
+				}
+				if gh := int(float64(t.grid.ScreenLines()) * t.cellHPx); gh > 0 {
+					viewH = gh
+				}
+			}
+			dw, dh := p.Data.ComputeDisplayDimensions(t.cellWPx, t.cellHPx, viewW, viewH, t.gfxScale)
 			if p.Data.DisplayWidth != nil && *p.Data.DisplayWidth == dw &&
 				p.Data.DisplayHeight != nil && *p.Data.DisplayHeight == dh {
 				continue
@@ -391,7 +426,7 @@ func (t *Crosswords) refitPlacedImages() {
 	}
 }
 
-// ReadGraphics: the placed inline-images; slice aliases the live store.
+// ReadGraphics returns the live store view: call under the Surface lock, read-only, never retain past the next Inject.
 func (t *Crosswords) ReadGraphics() []graphics.PlacedImage { return t.graphics }
 
 // deleteKittyImages: clears placements + store data by image id.
@@ -416,6 +451,7 @@ func (t *Crosswords) deleteKittyImages(imageID uint32) {
 	if t.kittyImages != nil {
 		if _, ok := t.kittyImages[imageID]; ok {
 			delete(t.kittyImages, imageID)
+			t.kittyImageVersion++
 			t.gfxLedger.drop(kittyStoreKey(imageID)) // pixels + anim died with image
 			changed = true
 		}
@@ -431,7 +467,7 @@ func (t *Crosswords) deleteKittyImages(imageID uint32) {
 	if t.kittyVirtualPlacements != nil {
 		for k := range t.kittyVirtualPlacements {
 			if k.imageID == imageID {
-				delete(t.kittyVirtualPlacements, k)
+				t.dropKittyVirtualPlacement(uint64(k.imageID)<<32 | uint64(k.placementID))
 				changed = true
 			}
 		}
@@ -487,6 +523,8 @@ func (t *Crosswords) clearKittyStoreData() {
 	t.kittyTextureContents = nil
 	t.kittyPendingImages = nil
 	t.kittyAnimations = nil // every animation dies with its image's data
+	t.kittyImageVersion++
+	t.clearKittyPredecode()
 	t.gfxLedger.dropWhere(func(key graphicLedgerKey) bool { return key.kind == kindStore })
 	if changed {
 		t.markFullyDamaged()
@@ -508,7 +546,11 @@ func (t *Crosswords) dropAllKittyPlacements() {
 		t.syncPlacementLedger()
 	}
 	if t.kittyVirtualPlacements != nil {
-		changed = changed || len(t.kittyVirtualPlacements) > 0
+		if len(t.kittyVirtualPlacements) > 0 {
+			changed = true
+			t.kittyVirtualVersion++
+			t.gfxLedger.dropWhere(func(key graphicLedgerKey) bool { return key.kind == kindVirtualPlacement })
+		}
 		t.kittyVirtualPlacements = nil // re-healed lazily by ensureKittyStores
 	}
 	// Lowercase d=a kills only placements; d=A takes the pixel store too.
@@ -520,13 +562,7 @@ func (t *Crosswords) dropAllKittyPlacements() {
 // deleteKittyImageOrPlacement: p!=0 deletes the placement, 0 = image.
 func (t *Crosswords) deleteKittyImageOrPlacement(imageID, placementID uint32) {
 	if placementID != 0 {
-		if t.kittyVirtualPlacements != nil {
-			target := kittyVPKey{imageID, placementID}
-			if _, ok := t.kittyVirtualPlacements[target]; ok {
-				delete(t.kittyVirtualPlacements, target)
-				t.markFullyDamaged()
-			}
-		}
+		t.dropKittyVirtualPlacement(uint64(imageID)<<32 | uint64(placementID))
 		return
 	}
 	t.deleteKittyImages(imageID)

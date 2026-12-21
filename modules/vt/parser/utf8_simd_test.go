@@ -20,9 +20,8 @@ func simdCorpus(unit string, n int) []byte {
 func simdAppend(src []byte, scalar bool) ([]rune, bool) {
 	old := forceScalarUTF8
 	forceScalarUTF8 = scalar
-	dst, ok := appendValidRunes(nil, src)
-	forceScalarUTF8 = old
-	return dst, ok
+	defer func() { forceScalarUTF8 = old }()
+	return appendValidRunes(nil, src)
 }
 
 func checkSIMD(t *testing.T, src []byte) {
@@ -70,7 +69,7 @@ func TestSIMDUTF8Corpora(t *testing.T) {
 		"abcdefghij",
 		"终端渲染器必须保持解析器到屏幕模型的链路稳定。",
 		"😀🚀🎉🌍🔥🧪🛠️📦🎯🧭",
-		"Build 完成: 耗时 12.3s ✅ — see /tmp/crane-日志.txt\n",
+		"Build 完成: 耗时 12.3s ✅ — see /tmp/serow-日志.txt\n",
 	} {
 		for n := 80; n <= 4096; n++ {
 			checkSIMD(t, simdCorpus(u, n))

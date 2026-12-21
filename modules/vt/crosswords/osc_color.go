@@ -4,7 +4,7 @@ package crosswords
 import (
 	"bytes"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // specialColorSlots is the width of the special/dynamic override table — one slot per [SpecialColor]; a nil slot defers to the host theme, and the array lives by value on [Crosswords] so nothing allocates lazily.

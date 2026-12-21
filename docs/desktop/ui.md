@@ -150,10 +150,18 @@ selected 比 primary 轻一档。
 10 mono / faint，代码 12/21 mono，滚动条 6 px。纸与卡底留 8；终端纸与卡底
 合圆角。
 
-**终端卡**：单 pane 一条 33 px 合并头，command-line 图标 + shell 名 + cwd，
-右侧幽灵钮为竖切、横切、搜索、放大、关闭。分屏时 panel head 同为 33 px，
-切分钮下放到各 pane 头。每个 pane 是独立纸（radius 8、1 px 边、inset 面），
-纸间 8 缝，比例可拖，最小宽 96 / 高 48。焦点 pane 纸边加深，非焦点压暗。
+**终端卡**：单 pane 一条 22 px 合并头（`HeadBtn`），command-line 图标 + shell 名
++ cwd，右侧幽灵钮为竖切、横切、浮动、搜索、放大、关闭。分屏时不设全宽
+panel head，切分钮下放到各 pane 头（同为 22 px）；33 px（`TermHeadH`）只用于
+折叠条。每个 pane 是独立纸（radius 8、1 px 边、inset 面），
+纸内底部留 8 呼吸线（网格不贴底），纸间 8 缝，比例可拖，最小宽 96 / 高 48。
+焦点 pane 纸边加深，非焦点压暗。终端形态分屏外沿左右 / 底 8、边缝 8，顶部借
+session strip 的余量对齐同一视觉呼吸（见 sostac 参考）。终端形态的浮动窗格是
+带双层软影与 1 px 边的浮卡（卡底取终端纸、边为前景 0.22 未聚焦 / 0.38 聚焦）：
+头部可拖、四边四角可缩，卡内沿用同一套 pane 纸与
+头；非最大化时卡内左右留 8、底部留 8 + 8（浮动内边距 + 纸内呼吸线），最大化
+时随窗沿只留纸内 8 呼吸线；分屏只用 1 px 分隔线、不留呼吸缝，最大化时铺满
+tab 条以下的内容区。
 死 shell 标 `EXITED`，restart 只在纸内。搜索是非模态浮层（宽 360、float
 圆角、双层影、无 scrim），不占布局、不改变 pty 行数。
 
@@ -163,14 +171,21 @@ selected 比 primary 轻一档。
 **浮层**：宽 560，圆角 14，1 px line2，双层软阴影；padding 12，搜索行 36，
 行 36；与锚点间隔 4–6 px；scrim 平铺半透明，不用毛玻璃。
 
-**设置窗**：左导航 132，行高 40；右侧单列卡片，间距 8；分区 Appearance /
-Terminal / Keyboard / Startup / About；控件只用无边框填充 + 焦点环。
+**设置窗**：对齐 kosca 版式——763×471（最小 560×420），左导航 250、行高 44
+（图标 + 标签，选中为 Sunken 胶囊）；右侧 12 边距的岛式内容区（圆角 12、
+1 px 边），岛内顶部 72 页标题带（20 px + 细线），下方滚动卡片列（卡内边距
+16、标题 16、卡间 20、行高 44、控件列 240、控件高 32）；分区 Appearance /
+Terminal / Keyboard / Startup / About；改动即时生效，不计草稿、无底部按钮。
 
 **空态**：只允许状态事实（`No changes`）或动作（`Open repository…`）；主区空
 态居中成柱（图标 → 事实 → 唯一动作）；错误给恢复路径，禁用给原因。
 
-**图标**：hugeicons，24×24、`fill=none`、1.5 描边；应用内 16–17 px（导航
-20 px），命中区 22–26 px。不混用其他图标库，不用 emoji。
+**图标**：界面图标用 hugeicons，24×24、`fill=none`、1.5 描边；应用内 16–17 px
+（导航 20 px），命中区 22–26 px。文件类型图标是独立的一组彩色 glyph
+（Catppuccin Icons，16×16，暗色 Mocha / 亮色 Latte，未收录类型回落 mono
+slot，来源见 `internal/serow/fileicons/PROVENANCE.md`）。浮动窗格按钮用 VS Code
+Codicons 的双窗 `copy` glyph（CC BY 4.0，见 `chrome/icons/LICENSE-codicons.md`）。
+不混用其他图标库，不用 emoji。
 
 ## 9. 可访问性
 

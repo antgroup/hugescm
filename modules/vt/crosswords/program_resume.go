@@ -1,12 +1,14 @@
 package crosswords
 
-// OSC 7577 Program Resume Protocol (rex spec 0.5, 2026-11-25). The protocol side lives here: wire grammar, mac verification, strict validation, the raw-stream extractor, and the per-surface seam that fuses verified reports with the time gates before fanning the delegate. Records, pid liveness, persistence, and restore execution are host territory — the threat model needs OS and disk powers this package (a copyable, stdlib-only terminal model) must not carry.
+// OSC 7577 program resume: parser, mac, validation, and the per-surface seam.
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"path"
+	"runtime"
 	"time"
 	"unicode/utf8"
 )
@@ -61,6 +63,11 @@ var resumeImplemented = map[string]bool{
 
 // ReadProgramResume validates one OSC 7577 body. mac is verified before any other judgment; a failure there — or a body that does not END with the mac key — is an unconditional ignore, exactly like a truncated sequence. The time key is the second gate: a missing (spec table: "no time to check"), malformed, or unrepresentable time can never be time-checked, so the report ignores rather than rejects. Everything past both gates parses strictly — one malformed pair, a repeated key, a value off its key's grammar, a decode failure, or an over-limit length rejects the whole report (the host then drops the owner's records — the resume command has changed, keeping the old one would resume the program wrongly). seqLen is the whole wire length including the "\x1b]7577;" frame and terminator; the enforced limit judges the sequence whole.
 func ReadProgramResume(body []byte, token string, seqLen int) ProgramResumeRead {
+	return readProgramResume(body, token, seqLen, runtime.GOOS == "windows")
+}
+
+// readProgramResume is ReadProgramResume with the platform's path grammar injected.
+func readProgramResume(body []byte, token string, seqLen int, windows bool) ProgramResumeRead {
 	if len(body) == 0 {
 		return ProgramResumeRead{Verdict: ProgramResumeIgnore}
 	}
@@ -147,8 +154,8 @@ func ReadProgramResume(body []byte, token string, seqLen int) ProgramResumeRead 
 			return r
 		}
 		r.Verdict = ProgramResumeAccept
-	case wantArgv && !validateResumeArgv(argvElements, &r.Report):
-	case wantArgv && cwd != nil && !validateResumeCwd(cwd, &r.Report):
+	case wantArgv && !validateResumeArgv(argvElements, &r.Report, windows):
+	case wantArgv && cwd != nil && !validateResumeCwd(cwd, &r.Report, windows):
 	case wantArgv && !validateResumeNeed(need):
 	default:
 		r.Verdict = ProgramResumeAccept
@@ -249,8 +256,8 @@ func parseResumeCounter(v []byte) int64 {
 	return n
 }
 
-// validateResumeArgv decodes every base64 element and applies the first-element rules: a bare command name or an absolute path — never a relative path, never dash-leading, never empty. An empty element is a legal empty argument anywhere but first.
-func validateResumeArgv(elements [][]byte, r *ProgramResumeReport) bool {
+// validateResumeArgv applies the first-element grammar; empty arguments are legal after it.
+func validateResumeArgv(elements [][]byte, r *ProgramResumeReport, windows bool) bool {
 	if len(elements) > maxProgramResumeArgv {
 		return false
 	}
@@ -260,10 +267,8 @@ func validateResumeArgv(elements [][]byte, r *ProgramResumeReport) bool {
 		if !ok {
 			return false
 		}
-		if i == 0 {
-			if text == "" || text[0] == '-' || (runeHasSlash(text) && text[0] != '/') {
-				return false
-			}
+		if i == 0 && (text == "" || text[0] == '-' || !resumeCommandOK(text, windows)) {
+			return false
 		}
 		argv = append(argv, text)
 	}
@@ -271,19 +276,57 @@ func validateResumeArgv(elements [][]byte, r *ProgramResumeReport) bool {
 	return true
 }
 
-func runeHasSlash(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '/' {
-			return true
-		}
-	}
-	return false
+// resumeCommandOK accepts an absolute path or a bare PATH lookup name.
+func resumeCommandOK(text string, windows bool) bool {
+	return resumePathAbsolute(text, windows) || resumeNameBare(text, windows)
 }
 
-// validateResumeCwd: the key present means the value must be an absolute path — an empty value is present-but-not-absolute, hence a reject.
-func validateResumeCwd(v []byte, r *ProgramResumeReport) bool {
+// resumePathAbsolute applies POSIX "/x" or the Windows drive/UNC rules (spec 0.6).
+func resumePathAbsolute(p string, windows bool) bool {
+	if !windows {
+		return path.IsAbs(p)
+	}
+	if len(p) >= 3 && isResumeLetter(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
+	}
+	if len(p) < 2 || p[0] != '\\' || p[1] != '\\' {
+		return false
+	}
+	// \\server\share: one non-empty server, a separator, then one non-empty share.
+	i := 2
+	for i < len(p) && p[i] != '\\' && p[i] != '/' {
+		i++
+	}
+	if i == 2 || i >= len(p) {
+		return false
+	}
+	i++
+	start := i
+	for i < len(p) && p[i] != '\\' && p[i] != '/' {
+		i++
+	}
+	return i > start
+}
+
+// resumeNameBare rejects separators, and on Windows a drive prefix.
+func resumeNameBare(name string, windows bool) bool {
+	for i := 0; i < len(name); i++ {
+		if name[i] == '/' || windows && name[i] == '\\' {
+			return false
+		}
+	}
+	if windows && len(name) >= 2 && isResumeLetter(name[0]) && name[1] == ':' {
+		return false
+	}
+	return true
+}
+
+func isResumeLetter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+// validateResumeCwd requires an absolute path; the empty value is a reject.
+func validateResumeCwd(v []byte, r *ProgramResumeReport, windows bool) bool {
 	text, ok := decodeResumeText(v)
-	if !ok || len(text) == 0 || text[0] != '/' {
+	if !ok || !resumePathAbsolute(text, windows) {
 		return false
 	}
 	r.Cwd = text

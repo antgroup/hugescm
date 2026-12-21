@@ -4,7 +4,7 @@ import (
 	"github.com/antgroup/hugescm/modules/displaywidth"
 	"github.com/antgroup/hugescm/modules/graphemes"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // widthOptions is the single width funnel; cpWidth and segmenter agree.
@@ -126,17 +126,17 @@ func (t *Crosswords) attachClusterTail(tail []rune) {
 		return
 	}
 	cell := t.grid.CursorCell()
-	ext := grid.CellExtra{}
+	room := maxZerowidthPerCell
 	if old := t.grid.ExtrasContent(cell.ExtrasID()); old != nil {
-		ext = grid.CloneCellExtra(*old) // COW: fresh backing, never touch the slot
+		room -= len(old.Zerowidth)
 	}
-	// room ≥ 0: attachCombining and this are the only Zerowidth writers both cap here.
-	room := maxZerowidthPerCell - len(ext.Zerowidth)
+	if room <= 0 {
+		return
+	}
 	if len(tail) > room {
 		tail = tail[:room]
 	}
-	ext.Zerowidth = append(ext.Zerowidth, tail...)
-	*cell = cell.WithExtrasID(t.grid.ExtrasAlloc(ext))
+	*cell = cell.WithExtrasID(t.grid.ExtrasAllocAppend(cell.ExtrasID(), tail))
 	*cell = cell.AddMarks(grid.FlagGrapheme)
 	t.grid.NoteExtras(t.grid.CursorPos().Row)
 }

@@ -1,8 +1,8 @@
-//go:build crane_simd && goexperiment.simd
+//go:build serow_simd && goexperiment.simd
 
 package parser
 
-// scanners_simd_parity_test.go — the crane_simd build's REQUIRED insurance: the vector scanners must answer bit-identically to the always-compiled SWAR scanners on every byte/length/shape pair. Run with `make test-simd`; a default build never compiles this file — exclusion IS the gate working.
+// scanners_simd_parity_test.go — the serow_simd build's REQUIRED insurance: the vector scanners must answer bit-identically to the always-compiled SWAR scanners on every byte/length/shape pair. Run with `make test-simd`; a default build never compiles this file — exclusion IS the gate working.
 
 import (
 	"encoding/binary"

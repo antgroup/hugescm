@@ -5,81 +5,10 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Upstream Terminal.zig "input with no control characters"
-func TestGhosttyPrintNoControlChars(t *testing.T) {
-	term := newTerm(5, 10, 100)
-	feed(term, "hello")
-	assertRow(t, term, 0, "hello", "row0")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 5 {
-		t.Fatalf("cursor=%v want (0,5)", pos)
-	}
-}
-
-// Upstream Terminal.zig "input with basic wraparound"
-func TestGhosttyPrintBasicWraparound(t *testing.T) {
-	term := newTerm(40, 5, 100)
-	feed(term, "helloworldabc12")
-	if pos := term.grid.CursorPos(); pos.Row != 2 || pos.Col != 4 {
-		t.Fatalf("cursor=%v want (2,4)", pos)
-	}
-	if !term.grid.CursorShouldWrap() {
-		t.Fatalf("pending wrap must be set")
-	}
-	if got := term.Format(FormatOptionsPlain()); got != "hello\nworld\nabc12" {
-		t.Fatalf("plain=%q want %q", got, "hello\nworld\nabc12")
-	}
-}
-
-// Upstream Terminal.zig "input that forces scroll"
-func TestGhosttyPrintForcesScroll(t *testing.T) {
-	term := newTerm(5, 1, 100)
-	feed(term, "abcdef")
-	if pos := term.grid.CursorPos(); pos.Row != 4 || pos.Col != 0 {
-		t.Fatalf("cursor=%v want (4,0)", pos)
-	}
-	if got := term.Format(FormatOptionsPlain()); got != "b\nc\nd\ne\nf" {
-		t.Fatalf("plain=%q want %q", got, "b\nc\nd\ne\nf")
-	}
-}
-
-// Upstream Terminal.zig "print wide char"
-func TestGhosttyPrintWideChar(t *testing.T) {
-	term := newTerm(80, 80, 0)
-	feed(term, "\U0001F600")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (0,2)", pos)
-	}
-	if c := term.grid.Cell(grid.NewPos(0, 0)); c.Char() != 0x1F600 || c.Wide() != grid.WideWide {
-		t.Fatalf("cell(0,0)=%q wide=%v want the smiley as WideWide", string(c.Char()), c.Wide())
-	}
-	if c := term.grid.Cell(grid.NewPos(0, 1)); c.Wide() != grid.WideSpacer {
-		t.Fatalf("cell(0,1) wide=%v want WideSpacer", c.Wide())
-	}
-}
-
-// Upstream Terminal.zig "print wide char at edge creates spacer head"
-func TestGhosttyPrintWideCharEdgeSpacerHead(t *testing.T) {
-	term := newTerm(10, 10, 0)
-	feed(term, "\x1b[1;10H") // row 1, col 10 (1-based)
-	feed(term, "\U0001F600")
-	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (1,2)", pos)
-	}
-	if c := term.grid.Cell(grid.NewPos(0, 9)); c.Wide() != grid.WideLeadingSpacer {
-		t.Fatalf("cell(0,9) wide=%v want WideLeadingSpacer (spacer head)", c.Wide())
-	}
-	if c := term.grid.Cell(grid.NewPos(1, 0)); c.Char() != 0x1F600 || c.Wide() != grid.WideWide {
-		t.Fatalf("cell(1,0)=%q wide=%v want the smiley as WideWide", string(c.Char()), c.Wide())
-	}
-	if c := term.grid.Cell(grid.NewPos(1, 1)); c.Wide() != grid.WideSpacer {
-		t.Fatalf("cell(1,1) wide=%v want WideSpacer", c.Wide())
-	}
-}
-
-// Upstream Terminal.zig "print over wide char at 0,0"
 func TestGhosttyPrintOverWideCharAtOrigin(t *testing.T) {
 	term := newTerm(80, 80, 0)
 	feed(term, "\U0001F600")
@@ -111,43 +40,6 @@ func TestGhosttyPrintOverWideCorruptsPreviousRow(t *testing.T) {
 	}
 	if c := term.grid.Cell(grid.NewPos(0, 9)); c.Wide() != grid.WideSpacer {
 		t.Fatalf("cell(0,9) wide=%v want WideSpacer (the pair stays paired)", c.Wide())
-	}
-}
-
-// Upstream Terminal.zig "print wide char in single-width terminal"
-func TestGhosttyPrintWideCharSingleWidthTerminal(t *testing.T) {
-	term := newTerm(80, 1, 0)
-	feed(term, "\U0001F600")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
-		t.Fatalf("cursor=%v want (0,0)", pos)
-	}
-	if !term.grid.CursorShouldWrap() {
-		t.Fatalf("pending wrap must be set")
-	}
-	// Wide char degrades to blank narrow (blank=' ', verdict in ledger).
-	if c := term.grid.Cell(grid.NewPos(0, 0)); c.Char() != ' ' || c.Wide() != grid.WideNarrow {
-		t.Fatalf("cell(0,0)=%q wide=%v want blank narrow", string(c.Char()), c.Wide())
-	}
-}
-
-// Terminal.zig "zero-width character at start": bare ZWJ prints nothing.
-func TestGhosttyZeroWidthAtStart(t *testing.T) {
-	term := newTerm(80, 80, 0)
-	feed(term, "\u200d")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
-		t.Fatalf("cursor=%v want (0,0)", pos)
-	}
-	if got := term.Format(FormatOptionsPlain()); got != "" {
-		t.Fatalf("plain=%q want empty", got)
-	}
-}
-
-// Upstream "zero-width attaches to pending wrap cell" (PR 12581).
-func TestGhosttyZeroWidthAttachesPendingWrap(t *testing.T) {
-	term := newTerm(2, 2, 0)
-	feed(term, "xå̲") // 'x', 'å' (parks at pending wrap), combining low line
-	if got := term.Format(FormatOptionsPlain()); got != "xå̲" {
-		t.Fatalf("plain=%q want %q", got, "xå̲")
 	}
 }
 

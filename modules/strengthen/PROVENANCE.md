@@ -11,7 +11,7 @@ comments keep the upstream function names so a future sync can find
 them.
 
 The same author's basco project supplies the tab/terminal visual model
-used elsewhere in `internal/crane`; see `modules/vt/PROVENANCE.md` for
+used elsewhere in `internal/serow`; see `modules/vt/PROVENANCE.md` for
 the terminal core's lineage.
 
 ## Pre-existing files

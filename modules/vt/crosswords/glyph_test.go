@@ -250,9 +250,9 @@ func TestGlyphRegisterReplyGate(t *testing.T) {
 
 // TestGlyphGlyphPayloadCap shrinks the wire cap to hit the cap boundary.
 func TestGlyphGlyphPayloadCap(t *testing.T) {
-	restore := glyphMaxPayloadBytes
+	old := glyphMaxPayloadBytes
 	glyphMaxPayloadBytes = 16
-	defer func() { glyphMaxPayloadBytes = restore }()
+	t.Cleanup(func() { glyphMaxPayloadBytes = old })
 	term, _, pty := newSpyTerm(2, 20, 0)
 	// 20 b64 chars = 15 bytes, under the 16-byte cap; 28 chars (21B) cross.
 	feed(term, "\x1b_25a1;r;cp=e0a0;"+strings.Repeat("A", 28)+"\x1b\\")

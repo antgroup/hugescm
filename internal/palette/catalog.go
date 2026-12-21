@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -68,7 +68,7 @@ func loadTerminalThemes() themeCatalog {
 	cat := themeCatalog{byName: map[string]Theme{}}
 	entries, err := themeAssets.ReadDir("themes")
 	if err != nil {
-		log.Printf("crane: embedded theme dir unread: %v", err)
+		log.Printf("serow: embedded theme dir unread: %v", err)
 		return cat
 	}
 	for _, e := range entries {
@@ -78,12 +78,12 @@ func loadTerminalThemes() themeCatalog {
 		}
 		body, err := themeAssets.ReadFile("themes/" + e.Name())
 		if err != nil {
-			log.Printf("crane: theme %s unread: %v", name, err)
+			log.Printf("serow: theme %s unread: %v", name, err)
 			continue
 		}
 		th, err := parseThemeTOML(name, body)
 		if err != nil {
-			log.Printf("crane: theme %s dropped: %v", name, err)
+			log.Printf("serow: theme %s dropped: %v", name, err)
 			continue
 		}
 		cat.byName[name] = th
@@ -134,22 +134,22 @@ func parseThemeTOML(name string, body []byte) (Theme, error) {
 	th := Theme{Name: name, Label: strings.TrimSpace(sheet.Label)}
 	// the background's optional alpha makes the pane translucent
 	if a, ok := parseThemeSlotAlpha(sheet.Background); ok {
-		th.BG = ui.RGBA(uint8(rgbs[0]>>16), uint8(rgbs[0]>>8), uint8(rgbs[0]), a)
+		th.BG = style.RGBA(uint8(rgbs[0]>>16), uint8(rgbs[0]>>8), uint8(rgbs[0]), a)
 	} else {
-		th.BG = ui.RGB(uint8(rgbs[0]>>16), uint8(rgbs[0]>>8), uint8(rgbs[0]))
+		th.BG = style.RGB(uint8(rgbs[0]>>16), uint8(rgbs[0]>>8), uint8(rgbs[0]))
 	}
-	th.FG = ui.RGB(uint8(rgbs[1]>>16), uint8(rgbs[1]>>8), uint8(rgbs[1]))
-	th.Cursor = ui.RGBA(uint8(rgbs[2]>>16), uint8(rgbs[2]>>8), uint8(rgbs[2]), 0.45)
+	th.FG = style.RGB(uint8(rgbs[1]>>16), uint8(rgbs[1]>>8), uint8(rgbs[1]))
+	th.Cursor = style.RGBA(uint8(rgbs[2]>>16), uint8(rgbs[2]>>8), uint8(rgbs[2]), 0.45)
 	// an explicit selection alpha is kept as authored
 	if a, ok := parseThemeSlotAlpha(sheet.Selection); ok {
-		th.Sel = ui.RGBA(uint8(rgbs[4]>>16), uint8(rgbs[4]>>8), uint8(rgbs[4]), a)
+		th.Sel = style.RGBA(uint8(rgbs[4]>>16), uint8(rgbs[4]>>8), uint8(rgbs[4]), a)
 		th.SelDeclared = true
 	} else {
-		th.Sel = ui.RGBA(uint8(rgbs[4]>>16), uint8(rgbs[4]>>8), uint8(rgbs[4]), 0.35)
+		th.Sel = style.RGBA(uint8(rgbs[4]>>16), uint8(rgbs[4]>>8), uint8(rgbs[4]), 0.35)
 	}
 	for i := range 16 {
 		v := rgbs[5+i]
-		th.ANSI[i] = ui.RGB(uint8(v>>16), uint8(v>>8), uint8(v))
+		th.ANSI[i] = style.RGB(uint8(v>>16), uint8(v>>8), uint8(v))
 	}
 	return th, nil
 }

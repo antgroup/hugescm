@@ -8,7 +8,7 @@ import (
 )
 
 // Version is the current schema version written back to session.json.
-const Version = 1
+const Version = 2
 
 // Session bounds shared by the schema and the view model.
 const (
@@ -30,6 +30,9 @@ const (
 	// bounds how many splits can nest before the clamp flattens them.
 	MaxTermPanes     = 4
 	MaxTermPaneDepth = 3
+	// MaxTermRepos bounds the per-repository terminal trees kept in a
+	// session.
+	MaxTermRepos = 16
 )
 
 // TermPane is one node of the terminal's split tree: a split when Axis is
@@ -39,6 +42,15 @@ type TermPane struct {
 	Ratio  float32   `json:"ratio,omitempty"` // the first child's percentage
 	First  *TermPane `json:"first,omitempty"`
 	Second *TermPane `json:"second,omitempty"`
+	// Profile names the leaf's chosen terminal profile; empty uses the
+	// effective default when the shell respawns.
+	Profile string `json:"profile,omitempty"`
+}
+
+// TermTree is one repository's terminal layout.
+type TermTree struct {
+	Panes *TermPane `json:"panes,omitempty"`
+	Focus int       `json:"focus,omitempty"`
 }
 
 // OpenFile is one persisted file tab.
@@ -52,6 +64,8 @@ type OpenFile struct {
 	// the file it currently shows and GroupPrefix a folder scope.
 	Group       bool   `json:"group,omitempty"`
 	GroupPrefix string `json:"groupPrefix,omitempty"`
+	// Compare carries a compare tab's two revisions and picked file.
+	Compare *CompareRefs `json:"compare,omitempty"`
 	// Retired; old sessions may still carry it.
 	Rev string `json:"rev,omitempty"`
 	// The active reader's caret and vertical scroll, in DIPs. Only one
@@ -63,6 +77,17 @@ type OpenFile struct {
 	// DraftBase is the disk stamp the draft was edited from.
 	Draft     *string `json:"draft,omitempty"`
 	DraftBase string  `json:"draftBase,omitempty"`
+}
+
+// CompareRefs is a compare tab's persisted identity: the two revisions
+// (Head empty names the working tree), their display labels and the
+// picked file.
+type CompareRefs struct {
+	Base      string `json:"base"`
+	Head      string `json:"head,omitempty"`
+	BaseLabel string `json:"baseLabel,omitempty"`
+	HeadLabel string `json:"headLabel,omitempty"`
+	Selected  string `json:"selected,omitempty"`
 }
 
 // TabRecord is one workspace tab's persisted state.
@@ -121,11 +146,16 @@ type Data struct {
 	TermTabs    int     `json:"termTabs"`
 	TermTab     int     `json:"termTab"`
 	// TermPanes is the split tree; TermFocus is the focused leaf's index
-	// in tree order. Both absent in legacy sessions.
+	// in tree order. Both absent in legacy sessions. The active
+	// repository's copy also rides TermRepos for repository-scoped
+	// restoration; older readers use these.
 	TermPanes *TermPane `json:"termPanes,omitempty"`
 	TermFocus int       `json:"termFocus,omitempty"`
-	TermOpen  bool      `json:"termOpen"`
-	TermH     float32   `json:"termH"`
+	// TermRepos keeps each visited repository's terminal layout, keyed by
+	// repository root.
+	TermRepos map[string]TermTree `json:"termRepos,omitempty"`
+	TermOpen  bool                `json:"termOpen"`
+	TermH     float32             `json:"termH"`
 	// Folds apply only over an open terminal panel.
 	TermCollapsed bool        `json:"termCollapsed"`
 	TermZoomed    bool        `json:"termZoomed"`
@@ -151,7 +181,7 @@ type Options struct {
 // KnownKind reports whether the persisted tab kind is valid.
 func KnownKind(name string) bool {
 	switch name {
-	case "code", "diff", "preview":
+	case "code", "diff", "preview", "compare":
 		return true
 	}
 	return false
@@ -228,12 +258,26 @@ func Clamp(d Data, o Options) Data {
 			if draft == nil {
 				base = ""
 			}
+			var cmp *CompareRefs
+			if f.Kind == "compare" {
+				if f.Compare == nil || f.Compare.Base == "" {
+					continue
+				}
+				c := *f.Compare
+				c.Base = clampText(c.Base, 512)
+				c.Head = clampText(c.Head, 512)
+				c.BaseLabel = clampText(c.BaseLabel, 256)
+				c.HeadLabel = clampText(c.HeadLabel, 256)
+				c.Selected = clampText(c.Selected, 1024)
+				cmp = &c
+			}
 			opens = append(opens, OpenFile{
 				Kind:        f.Kind,
 				Path:        f.Path,
 				External:    f.External,
 				Group:       f.Group,
 				GroupPrefix: f.GroupPrefix,
+				Compare:     cmp,
 				CursorLine:  max(0, f.CursorLine),
 				CursorCol:   max(0, f.CursorCol),
 				ScrollY:     max(0, f.ScrollY),
@@ -282,6 +326,44 @@ func Clamp(d Data, o Options) Data {
 		d.TermPanes, d.TermFocus = nil, 0
 	} else {
 		d.TermFocus = max(0, min(leaves-1, d.TermFocus))
+	}
+	if len(d.TermRepos) > MaxTermRepos {
+		roots := make([]string, 0, len(d.TermRepos))
+		for root := range d.TermRepos {
+			roots = append(roots, root)
+		}
+		sort.Strings(roots)
+		// The window's own repository outranks the alphabetical cut.
+		preferred := ""
+		if len(d.Tabs) > 0 {
+			preferred = d.Tabs[0].Path
+		}
+		ordered := make([]string, 0, len(roots))
+		if _, ok := d.TermRepos[preferred]; ok {
+			ordered = append(ordered, preferred)
+		}
+		for _, root := range roots {
+			if root != preferred {
+				ordered = append(ordered, root)
+			}
+		}
+		kept := make(map[string]TermTree, MaxTermRepos)
+		for _, root := range ordered[:MaxTermRepos] {
+			kept[root] = d.TermRepos[root]
+		}
+		d.TermRepos = kept
+	}
+	for root, tree := range d.TermRepos {
+		repoLeaves := 0
+		panes := clampTermPane(tree.Panes, 0, &repoLeaves)
+		if panes == nil || repoLeaves == 0 {
+			delete(d.TermRepos, root)
+			continue
+		}
+		d.TermRepos[root] = TermTree{Panes: panes, Focus: max(0, min(repoLeaves-1, tree.Focus))}
+	}
+	if len(d.TermRepos) == 0 {
+		d.TermRepos = nil
 	}
 	seen := make(map[string]bool, len(d.RecentRepos))
 	var repos []string

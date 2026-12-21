@@ -9,7 +9,7 @@ func TestDefault(t *testing.T) {
 		c.Terminal.FontSize != DefaultFontPt || c.Terminal.Scrollback != DefaultScrollback ||
 		c.Appearance.Zoom != DefaultZoomPct ||
 		c.Appearance.UISize != DefaultUIPt || c.Appearance.CodeSize != DefaultCodePt ||
-		!c.Appearance.ProcessReadout {
+		!c.Appearance.ProcessReadout || c.Appearance.Minimap {
 		t.Fatalf("defaults = %+v", c)
 	}
 }
@@ -22,7 +22,7 @@ func TestNormalizeClamps(t *testing.T) {
 	c.Terminal.FontSize = 99
 	c.Terminal.LineHeight = 9
 	c.Terminal.Scrollback = -5
-	c.Terminal.Cwd = "ROOT"
+	c.Terminal.CWD = "ROOT"
 	Normalize(&c)
 	if c.Terminal.Cursor != "beam" || c.Terminal.Theme != "default" {
 		t.Errorf("words = %q/%q", c.Terminal.Cursor, c.Terminal.Theme)
@@ -30,8 +30,8 @@ func TestNormalizeClamps(t *testing.T) {
 	if c.Terminal.FontSize != DefaultFontPt || c.Terminal.LineHeight != 1 || c.Terminal.Scrollback != DefaultScrollback {
 		t.Errorf("numbers = %v/%v/%v", c.Terminal.FontSize, c.Terminal.LineHeight, c.Terminal.Scrollback)
 	}
-	if c.Terminal.Cwd != "" {
-		t.Errorf("cwd = %q, want the repo default", c.Terminal.Cwd)
+	if c.Terminal.CWD != "" {
+		t.Errorf("cwd = %q, want the repo default", c.Terminal.CWD)
 	}
 }
 

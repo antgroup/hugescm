@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Pins alt-screen modes 47/1047/1049 and the ?1048 saved-cursor slot.

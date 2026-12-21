@@ -31,7 +31,7 @@ func TestSeedProfilesOnlyOnEmpty(t *testing.T) {
 	}
 	SeedProfiles(nil) // nil-safe
 
-	held := Config{Terminal: TerminalConfig{Profiles: []ProfileConfig{{Name: "mine"}}}}
+	held := Config{Terminal: TerminalOptions{Profiles: []ProfileConfig{{Name: "mine"}}}}
 	SeedProfiles(&held)
 	if len(held.Terminal.Profiles) != 1 || held.Terminal.Profiles[0].Name != "mine" {
 		t.Errorf("an explicit list was merged: %+v", held.Terminal.Profiles)

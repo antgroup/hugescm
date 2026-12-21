@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// lock_hook_test.go — the CRANE_VT_LOCK_DEBUG re-entrancy witness: delegate callbacks
+// lock_hook_test.go — the SEROW_VT_LOCK_DEBUG re-entrancy witness: delegate callbacks
 // fire under Surface.mu, so a callback touching a Surface method deadlocks on the
 // non-reentrant mutex; the hook converts that hang into a loud log + bail before Lock.
 

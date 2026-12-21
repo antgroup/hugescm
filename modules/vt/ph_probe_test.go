@@ -3,7 +3,7 @@ package vt
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // TestPlaceholderCellModel pins the vt-side model the kitty U=1 virtual placement decoder consumes: a placeholder run cell is ONE column carrying U+10EEEE itself, its combining marks (row/col/id encoding) land as zerowidth extras, SGR 58 rides UnderlineColor, and the composition's SGR lands on Fg — while text after the run stays a plain styled cell.

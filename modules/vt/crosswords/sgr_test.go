@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // newTermW returns a Crosswords with a bytes.Buffer PTY writer so write-backs (DA / DSR / DECRQM / XTVERSION) are observable.
@@ -221,7 +221,7 @@ func TestDSRCursorPosition(t *testing.T) {
 func TestXTVERSION(t *testing.T) {
 	term, buf := newTermW(2, 4, 0)
 	feed(term, "\x1b[>q")
-	want := "\x1bP>|crane " + CrosswordsVersion + "\x1b\\"
+	want := "\x1bP>|serow " + CrosswordsVersion + "\x1b\\"
 	if got := buf.String(); got != want {
 		t.Fatalf("XTVERSION = %q want %q", got, want)
 	}

@@ -3,7 +3,7 @@ package crosswords
 import (
 	"fmt"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // writeTTYf formats and writes a PTY reply.

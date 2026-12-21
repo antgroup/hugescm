@@ -5,15 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>crane</string>
+	<string>serow</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.antgroup.hugescm.crane</string>
+	<string>io.github.antgroup.hugescm.serow</string>
+	<key>CFBundleIconFile</key>
+	<string>serow</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Crane</string>
+	<string>Serow</string>
 	<key>CFBundleDisplayName</key>
-	<string>Crane</string>
+	<string>Serow</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

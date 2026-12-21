@@ -1,6 +1,6 @@
 package crosswords
 
-// The real-machine smoke corpus (docs/perf/crane-cluster-smoke.txt) is pinned here: every shape line's `^^ want=N` must equal what the actual print path advances — the ON block is the cluster lane (DECSET 2027 default), the OFF block the per-rune legacy posture.
+// The real-machine smoke corpus (docs/perf/serow-cluster-smoke.txt) is pinned here: every shape line's `^^ want=N` must equal what the actual print path advances — the ON block is the cluster lane (DECSET 2027 default), the OFF block the per-rune legacy posture.
 
 import (
 	"fmt"
@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const smokePath = "../../../docs/perf/crane-cluster-smoke.txt"
+const smokePath = "../../../docs/perf/serow-cluster-smoke.txt"
 
 // smokeLabelWidth is the corpus's fixed label column: the generator ljust(21)s the label and adds the separator space, so shapes start at byte 22.
 const smokeLabelWidth = 22
@@ -69,7 +69,7 @@ func TestClusterSmokeCorpusWants(t *testing.T) {
 			if !tc.on {
 				feed(term, "\x1b[?2027l")
 			}
-			term.PrintCodepoints([]rune(tc.shape))
+			term.PrintSlice([]rune(tc.shape))
 			if got := int(term.grid.CursorPos().Col); got != tc.want {
 				t.Fatalf("%q advanced %d cols, want %d — the smoke file's want or the cluster lane moved", tc.shape, got, tc.want)
 			}

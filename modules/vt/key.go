@@ -39,14 +39,45 @@ const (
 	KeyAltRight
 	KeySuperLeft
 	KeySuperRight
+	KeyNumpad
+	KeyNumLock
+	KeyScrollLock
+	KeyPrintScreen
+	KeyPause
+	KeyCancel
+	KeyContextMenu
+)
+
+// Numpad key identities; a keypad key's NumLock state decides digit vs navigation.
+const (
+	Numpad0 uint8 = iota
+	Numpad1
+	Numpad2
+	Numpad3
+	Numpad4
+	Numpad5
+	Numpad6
+	Numpad7
+	Numpad8
+	Numpad9
+	NumpadDecimal
+	NumpadDivide
+	NumpadMultiply
+	NumpadSubtract
+	NumpadAdd
+	NumpadEnter
+	NumpadEqual
+	NumpadComma
+	NumpadSeparator
 )
 
 // Key is a platform-agnostic key identity; constructed via
 // [CharKey] / [FuncKey] or the package values.
 type Key struct {
-	Kind KeyKind
-	Char rune  // valid when Kind == KeyChar
-	F    uint8 // valid when Kind == KeyF (1..12)
+	Kind   KeyKind
+	Char   rune  // valid when Kind == KeyChar
+	F      uint8 // valid when Kind == KeyF (1..24)
+	Numpad uint8 // valid when Kind == KeyNumpad
 }
 
 // Predefined non-payload key values, modifiers-as-keys included.
@@ -74,14 +105,23 @@ var (
 	AltRight     = Key{Kind: KeyAltRight}
 	SuperLeft    = Key{Kind: KeySuperLeft}
 	SuperRight   = Key{Kind: KeySuperRight}
+	NumLock      = Key{Kind: KeyNumLock}
+	ScrollLock   = Key{Kind: KeyScrollLock}
+	PrintScreen  = Key{Kind: KeyPrintScreen}
+	Pause        = Key{Kind: KeyPause}
+	Cancel       = Key{Kind: KeyCancel}
+	ContextMenu  = Key{Kind: KeyContextMenu}
 )
 
 // CharKey builds a character key from the unshifted codepoint;
 // the shifted text rides in Text.
 func CharKey(c rune) Key { return Key{Kind: KeyChar, Char: c} }
 
-// FuncKey builds a function key; legacy CSI/tilde forms cap at 1..12.
+// FuncKey builds a function key; the win32 encoder covers 1..24.
 func FuncKey(n uint8) Key { return Key{Kind: KeyF, F: n} }
+
+// NumpadKey builds a keypad key; n is one of the Numpad* identities.
+func NumpadKey(n uint8) Key { return Key{Kind: KeyNumpad, Numpad: n} }
 
 // IsModifier reports whether k is a modifier-as-key;
 // only kitty report-all mode encodes one.
@@ -165,6 +205,10 @@ type KeyEvent struct {
 	// empty when none.
 	Text      string
 	Composing bool // an input method owns the key; nothing encodes pre-commit
+	// Win32 is the host-native Windows identity; a zero Vk infers it from Key.
+	Win32 Win32Key
+	// RightCtrl/RightAlt report the held side; false means the left side.
+	RightCtrl, RightAlt bool
 }
 
 // EncodeContext is the terminal state the encoding depends on;
@@ -176,12 +220,22 @@ type EncodeContext struct {
 	ModifyOtherKeys uint8
 	HasOtherKeys    bool
 	AltIsMeta       bool
+	// Win32Input encodes every key as a win32-input-mode record; the host sets it,
+	// never derived from mode 9001 inside this package.
+	Win32Input bool
 }
 
 // Encode returns the bytes to send to the PTY, or nil to send nothing.
 func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 	if event.Composing {
 		return nil
+	}
+
+	// Kitty flags take precedence; win32 records are the console's dual.
+	if ctx.Win32Input && ctx.Kitty.IsEmpty() {
+		if out, ok := encodeWin32(event); ok {
+			return out
+		}
 	}
 
 	// No key: a text-only event; pressed text goes through as-is.
@@ -439,6 +493,33 @@ func encodeLegacy(key Key, mods Modifiers, text string, ctx *EncodeContext) []by
 		base = []byte{0x7f}
 	case KeyEscape:
 		base = []byte{0x1b}
+	case KeyNumpad:
+		switch key.Numpad {
+		case NumpadEnter:
+			base = []byte{'\r'}
+		case NumpadAdd:
+			base = []byte("+")
+		case NumpadSubtract:
+			base = []byte("-")
+		case NumpadMultiply:
+			base = []byte("*")
+		case NumpadDivide:
+			base = []byte("/")
+		default:
+			if ctrl {
+				return nil
+			}
+			if text != "" {
+				base = []byte(text)
+			} else if mods.Has(ModNumLock) && !mods.Has(ModShift) {
+				if ch := numLockOnChar(key.Numpad); ch != 0 {
+					base = []byte(string(ch))
+				}
+			}
+			if base == nil {
+				return nil
+			}
+		}
 	case KeyChar:
 		c := key.Char
 		switch {
@@ -590,6 +671,28 @@ func kittyCodepoint(key Key) uint32 {
 		return 57444
 	case KeySuperRight:
 		return 57450
+	case KeyNumpad:
+		switch key.Numpad {
+		case Numpad0, Numpad1, Numpad2, Numpad3, Numpad4,
+			Numpad5, Numpad6, Numpad7, Numpad8, Numpad9:
+			return uint32(57399) + uint32(key.Numpad)
+		case NumpadDecimal:
+			return 57409
+		case NumpadDivide:
+			return 57410
+		case NumpadMultiply:
+			return 57411
+		case NumpadSubtract:
+			return 57412
+		case NumpadAdd:
+			return 57413
+		case NumpadEnter:
+			return 57414
+		case NumpadEqual:
+			return 57415
+		case NumpadComma, NumpadSeparator:
+			return 57416
+		}
 	}
 	return 0
 }

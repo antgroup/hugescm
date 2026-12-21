@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 func gridLine(l int) grid.Line {
@@ -67,15 +67,15 @@ func TestCatWithoutEraseKeepsEverything(t *testing.T) {
 		t.Fatalf("read smoke corpus: %v", err)
 	}
 	term := newTerm(24, 80, 10000)
-	feed(term, "$ env\r\nHOME=/home/user\r\n") // the reported pre-cat strip
-	feed(term, "$ cat docs/perf/crane-cluster-smoke.txt\r\n")
+	feed(term, "$ env\r\nHOME=/home/admin\r\n") // the reported pre-cat strip
+	feed(term, "$ cat docs/perf/serow-cluster-smoke.txt\r\n")
 	feed(term, strings.ReplaceAll(string(raw), "\n", "\r\n")) // body, ONLCR'd
 	feed(term, "\r\n$ \x1b[m")                                // trailing prompt
 
 	for _, anchor := range []string{
-		"HOME=/home/user",       // the env output
-		"$ cat docs/perf/crane", // the second prompt line
-		"CRANE CLUSTER SMOKE",   // the body's head
+		"HOME=/home/admin",      // the env output
+		"$ cat docs/perf/serow", // the second prompt line
+		"SEROW CLUSTER SMOKE",   // the body's head
 		"OFF-block widths",      // the body's tail
 	} {
 		found := false
@@ -111,7 +111,7 @@ func TestED2SwallowReproKeepsPromptGap(t *testing.T) {
 		t.Fatal("pre-condition: cat prompt line not on screen")
 	}
 	feed(term, "\x1b[0m\x1b[2J\x1b[H")
-	feed(term, "CRANE CLUSTER SMOKE — cat this\r\n\r\n\x1b[m")
+	feed(term, "SEROW CLUSTER SMOKE — cat this\r\n\r\n\x1b[m")
 	if hs := term.grid.HistorySize(); hs < 24 {
 		t.Fatalf("post-ED2 history = %d, want >= 24 (screen archived)", hs)
 	}
@@ -121,7 +121,7 @@ func TestED2SwallowReproKeepsPromptGap(t *testing.T) {
 	if !foundPromptGap("VAR_29=value") {
 		t.Fatal("the env output between the two prompts was wiped (ED2 ate it)")
 	}
-	if !foundPromptGap("CRANE CLUSTER SMOKE") {
+	if !foundPromptGap("SEROW CLUSTER SMOKE") {
 		t.Fatal("post-erase file content missing")
 	}
 }
@@ -169,5 +169,65 @@ func TestAltScreenSelectionRoundTrip(t *testing.T) {
 	feed(term, "\x1b[?47l")
 	if sel := term.Selection(); sel != primarySel {
 		t.Fatal("?47 return should restore the primary's selection")
+	}
+}
+
+// Ghostty 1.1: ED 2 while a command's output flows (133;C, held through D) erases instead of archiving — the erase comes from the command (macOS `clear` sends CED3+CED2 inside the command and would scroll the prompt it just erased away). The next 133;A restores the prompt flow and the archive resumes.
+func TestED2DuringCommandOutputErases(t *testing.T) {
+	term := newTerm(4, 40, 1000)
+	feed(term, "P01\r\nP02\r\nP03\r\nP04\x1b[1;1H\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07")
+	if hs := term.grid.HistorySize(); hs != 0 {
+		t.Fatalf("pre-ED2 history = %d, want 0", hs)
+	}
+	feed(term, "\x1b[0m\x1b[2J\x1b[H")
+	if hs := term.grid.HistorySize(); hs != 0 {
+		t.Fatalf("post-output-ED2 history = %d, want 0 (no archive while the command runs)", hs)
+	}
+	for l := range 4 {
+		if got := rowText(term, l); got != "" {
+			t.Fatalf("post-ED2 row %d = %q, want blank", l, got)
+		}
+	}
+	// D + a fresh prompt restores the prompt flow: a plain ED 2 archives again.
+	feed(term, "\x1b]133;D;0\x07\r\n\x1b]133;A\x07next\r\nmore\x1b[2J")
+	if hs := term.grid.HistorySize(); hs == 0 {
+		t.Fatal("post-D ED 2 archived nothing (the prompt flow was not restored)")
+	}
+}
+
+// RIS drops the 133 flow: a fresh terminal archives again even if a prior session was mid-command.
+func TestED2ArchiveReturnsAfterRIS(t *testing.T) {
+	term := newTerm(4, 40, 1000)
+	feed(term, "P01\x1b[1;1H\x1b]133;A\x07\x1b]133;C\x07wip\x1b[2J")
+	if hs := term.grid.HistorySize(); hs != 0 {
+		t.Fatalf("mid-command ED 2 history = %d, want 0", hs)
+	}
+	feed(term, "\x1bcP02\r\nP03\r\nP\x1b[2J")
+	if hs := term.grid.HistorySize(); hs == 0 {
+		t.Fatal("post-RIS ED 2 archived nothing (RIS must drop the 133 flow)")
+	}
+}
+
+// Ghostty 1.1: a col-0 133;A clears the wrap flag the row above held, so widening the terminal cannot join the prompt onto that output (133;A ends a soft wrap above itself; k-marked 133;P does not — shells repaint wrapped prompt rows with it).
+func TestPromptStartCol0EndsWrapAbove(t *testing.T) {
+	term := newTerm(6, 12, 0)
+	// The wide char 中 wraps: the leading spacer at the last column carries the wrap flag.
+	feed(term, "\x1b[1;1H0123456789a中\r\x1b]133;A\x07")
+	if c := term.grid.Cell(grid.NewPos(0, term.grid.LastColumn())); c.WrapLine() || c.Wide() != grid.WideNarrow {
+		t.Fatalf("133;A left the wide lead intact: wide=%d wrap=%v, want narrow and unwrapped", int(c.Wide()), c.WrapLine())
+	}
+	if c := term.grid.Row(0).Last(); c != nil && c.WrapLine() {
+		t.Fatal("133;A at col 0 left the row above still wrapped")
+	}
+	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+		t.Fatalf("A mark=%v, want Prompt on the landed row", mark)
+	}
+	// 133;P at column 0 must NOT drop the wrap above (shells repaint wrapped prompt rows with it at col 0).
+	feed(term, "\x1b[3;1H0123456789a中\r\x1b]133;P\x07")
+	if c := term.grid.Cell(grid.NewPos(2, term.grid.LastColumn())); c.Wide() != grid.WideLeadingSpacer || !c.WrapLine() {
+		t.Fatalf("133;P dropped the row above's wrap: wide=%d wrap=%v", int(c.Wide()), c.WrapLine())
+	}
+	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+		t.Fatalf("P mark=%v, want Prompt", mark)
 	}
 }

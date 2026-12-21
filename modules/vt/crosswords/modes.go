@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/antgroup/hugescm/modules/graphics"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // setMode handles CSI h for the public ANSI modes (KAM=2, Insert=4, SRM=12, LNM=20); unknown modes are ignored and observed via the unknown-sequence seam.
@@ -135,6 +135,48 @@ func (t *Crosswords) reportPrivateMode(raw int) {
 }
 
 // runPrivateMode implements set/unset (the `on` flag picks direction) for a DEC private mode: mutually-exclusive mouse protocols, alt-screen swap on 1049, DECCOLM on 3.
+// privateModeBits maps every DEC private mode whose state is one Mode bit.
+var privateModeBits = map[NamedPrivateMode]Mode{
+	PrivateCursorKeys:                    ModeAppCursor,
+	PrivateColumnMode:                    ModeColumn132,
+	PrivateOrigin:                        ModeOrigin,
+	PrivateShowCursor:                    ModeShowCursor,
+	PrivateReportX10MouseClicks:          ModeMouseReportX10,
+	PrivateReportMouseClicks:             ModeMouseReportClick,
+	PrivateReportCellMouseMotion:         ModeMouseDrag,
+	PrivateReportAllMouseMotion:          ModeMouseMotion,
+	PrivateReportFocusInOut:              ModeFocusInOut,
+	PrivateBracketedPaste:                ModeBracketedPaste,
+	PrivateSgrMouse:                      ModeSgrMouse,
+	PrivateUrxvtMouse:                    ModeUrxvtMouse,
+	PrivateUtf8Mouse:                     ModeUtf8Mouse,
+	PrivateAlternateScroll:               ModeAlternateScroll,
+	PrivateLineWrap:                      ModeLineWrap,
+	PrivateGraphemeCluster:               ModeGraphemeCluster,
+	PrivateReverseWrap:                   ModeReverseWrap,
+	PrivateReverseWrapExtended:           ModeReverseWrapExtended,
+	PrivateLeftRightMargin:               ModeLeftRightMargin,
+	PrivateUrgencyHints:                  ModeUrgencyHints,
+	PrivateSwapScreenAndSetRestoreCursor: ModeAltScreen,
+	PrivateUseLegacyAlternateScreen:      ModeAltScreen,
+	PrivateUseAlternateScreen:            ModeAltScreen,
+	PrivateReportColorScheme:             ModeReportColorScheme,
+	PrivateInBandSizeReports:             ModeInBandSizeReports,
+	PrivateSixelDisplayMode:              ModeSixelDisplay,
+	PrivateSixelCursorRight:              ModeSixelCursorRight,
+	PrivateSmoothScroll:                  ModeSmoothScroll,
+	PrivateReverseVideo:                  ModeReverseVideo,
+	PrivatePrintFormFeed:                 ModePrintFormFeed,
+	PrivatePrintExtent:                   ModePrintExtent,
+	PrivateHebrewEchoMode:                ModeHebrewEchoMode,
+	PrivateNationalCharset:               ModeNationalCharset,
+	PrivateNumericKeypad:                 ModeNumericKeypad,
+	PrivateBackarrowKey:                  ModeBackarrowKey,
+	PrivateNoClearOnColumnMode:           ModeNCSM,
+	PrivateWin32Input:                    ModeWin32Input,
+}
+
+// runPrivateMode implements set/unset (the `on` flag picks direction) for a DEC private mode: mutually-exclusive mouse protocols, alt-screen swap on 1049, DECCOLM on 3.
 func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 	set := func(m Mode) {
 		if on {
@@ -143,9 +185,8 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 			t.mode &^= m
 		}
 	}
-	switch NamedPrivateMode(raw) {
-	case PrivateUrgencyHints:
-		set(ModeUrgencyHints)
+	named := NamedPrivateMode(raw)
+	switch named {
 	case PrivateSwapScreenAndSetRestoreCursor:
 		// 1049 enters alt (off→on) / leaves alt (on→off) — guarded against no-op.
 		if on != t.mode.Has(ModeAltScreen) {
@@ -173,10 +214,6 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 		} else {
 			t.mode = t.mode.Set(ModeOrigin, t.grid.RestoreCursor())
 		}
-	case PrivateShowCursor:
-		set(ModeShowCursor)
-	case PrivateCursorKeys:
-		set(ModeAppCursor)
 	case PrivateReportX10MouseClicks:
 		t.mode &^= ModeMouse
 		if on {
@@ -197,10 +234,6 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 		if on {
 			t.mode |= ModeMouseMotion
 		}
-	case PrivateReportFocusInOut:
-		set(ModeFocusInOut)
-	case PrivateBracketedPaste:
-		set(ModeBracketedPaste)
 	case PrivateSgrMouse:
 		// The mouse-encoding bits (SGR ?1006 / UTF-8 ?1005 / urxvt ?1015) are mutually exclusive — one report shape at a time; ModeMouse (WHICH events report) is untouched.
 		t.mode &^= ModeSgrMouse | ModeUtf8Mouse | ModeUrxvtMouse
@@ -208,7 +241,7 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 			t.mode |= ModeSgrMouse
 		}
 	case PrivateUrxvtMouse:
-		// ?1015 (crane extension): same mutual-exclusion as SGR/UTF-8.
+		// ?1015 (serow extension): same mutual-exclusion as SGR/UTF-8.
 		t.mode &^= ModeSgrMouse | ModeUtf8Mouse | ModeUrxvtMouse
 		if on {
 			t.mode |= ModeUrxvtMouse
@@ -218,10 +251,6 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 		if on {
 			t.mode |= ModeUtf8Mouse
 		}
-	case PrivateAlternateScroll:
-		set(ModeAlternateScroll)
-	case PrivateLineWrap:
-		set(ModeLineWrap)
 	case PrivateOrigin:
 		set(ModeOrigin)
 		// Ghostty homes on both directions; cursorTo resolves the home relative to the new state.
@@ -232,22 +261,12 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 		t.deccolm()
 	case PrivateBlinkingCursor:
 		t.blinkingCursor = on
-	case PrivateGraphemeCluster:
-		set(ModeGraphemeCluster)
-	case PrivateReverseWrap:
-		set(ModeReverseWrap)
-	case PrivateReverseWrapExtended:
-		set(ModeReverseWrapExtended)
 	case PrivateLeftRightMargin:
 		// DECLRMM (?69) arms the DECSLRM margins — arming installs nothing (margins come from CSI Pl;Pr s); disarming clears installed margins without homing the cursor.
 		set(ModeLeftRightMargin)
 		if !on {
 			t.resetLeftRightMargins()
 		}
-	case PrivateSyncUpdate:
-	case PrivateReportColorScheme:
-		// kitty 2031: set/reset records only — the ?997;n report fires on the next real host-side flip; enabling does NOT report the current side.
-		set(ModeReportColorScheme)
 	case PrivateInBandSizeReports:
 		// kitty 2048: enabling reports the committed pixel geometry immediately on EVERY enable; disabling is silent; with no committed geometry (SetCellSize never ran) nothing reports and the mode still sets.
 		set(ModeInBandSizeReports)
@@ -256,29 +275,12 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 				t.writePTY(rep)
 			}
 		}
-	case PrivateSixelDisplayMode:
-		set(ModeSixelDisplay)
-	case PrivateSixelCursorRight:
-		set(ModeSixelCursorRight)
-	case PrivateSmoothScroll:
-		set(ModeSmoothScroll)
-	case PrivateReverseVideo:
-		set(ModeReverseVideo)
-	case PrivatePrintFormFeed:
-		set(ModePrintFormFeed)
-	case PrivatePrintExtent:
-		set(ModePrintExtent)
-	case PrivateHebrewEchoMode:
-		set(ModeHebrewEchoMode)
-	case PrivateNationalCharset:
-		set(ModeNationalCharset)
-	case PrivateNumericKeypad:
-		set(ModeNumericKeypad)
-	case PrivateBackarrowKey:
-		set(ModeBackarrowKey)
-	case PrivateNoClearOnColumnMode:
-		set(ModeNCSM)
+	case PrivateSyncUpdate:
 	default:
+		if m, ok := privateModeBits[named]; ok {
+			set(m)
+			return
+		}
 		// An unknown private-mode number is ignored; observed via the unknown-sequence seam.
 		t.unknownSeq(KindMode, fmt.Sprintf("DEC %s %d", hOrL(on), raw))
 	}
@@ -294,93 +296,22 @@ func hOrL(on bool) string {
 
 // privateModeState is the DECRQM reply state for a private mode: 1 set / 2 reset / 0 not-supported.
 func (t *Crosswords) privateModeState(raw uint16) byte {
-	switch NamedPrivateMode(raw) {
-	case PrivateCursorKeys:
-		return modeStateBool(t.mode.Has(ModeAppCursor))
-	case PrivateOrigin:
-		return modeStateBool(t.mode.Has(ModeOrigin))
-	case PrivateLineWrap:
-		return modeStateBool(t.mode.Has(ModeLineWrap))
-	case PrivateBlinkingCursor:
-		return modeStateBool(t.blinkingCursor)
-	case PrivateShowCursor:
-		return modeStateBool(t.mode.Has(ModeShowCursor))
-	case PrivateReportX10MouseClicks:
-		return modeStateBool(t.mode.Has(ModeMouseReportX10))
-	case PrivateReportMouseClicks:
-		return modeStateBool(t.mode.Has(ModeMouseReportClick))
-	case PrivateReportCellMouseMotion:
-		return modeStateBool(t.mode.Has(ModeMouseDrag))
-	case PrivateReportAllMouseMotion:
-		return modeStateBool(t.mode.Has(ModeMouseMotion))
-	case PrivateReportFocusInOut:
-		return modeStateBool(t.mode.Has(ModeFocusInOut))
-	case PrivateUtf8Mouse:
-		return modeStateBool(t.mode.Has(ModeUtf8Mouse))
-	case PrivateSgrMouse:
-		return modeStateBool(t.mode.Has(ModeSgrMouse))
-	case PrivateUrxvtMouse:
-		return modeStateBool(t.mode.Has(ModeUrxvtMouse))
-	case PrivateAlternateScroll:
-		return modeStateBool(t.mode.Has(ModeAlternateScroll))
-	case PrivateUrgencyHints:
-		return modeStateBool(t.mode.Has(ModeUrgencyHints))
-	case PrivateSwapScreenAndSetRestoreCursor:
-		return modeStateBool(t.mode.Has(ModeAltScreen))
-	case PrivateUseLegacyAlternateScreen:
-		return modeStateBool(t.mode.Has(ModeAltScreen))
-	case PrivateUseAlternateScreen:
-		return modeStateBool(t.mode.Has(ModeAltScreen))
+	named := NamedPrivateMode(raw)
+	if m, ok := privateModeBits[named]; ok {
+		return modeStateBool(t.mode.Has(m))
+	}
+	switch named {
 	case PrivateSaveRestoreCursor:
 		// ?1048 is an action, not a toggle — xterm reports it as set (the capability is always available).
 		return modeStateSet
-	case PrivateBracketedPaste:
-		return modeStateBool(t.mode.Has(ModeBracketedPaste))
-	case PrivateGraphemeCluster:
-		return modeStateBool(t.mode.Has(ModeGraphemeCluster))
-	case PrivateReverseWrap:
-		return modeStateBool(t.mode.Has(ModeReverseWrap))
-	case PrivateReverseWrapExtended:
-		return modeStateBool(t.mode.Has(ModeReverseWrapExtended))
-	case PrivateLeftRightMargin:
-		// ?69 is supported here (answers the DECRQM form).
-		return modeStateBool(t.mode.Has(ModeLeftRightMargin))
-	case PrivateSixelDisplayMode:
-		return modeStateBool(t.mode.Has(ModeSixelDisplay))
-	case PrivateSixelCursorRight:
-		return modeStateBool(t.mode.Has(ModeSixelCursorRight))
+	case PrivateBlinkingCursor:
+		return modeStateBool(t.blinkingCursor)
 	case PrivateSyncUpdate:
 		// ?2026 reports real state: set while the BSU window is armed (the buffered frame flushes at its deadline or the ESU), reset while idle.
 		return modeStateBool(t.syncArmed())
-	case PrivateReportColorScheme:
-		return modeStateBool(t.mode.Has(ModeReportColorScheme))
-	case PrivateInBandSizeReports:
-		return modeStateBool(t.mode.Has(ModeInBandSizeReports))
-	case PrivateColumnMode:
-		return modeStateBool(t.mode.Has(ModeColumn132))
-	case PrivateSmoothScroll:
-		return modeStateBool(t.mode.Has(ModeSmoothScroll))
-	case PrivateReverseVideo:
-		return modeStateBool(t.mode.Has(ModeReverseVideo))
-	case PrivatePrintFormFeed:
-		return modeStateBool(t.mode.Has(ModePrintFormFeed))
-	case PrivatePrintExtent:
-		return modeStateBool(t.mode.Has(ModePrintExtent))
-	case PrivateHebrewEchoMode:
-		return modeStateBool(t.mode.Has(ModeHebrewEchoMode))
-	case PrivateNationalCharset:
-		return modeStateBool(t.mode.Has(ModeNationalCharset))
-	case PrivateNumericKeypad:
-		return modeStateBool(t.mode.Has(ModeNumericKeypad))
-	case PrivateBackarrowKey:
-		return modeStateBool(t.mode.Has(ModeBackarrowKey))
-	case PrivateNoClearOnColumnMode:
-		return modeStateBool(t.mode.Has(ModeNCSM))
 	}
 	return modeStateNotSupported
-}
-
-// modeState values: 0 NotSupported (reset-side DECRQM callers keep it apart from the reply), 1 Set, 2 Reset, 4 PermanentlyReset (the DECRQM wire value for modes the model does not recognize).
+} // modeState values: 0 NotSupported (reset-side DECRQM callers keep it apart from the reply), 1 Set, 2 Reset, 4 PermanentlyReset (the DECRQM wire value for modes the model does not recognize).
 const (
 	modeStateNotSupported     byte = 0
 	modeStateSet              byte = 1
@@ -408,21 +339,33 @@ func (t *Crosswords) deccolm() {
 
 // swapAlt is the ?1049 swap: entering copies the primary cursor onto the alt screen, saves it, and blanks the alt contents; leaving just swaps back. The kitty keyboard-mode stack follows its screen; modifyOtherKeys persists; the per-screen graphics state and selections swap along.
 func (t *Crosswords) swapAlt() {
-	entering := !t.mode.Has(ModeAltScreen)
+	if t.applyingParked {
+		return
+	}
+	entering := t.activePage != grid.PageAlt
+	target := grid.PageMain
+	if entering {
+		target = grid.PageAlt
+	}
+	from := t.activePage
+	dst := t.PageGrid(target)
 	if entering {
 		// Entering alt (?1049): pin the primary cursor position onto the alt grid and blank the visible rows via ResetRegion (Grid.Reset would zero the cursor seam + clear scrollback); the alt cursor TEMPLATE starts DEFAULT.
-		t.inactiveGrid.SetCursorPos(t.grid.CursorPos())
+		dst.SetCursorPos(t.grid.CursorPos())
 		// The lazy pen rides the grid — zero it with the template or a dirty pen materializes stale content on the alt screen's first reset fill; Sync makes the zero explicit (interns to the default sentinel).
-		t.inactiveGrid.SetPenStyle(grid.Style{})
-		t.inactiveGrid.SyncPenStyle()
-		t.inactiveGrid.SetCursorTemplate(grid.Cell(0))
-		t.inactiveGrid.SetCursorShouldWrap(t.grid.CursorShouldWrap())
+		dst.SetPenStyle(grid.Style{})
+		dst.SyncPenStyle()
+		dst.SetCursorTemplate(grid.Cell(0))
+		dst.SetCursorShouldWrap(t.grid.CursorShouldWrap())
 		t.grid.SaveCursor(t.mode.Has(ModeOrigin))
-		t.inactiveGrid.ResetRegion(0, grid.Line(t.inactiveGrid.ScreenLines()))
+		dst.ResetRegion(0, grid.Line(dst.ScreenLines()))
 	}
-	// Swap grids.
-	t.grid, t.inactiveGrid = t.inactiveGrid, t.grid
-	t.mode ^= ModeAltScreen
+	if isAPIPage(from) {
+		t.switchPageStateful(target)
+		t.markFullyDamaged()
+		return // a console buffer owns no VT graphics/selection state
+	}
+	t.switchVT(target)
 	t.markFullyDamaged()
 	// The kitty keyboard-mode stack follows the screen it was set on (an alt-screen TUI's mode reverts on exit); modifyOtherKeys persists.
 	t.keyboardModeStack, t.inactiveKeyboardModeStack = t.inactiveKeyboardModeStack, t.keyboardModeStack
@@ -430,6 +373,8 @@ func (t *Crosswords) swapAlt() {
 	// Per-screen graphics: the sets follow their screens; sets only mutate while active, so a plain struct assignment is safe. The byte pool re-seats around the swap — the parked screen's share uncharges, the incoming screen's retakes.
 	t.reseatGraphicsLedger()
 	t.graphicsScreen, t.inactiveGraphicsScreen = t.inactiveGraphicsScreen, t.graphicsScreen
+	t.kittyVirtualVersion++
+	t.kittyImageVersion++
 	t.reseatGraphicsLedger()
 	if entering {
 		// The alt screen starts blank graphics-wise: stale sixel/iTerm2 placements from a previous alt session die with its contents (kitty state intentionally persists per screen); the incoming set is now active so filterGraphics runs on it.
@@ -441,27 +386,42 @@ func (t *Crosswords) swapAlt() {
 
 // swapAltCopyCursor is the legacy ?47/?1047 swap: no save, no clear — the live cursor (pos + template + wrap flag) is copied onto the inactive grid symmetrically, then the grids swap; ?1047's clear-on-exit is the caller's job; selections exchange like the ?1049 path.
 func (t *Crosswords) swapAltCopyCursor() {
-	t.inactiveGrid.SetCursorPos(t.grid.CursorPos())
+	if t.applyingParked {
+		return
+	}
+	from := t.activePage
+	target := grid.PageMain
+	if from != grid.PageAlt {
+		target = grid.PageAlt
+	}
+	dst := t.PageGrid(target)
+	dst.SetCursorPos(t.grid.CursorPos())
 	// Carry the pen VALUE and re-intern into the destination grid's own table — style ids are per-grid-l; the primary's style id resolves against the WRONG table on the alt grid.
 	tmpl := *t.grid.CursorTemplate()
 	// Same locality for the template's EXTRAS id: carry the CONTENT and re-intern into the destination table, or an OSC 8 link open across the swap resolves (and grafts) against the wrong table.
 	if id := tmpl.ExtrasID(); id != 0 {
 		if ext := t.grid.ExtrasContent(id); ext != nil {
-			tmpl = tmpl.WithExtrasID(t.inactiveGrid.ExtrasAlloc(*ext))
+			tmpl = tmpl.WithExtrasID(dst.ExtrasAlloc(*ext))
 		} else {
 			tmpl = tmpl.WithExtrasID(0) // freed source id: no dangling ride
 		}
 	}
-	t.inactiveGrid.SetPenStyle(t.grid.PenStyle())
-	t.inactiveGrid.SetCursorTemplate(tmpl)
-	t.inactiveGrid.SyncPenStyle() // stamps THIS table's id for the pen
-	t.inactiveGrid.SetCursorShouldWrap(t.grid.CursorShouldWrap())
-	t.grid, t.inactiveGrid = t.inactiveGrid, t.grid
-	t.mode ^= ModeAltScreen
+	dst.SetPenStyle(t.grid.PenStyle())
+	dst.SetCursorTemplate(tmpl)
+	dst.SyncPenStyle() // stamps THIS table's id for the pen
+	dst.SetCursorShouldWrap(t.grid.CursorShouldWrap())
+	if isAPIPage(from) {
+		t.switchPageStateful(target)
+		t.markFullyDamaged()
+		return
+	}
+	t.switchVT(target)
 	t.markFullyDamaged()
 	// Per-screen graphics swap, NO purge — the ?47/?1047 contract is "the alt screen retains its contents"; the pool re-seats around it like ?1049's swap does.
 	t.reseatGraphicsLedger()
 	t.graphicsScreen, t.inactiveGraphicsScreen = t.inactiveGraphicsScreen, t.graphicsScreen
+	t.kittyVirtualVersion++
+	t.kittyImageVersion++
 	t.reseatGraphicsLedger()
 	// Per-screen selection exchange (same reasoning as the ?1049 path).
 	t.selection, t.altScreenSelection = t.altScreenSelection, t.selection

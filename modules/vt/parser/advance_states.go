@@ -7,9 +7,11 @@ func (pr *Parser) anywhere(p Perform, b byte) {
 	switch b {
 	case 0x18, 0x1A:
 		p.Execute(b)
+		pr.endString()
 		pr.state = stateGround
 	case 0x1B:
 		pr.resetParams()
+		pr.endString()
 		pr.state = stateEscape
 	}
 }
@@ -151,6 +153,7 @@ func (pr *Parser) advanceCsiParamRun(p Perform, b []byte) int {
 					param = 0xFFFF
 				}
 				pr.param = uint16(param)
+				pr.paramHasDigits = true
 			}
 		case x == 0x3A:
 			pr.actionSubparam()
@@ -248,14 +251,17 @@ func (pr *Parser) advanceDcsParam(p Perform, b byte) {
 func (pr *Parser) advanceDcsPassthrough(p Perform, b byte) {
 	switch {
 	case b <= 0x17, b == 0x19, b >= 0x1C && b <= 0x7E, b >= 0x80:
+		pr.appendStringByte(b)
 		p.Put(b)
 	case b == 0x18, b == 0x1A:
 		p.Unhook()
 		p.Execute(b)
+		pr.endString()
 		pr.state = stateGround
 	case b == 0x1B:
 		p.Unhook()
 		pr.resetParams()
+		pr.endString()
 		pr.state = stateEscape
 	case b == 0x7F:
 		// ignore
@@ -277,12 +283,14 @@ func (pr *Parser) advanceEsc(p Perform, b byte) {
 		pr.state = stateGround
 	case b == 0x50: // DCS introducer
 		pr.resetParams()
+		pr.beginString('P')
 		pr.state = stateDcsEntry
 	case b >= 0x51 && b <= 0x57:
 		p.EscDispatch(pr.intermediates(), pr.ignoring, b)
 		pr.state = stateGround
 	case b == 0x58: // SOS introducer
 		p.SosStart()
+		pr.beginString('X')
 		pr.state = stateSosString
 	case b >= 0x59 && b <= 0x5A:
 		p.EscDispatch(pr.intermediates(), pr.ignoring, b)
@@ -297,9 +305,11 @@ func (pr *Parser) advanceEsc(p Perform, b byte) {
 		pr.state = stateOscString
 	case b == 0x5E: // PM introducer
 		p.PmStart()
+		pr.beginString('^')
 		pr.state = statePmString
 	case b == 0x5F: // APC introducer
 		p.ApcStart()
+		pr.beginString('_')
 		pr.state = stateApcString
 	case b >= 0x60 && b <= 0x7E:
 		p.EscDispatch(pr.intermediates(), pr.ignoring, b)
@@ -366,119 +376,108 @@ func (pr *Parser) advanceOscStringRun(p Perform, b []byte) int {
 	return n + 1
 }
 
-func (pr *Parser) advanceApcString(p Perform, b byte) {
+type stringKind uint8
+
+const (
+	stringApc stringKind = iota
+	stringSos
+	stringPm
+)
+
+// advanceStringLike handles the APC/SOS/PM C0 and terminator rules shared by the three strings.
+func (pr *Parser) advanceStringLike(p Perform, b byte, kind stringKind) {
 	switch {
-	case b <= 0x06, b >= 0x08 && b <= 0x17, b == 0x19, b >= 0x1C && b <= 0x1F:
-		// ignore control bytes; the performer owns its own accumulation buffer
 	case b == 0x07:
-		p.ApcEnd()
+		pr.endStringKind(p, kind)
+		pr.endString()
 		pr.state = stateGround
 	case b == 0x18, b == 0x1A:
-		// CAN/SUB cancels: no end event, payload drops; C0 executes.
-		p.ApcAbort()
+		// CAN/SUB cancels: APC aborts without an end event; SOS/PM end normally; C0 executes.
+		if kind == stringApc {
+			p.ApcAbort()
+		} else {
+			pr.endStringKind(p, kind)
+		}
 		p.Execute(b)
+		pr.endString()
 		pr.state = stateGround
 	case b == 0x1B:
-		p.ApcEnd()
+		pr.endStringKind(p, kind)
+		pr.endString()
 		pr.state = stateEscape
 	case b == 0x9C:
 		// 8-bit ST terminates like the two-byte form (vte and ghostty agree).
-		p.ApcEnd()
+		pr.endStringKind(p, kind)
+		pr.endString()
 		pr.state = stateGround
 	case b >= 0x20:
-		p.ApcPut(b)
-	default:
-		// other C0s: ignore
+		pr.appendStringByte(b)
+		switch kind {
+		case stringApc:
+			p.ApcPut(b)
+		case stringSos:
+			p.SosPut(b)
+		case stringPm:
+			p.PmPut(b)
+		}
 	}
 }
 
-// advanceApcStringRun batches one APC payload run (kitty TX megabytes).
-func (pr *Parser) advanceApcStringRun(p Perform, b []byte) int {
+func (pr *Parser) endStringKind(p Perform, kind stringKind) {
+	switch kind {
+	case stringApc:
+		p.ApcEnd()
+	case stringSos:
+		p.SosEnd()
+	case stringPm:
+		p.PmEnd()
+	}
+}
+
+func (pr *Parser) advanceApcString(p Perform, b byte) { pr.advanceStringLike(p, b, stringApc) }
+
+func (pr *Parser) advanceSosString(p Perform, b byte) { pr.advanceStringLike(p, b, stringSos) }
+
+func (pr *Parser) advancePmString(p Perform, b byte) { pr.advanceStringLike(p, b, stringPm) }
+
+// advanceStringRun batches one APC/SOS/PM payload run.
+func (pr *Parser) advanceStringRun(p Perform, b []byte, kind stringKind) int {
 	n := findStringC0(b)
 	if n != 0 {
-		p.ApcPutSlice(b[:n])
+		pr.appendStringBytes(b[:n])
+		switch kind {
+		case stringApc:
+			p.ApcPutSlice(b[:n])
+		case stringSos:
+			p.SosPutSlice(b[:n])
+		case stringPm:
+			p.PmPutSlice(b[:n])
+		}
 	}
 	if n == len(b) {
 		return n
 	}
-	pr.advanceApcString(p, b[n])
+	pr.advanceStringLike(p, b[n], kind)
 	return n + 1
 }
 
-func (pr *Parser) advanceSosString(p Perform, b byte) {
-	switch {
-	case b == 0x07:
-		p.SosEnd()
-		pr.state = stateGround
-	case b == 0x18, b == 0x1A:
-		p.SosEnd()
-		p.Execute(b)
-		pr.state = stateGround
-	case b == 0x1B:
-		p.SosEnd()
-		pr.state = stateEscape
-	case b == 0x9C:
-		// 8-bit ST terminates like the two-byte form (vte and ghostty agree).
-		p.SosEnd()
-		pr.state = stateGround
-	case b >= 0x20:
-		p.SosPut(b)
-	default:
-		// ignore other control bytes
-	}
+func (pr *Parser) advanceApcStringRun(p Perform, b []byte) int {
+	return pr.advanceStringRun(p, b, stringApc)
 }
 
 func (pr *Parser) advanceSosStringRun(p Perform, b []byte) int {
-	n := findStringC0(b)
-	if n != 0 {
-		p.SosPutSlice(b[:n])
-	}
-	if n == len(b) {
-		return n
-	}
-	pr.advanceSosString(p, b[n])
-	return n + 1
-}
-
-func (pr *Parser) advancePmString(p Perform, b byte) {
-	switch {
-	case b == 0x07:
-		p.PmEnd()
-		pr.state = stateGround
-	case b == 0x18, b == 0x1A:
-		p.PmEnd()
-		p.Execute(b)
-		pr.state = stateGround
-	case b == 0x1B:
-		p.PmEnd()
-		pr.state = stateEscape
-	case b == 0x9C:
-		// 8-bit ST terminates like the two-byte form (vte and ghostty agree).
-		p.PmEnd()
-		pr.state = stateGround
-	case b >= 0x20:
-		p.PmPut(b)
-	default:
-		// ignore other control bytes
-	}
+	return pr.advanceStringRun(p, b, stringSos)
 }
 
 func (pr *Parser) advancePmStringRun(p Perform, b []byte) int {
-	n := findStringC0(b)
-	if n != 0 {
-		p.PmPutSlice(b[:n])
-	}
-	if n == len(b) {
-		return n
-	}
-	pr.advancePmString(p, b[n])
-	return n + 1
+	return pr.advanceStringRun(p, b, stringPm)
 }
 
 // advanceDcsPassthroughRun batches a DCS passthrough run (sixel payloads).
 func (pr *Parser) advanceDcsPassthroughRun(p Perform, b []byte) int {
 	n := findDcsBoundary(b)
 	if n != 0 {
+		pr.appendStringBytes(b[:n])
 		p.PutSlice(b[:n])
 	}
 	if n == len(b) {

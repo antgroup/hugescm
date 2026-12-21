@@ -3,7 +3,7 @@ package crosswords
 import (
 	"strings"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Grid-scan navigation for selection: bracket-search, semantic-search, inline-search (the needle walker), row-search — read-only via [grid.Grid.IterFrom], advance-first Next/Prev (do NOT swap before searching).

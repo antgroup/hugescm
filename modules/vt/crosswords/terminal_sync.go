@@ -61,6 +61,14 @@ func (t *Crosswords) SyncTimeout() (deadline time.Time, pending bool) {
 	return t.sync.deadline, t.syncArmed()
 }
 
+// SyncTail returns the bytes buffered after a BSU while a synchronized update is armed.
+func (t *Crosswords) SyncTail() []byte {
+	if !t.syncArmed() {
+		return nil
+	}
+	return t.sync.buffer
+}
+
 // StopSync ends a synchronized update: parse the buffered frame and clear the state; exported so a host event loop can flush at the deadline.
 func (t *Crosswords) StopSync() { t.stopSyncInternal(0, false) }
 

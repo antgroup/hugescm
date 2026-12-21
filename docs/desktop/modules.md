@@ -1,20 +1,20 @@
 # 代码结构
 
 分层、模块归属与依赖规则。`make arch` 运行检查；改规则时同步修改本文与
-`internal/crane/arch_test.go`。
+`internal/serow/arch_test.go`。
 
 ## 1. 分层
 
 ```
-L4  app         internal/crane
-L3  view        internal/crane/ui/<domain>、views、chrome
-L2  mechanism   internal/crane/term
-L1  mechanism   internal/crane/{git,files,lsp,bubble,search,worktree,watch,sysmon}
-L0  contract    internal/crane/{tokens,i18n,keymap}
+L4  app         internal/serow
+L3  view        internal/serow/ui/<domain>、views、chrome
+L2  mechanism   internal/serow/term
+L1  mechanism   internal/serow/{fsutil,git,files,lsp,bubble,search,fileicons,worktree,watch,sysmon,tasks}
+L0  contract    internal/serow/{tokens,i18n,keymap}
 ```
 
-依赖只能向下：L0 → L1 → L2 → L3 → L4。`internal/crane` 之外的 `internal/*`
-不得 import `internal/crane`；`cmd/crane` 只 import 应用层。包白名单见
+依赖只能向下：L0 → L1 → L2 → L3 → L4。`internal/serow` 之外的 `internal/*`
+不得 import `internal/serow`；`cmd/serow` 只 import 应用层。包白名单见
 `arch_test.go` 的 `packageEdges`。
 
 ## 2. 应用层模块
@@ -23,20 +23,20 @@ L0  contract    internal/crane/{tokens,i18n,keymap}
 
 | 模块 | 职责 |
 |---|---|
-| `shell` | 入口、窗口、启动形态、单实例、外链 |
+| `shell` | 入口、共享 Host / 每窗 App、单实例与多窗口交接、启动形态、外链 |
 | `state` | `App` / `workspaceTab` 状态、快照、会话 |
-| `vcs` | 后端接线、status / diff / 历史 / stash 加载器、提交、分支、blame |
-| `editor` | 文件 tab、保存、冲突、草稿、LSP、导航 |
+| `vcs` | 后端接线、status / diff / 历史 / stash 加载器、提交与提交选项（模板 / 签名 / 跳过 hooks）、stash 选项与 drop all、分支与 tag 管理、提交上 ref 动作、fetch / pull / push / push tags、远端列表与增删、仓库初始化 / 克隆、引用对比、merge / rebase / replay 状态与冲突动作、blame |
+| `editor` | 文件 tab、保存、冲突、草稿、LSP、导航、Merge Editor 双栏对照 + 可编辑结果 |
 | `files` | 工作树、文件操作、阅读器 / hex、文件历史 |
-| `changes` | 改动列表、composer、diff、暂存、最近提交 |
+| `changes` | 改动列表、composer、diff、暂存、行范围丢弃、最近提交 |
 | `lanes` | History / Graph / Stash 列表 |
-| `terminal` | 面板、分屏、会话 tab、scrollback、persona |
-| `settings` | 配置、设置窗、字体 / 主题 / 缩放 / 键位 |
-| `doctor` | 体检、动作面、`--doctor --json` |
-| `overlays` | Command Center、选择器、搜索、符号 |
+| `terminal` | 面板、分屏、pane zoom、浮动窗格与最小化、会话 tab、scrollback、persona、终端菜单 / profile / 新窗口、split cwd、被动 shell 集成能力、OSC 7577 程序恢复、任务终端与运行注册表、dependsOn 计划与 Task Problems |
+| `settings` | 配置、设置窗、字体 / 主题 / 缩放 / 键位、码点映射编辑器 |
+| `diagnostics` | 仓库诊断、动作面、`--diagnostics --json` |
+| `overlays` | Command Center（含命令面板）、选择器、搜索、符号、提交 ref / 远端管理 / 仓库生命周期对话框 |
 | `chrome` | rail、tab、面包屑、卡背 |
 
-视图包在 `internal/crane/ui/<domain>`，通过 `<domain>_wire.go` 接线；不持有
+视图包在 `internal/serow/ui/<domain>`，通过 `<domain>_wire.go` 接线；不持有
 `*App`，只通过 `Chrome` / `Host` 取得主题、尺寸、数据与动词。
 
 ## 3. 规则

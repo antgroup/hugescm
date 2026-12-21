@@ -1,8 +1,8 @@
-# Crane
+# Serow
 
 > **实验性软件。** 界面、配置格式与行为仍可能随版本变化，暂不承诺向后兼容。
 
-Crane 是 HugeSCM（内部代号 zeta）与 git 仓库的提交与审阅工作台：一个窗口里
+Serow 是 HugeSCM（内部代号 zeta）与 git 仓库的提交与审阅工作台：一个窗口里
 看改动、读代码、查历史、管 stash、跑终端。重点是 **diff 与提交质量**，以及
 **大仓库下依然流畅**。远端操作、合并、变基与代码评审不在范围内。
 
@@ -12,7 +12,7 @@ Crane 是 HugeSCM（内部代号 zeta）与 git 仓库的提交与审阅工作�
 |---|---|
 | 仓库类型 | HugeSCM（zeta 后端，进程内）与 git（CLI 后端） |
 | Linux | 开发与 CI 主力平台 |
-| macOS | 支持；`make crane-package` 产出未签名的 `Crane.app` |
+| macOS | 支持；`make serow-package` 产出未签名的 `Serow.app` |
 | Windows | 代码路径存在，尚未作为发布目标验证 |
 | 许可 | Apache-2.0，见 [LICENSE](../../LICENSE) |
 
@@ -21,11 +21,16 @@ Crane 是 HugeSCM（内部代号 zeta）与 git 仓库的提交与审阅工作�
 Go 版本以 [go.mod](../../go.mod) 为准（当前 `go 1.27.3`）。
 
 ```sh
-go run ./cmd/crane [仓库路径]
+go run ./cmd/serow [仓库路径]
 
-make crane            # bin/crane/crane
-make crane-package    # dist/crane-<version>-<os>-<arch>.tar.gz
+make serow            # bin/serow/serow
+make serow-package    # dist/serow-<version>-<os>-<arch>.tar.gz
+make serow-bali-package  # bali 打包 -> out/serow/（需 bali；Windows 出 zip + setup 安装包）
 ```
+
+bali 的 crate 配置在 `cmd/serow/{bali,crate,winres}.toml`。Windows 目标走 GUI
+子系统（`-H windowsgui`），版本戳经 `SEROW_LDFLAGS` 以单个 `-ldflags` 传入；
+安装包（`--pack setup`）按当前用户安装并创建开始菜单/桌面快捷方式。
 
 可选依赖：`git`（git 后端）、`ripgrep`（搜索与替换）、`gopls`（Go 的补全、
 定义、hover、诊断与格式化）。缺失时界面给出提示，不影响其他功能。
@@ -34,24 +39,37 @@ make crane-package    # dist/crane-<version>-<os>-<arch>.tar.gz
 
 | 命令 | 形态 |
 |---|---|
-| `crane [<仓库>]` | 完整工作台；省略路径时打开当前目录 |
-| `crane <文件>` / `crane --editor [<文件>]` | 编辑器；仓库内保留 LSP / diff / blame，仓库外为简单编辑器 |
-| `crane --doctor <仓库>` | 仓库体检窗口 |
-| `crane --doctor --json <仓库>` | 不开窗口，向 stdout 输出报告 |
-| `crane --terminal [<目录>]` | 终端窗口；`--shell`、`--profile`、`--cwd` 覆盖启动参数 |
+| `serow [<仓库>]` | 完整工作台；省略路径时打开当前目录 |
+| `serow <文件>` / `serow --editor [<文件>]` | 编辑器；仓库内保留 LSP / diff / blame，仓库外为简单编辑器 |
+| `serow --diagnostics <仓库>` | 仓库诊断窗口 |
+| `serow --diagnostics --json <仓库>` | 不开窗口，向 stdout 输出报告 |
+| `serow --terminal [<目录>]` | 终端窗口；`--shell`、`--profile`、`--cwd` 覆盖启动参数 |
+| `serow --new-window [<仓库>]` | 新开工作台窗口（同进程；不恢复/写入主窗口 session） |
 
-`--doctor` 默认把请求交给已运行实例后立即返回；`--wait` 阻塞到窗口关闭，
-`--quiet` 抑制 stderr 的启动提示。无图形环境时使用 `--doctor --json`。
+所有形态共用一个 Serow 进程：首个启动创建一个进程，后续启动把命令行交给
+运行中的实例，并在同一进程内开新窗口（共享配置、外观、键位与 LSP 服务）。
+`serow <仓库>` / `--diagnostics <仓库>` 默认交接到已有工作台窗口（切仓库 /
+切诊断视图）；加 `--new-window` 则新开窗口。`serow <文件>` / `--editor` /
+`--terminal` 总是新开窗口；冷启动时 `--new-window` 仍由首窗持有会话。
+
+常规工作台内也能开窗口：终端菜单 → New terminal window；Diagnostics
+面板右上角 → Open diagnostics in new window；文件 tab 右键 → Open in new
+window（编辑器窗口）；仓库菜单 → Open current repository in new window 或
+`Ctrl/Cmd+Shift+N`。终端菜单 → Run Task 从 `.vscode/tasks.json`（以及 Go /
+Makefile / npm 自动发现）选择任务，在工作台底部终端面板以分屏 pane 运行；
+面板已满或非工作台窗口时回退为同进程任务终端窗口。
+无图形环境时使用 `--diagnostics --json`。
 
 ## 文件位置
 
 | 文件 | 说明 |
 |---|---|
-| `<config>/zeta/crane.toml` | 外观、终端、键位与 profiles；手写注释会保留 |
-| `<user-data>/session.json` | 最近仓库、视图、文件 tab、草稿、终端布局 |
-| `<user-data>/window-state.json` | 窗口位置、尺寸、最大化与全屏（mygo 管理） |
+| `~/.config/zeta/serow.toml`（遵循 `XDG_CONFIG_HOME`） | 外观、终端、键位与 profiles；手写注释会保留 |
+| `~/.config/zeta/serow/session.json` | 最近仓库、视图、文件 tab、草稿、终端布局 |
+| `~/.config/zeta/serow/terminal-session.json` | 开启记忆终端会话时 `--terminal` 的 tab、布局与显示回放 |
+| `~/.config/zeta/serow/window-state.json` | 窗口位置、尺寸、最大化与全屏（mygo 管理） |
 
-首次启动写入带注释的默认 `crane.toml`。字段与边界见 [会话恢复](session.md)。
+首次启动写入带注释的默认 `serow.toml`。升级时旧的 `~/Library/Application Support/{zeta,serow}`（macOS）与 `~/.config/serow` 会被迁入上述目录并清理旧副本。字段与边界见 [会话恢复](session.md)。
 
 ## 常用快捷键
 
@@ -68,6 +86,8 @@ make crane-package    # dist/crane-<version>-<os>-<arch>.tar.gz
 | `` Ctrl+` `` | 显示 / 隐藏终端面板 |
 | `Ctrl/Cmd+Shift+D` / `Ctrl/Cmd+Shift+E` | 终端向右 / 向下分屏 |
 | `Ctrl/Cmd+Shift+W` | 关闭焦点终端 pane |
+| `Ctrl/Cmd+Shift+Enter` | 放大 / 还原焦点终端 pane（浮卡为最大化） |
+| `Ctrl/Cmd+Ctrl+Enter` | 浮动 / 停靠焦点终端 pane（macOS ⌃⌘↩，其他平台 `Ctrl+Enter`） |
 | `Ctrl/Cmd+Shift+V` | 切换 Markdown 预览 |
 | `Ctrl/Cmd+,` | 打开设置 |
 

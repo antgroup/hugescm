@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// program_resume_test.go locks the OSC 7577 Program Resume Protocol (rex spec 0.5). The mac goldens are the spec's own examples (token dummy-token-replace-me, real hashes), so the hash composition is pinned against the document, not against ourselves; the reject/ignore vectors mirror the spec's Invalid reports table.
+// program_resume_test.go pins OSC 7577 (spec 0.6): spec mac goldens, reject/ignore vectors, and platform paths.
 
 const resumeTestToken = "dummy-token-replace-me"
 
@@ -41,7 +41,7 @@ func TestResumeSpecGoldenReports(t *testing.T) {
 		{"lazygit", "pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"},
 		{"wrapper", "pid=90412:time=1795543200:argv=cmVzdW1lLXdyYXA=,c3No,ZGV2Ym94:mac=e76149d0ba54a83570ffab0583867dacdfa23928ba9d18604f0badea88b62b65"},
 	} {
-		r := ReadProgramResume([]byte(tt.body), resumeTestToken, 7+len(tt.body)+2)
+		r := readProgramResume([]byte(tt.body), resumeTestToken, 7+len(tt.body)+2, false)
 		if r.Verdict != ProgramResumeAccept {
 			t.Fatalf("%s verdict = %v, want accept", tt.name, r.Verdict)
 		}
@@ -49,16 +49,16 @@ func TestResumeSpecGoldenReports(t *testing.T) {
 			t.Fatalf("%s time = %d", tt.name, r.Report.Time)
 		}
 	}
-	nvim := ReadProgramResume([]byte("pid=74877:time=1795543200:argv=bnZpbQ==,LVM=,L2hvbWUvdXNlci8ubG9jYWwvc3RhdGUvbnZpbS9zZXNzaW9ucy84ZjJjMWQudmlt:mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b"), resumeTestToken, 400)
+	nvim := readProgramResume([]byte("pid=74877:time=1795543200:argv=bnZpbQ==,LVM=,L2hvbWUvdXNlci8ubG9jYWwvc3RhdGUvbnZpbS9zZXNzaW9ucy84ZjJjMWQudmlt:mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b"), resumeTestToken, 400, false)
 	want := []string{"nvim", "-S", "/home/user/.local/state/nvim/sessions/8f2c1d.vim"}
 	if len(nvim.Report.Argv) != 3 || nvim.Report.Argv[0] != want[0] || nvim.Report.Argv[1] != want[1] || nvim.Report.Argv[2] != want[2] {
 		t.Fatalf("nvim argv = %q, want %q", nvim.Report.Argv, want)
 	}
-	clear := ReadProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100)
+	clear := readProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100, false)
 	if !clear.Report.Clear || clear.Report.Argv != nil || clear.Report.Pid != 74877 {
 		t.Fatalf("clear report = %+v", clear.Report)
 	}
-	lazy := ReadProgramResume([]byte("pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"), resumeTestToken, 200)
+	lazy := readProgramResume([]byte("pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"), resumeTestToken, 200, false)
 	if got := lazy.Report.Argv; len(got) != 1 || got[0] != "lazygit" || lazy.Report.Cwd != "/home/user/src/project" {
 		t.Fatalf("lazygit = %+v", lazy.Report)
 	}
@@ -165,7 +165,7 @@ func TestResumeArgvGrammar(t *testing.T) {
 	acc := func(argvKey string) ProgramResumeRead {
 		pre := "pid=9:" + goodTime + ":" + argvKey
 		body := resumeBody(pre)
-		return ReadProgramResume([]byte(body), resumeTestToken, 7+len(body)+1)
+		return readProgramResume([]byte(body), resumeTestToken, 7+len(body)+1, false)
 	}
 	if r := acc("argv=,Zg=="); r.Verdict != ProgramResumeReject || r.Report.Argv != nil {
 		t.Errorf("empty first element: %+v", r)
@@ -218,7 +218,7 @@ func TestResumeCwdAndNeed(t *testing.T) {
 	acc := func(extraKV string) ProgramResumeRead {
 		pre := "pid=9:" + goodTime + ":argv=YQ==" + extraKV
 		body := resumeBody(pre)
-		return ReadProgramResume([]byte(body), resumeTestToken, 7+len(body)+1)
+		return readProgramResume([]byte(body), resumeTestToken, 7+len(body)+1, false)
 	}
 	if r := acc(""); r.Verdict != ProgramResumeAccept || r.Report.Cwd != "" {
 		t.Errorf("absent cwd: %+v", r)
@@ -244,6 +244,83 @@ func TestResumeCwdAndNeed(t *testing.T) {
 	}
 	if r := acc(":need=PID"); r.Verdict != ProgramResumeReject {
 		t.Errorf("uppercase need accepted")
+	}
+}
+
+// TestResumePathGrammarRev06 pins the 0.6 platform path rules for argv[0] and cwd.
+func TestResumePathGrammarRev06(t *testing.T) {
+	const goodTime = "time=1795543200"
+	readArgv := func(path string, windows bool) ProgramResumeRead {
+		pre := "pid=9:" + goodTime + ":argv=" + base64Of(path)
+		body := resumeBody(pre)
+		return readProgramResume([]byte(body), resumeTestToken, 7+len(body)+2, windows)
+	}
+	readCwd := func(path string, windows bool) ProgramResumeRead {
+		pre := "pid=9:" + goodTime + ":argv=YQ==:cwd=" + base64Of(path)
+		body := resumeBody(pre)
+		return readProgramResume([]byte(body), resumeTestToken, 7+len(body)+2, windows)
+	}
+
+	for _, c := range []struct {
+		name    string
+		path    string
+		windows bool
+		accept  bool
+	}{
+		{"posix absolute", "/usr/bin/nvim", false, true},
+		{"posix root", "/", false, true},
+		{"posix bare", "nvim", false, true},
+		{"posix backslash is a name byte", `foo\bar`, false, true},
+		{"posix dot-relative", "./run.sh", false, false},
+		{"posix dir-relative", "bin/nvim", false, false},
+		{"windows drive backslash", `C:\Users\me\nvim.exe`, true, true},
+		{"windows drive slash", "C:/Users/me/nvim.exe", true, true},
+		{"windows drive root", "C:/", true, true},
+		{"windows unc", `\\server\share\nvim.exe`, true, true},
+		{"windows bare", "nvim.exe", true, true},
+		{"windows root-of-drive", `\code`, true, false},
+		{"windows forward root", "/code", true, false},
+		{"windows drive-relative", `C:code`, true, false},
+		{"windows file-url", "/C:/Users/me/nvim.exe", true, false},
+		{"windows separator name", `dir\nvim`, true, false},
+		{"windows empty share", `\\server\`, true, false},
+	} {
+		t.Run("argv/"+c.name, func(t *testing.T) {
+			r := readArgv(c.path, c.windows)
+			if got := r.Verdict == ProgramResumeAccept; got != c.accept {
+				t.Fatalf("verdict = %v, want accept=%v", r.Verdict, c.accept)
+			}
+			if c.accept && (len(r.Report.Argv) != 1 || r.Report.Argv[0] != c.path) {
+				t.Fatalf("argv = %q, want [%q]", r.Report.Argv, c.path)
+			}
+		})
+	}
+
+	for _, c := range []struct {
+		name    string
+		path    string
+		windows bool
+		accept  bool
+	}{
+		{"posix absolute", "/home/me", false, true},
+		{"posix relative", "home/me", false, false},
+		{"windows drive backslash", `C:\Users\me`, true, true},
+		{"windows drive slash", "C:/Users/me", true, true},
+		{"windows unc", `\\server\share\me`, true, true},
+		{"windows root-of-drive", `\Users\me`, true, false},
+		{"windows forward root", "/Users/me", true, false},
+		{"windows drive-relative", `C:Users\me`, true, false},
+		{"windows file-url", "/C:/Users/me", true, false},
+	} {
+		t.Run("cwd/"+c.name, func(t *testing.T) {
+			r := readCwd(c.path, c.windows)
+			if got := r.Verdict == ProgramResumeAccept; got != c.accept {
+				t.Fatalf("verdict = %v, want accept=%v", r.Verdict, c.accept)
+			}
+			if c.accept && r.Report.Cwd != c.path {
+				t.Fatalf("cwd = %q, want %q", r.Report.Cwd, c.path)
+			}
+		})
 	}
 }
 

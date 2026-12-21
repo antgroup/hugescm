@@ -10,19 +10,19 @@ import (
 	"path/filepath"
 	"strings"
 
-	"charm.land/glamour/v2"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/formatters"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"ekesti.dev/limn/render"
+	limntheme "ekesti.dev/limn/theme"
 	"github.com/antgroup/hugescm/cmd/hot/pkg/hud"
+	"github.com/antgroup/hugescm/cmd/hot/pkg/markdown"
 	"github.com/antgroup/hugescm/modules/diferenco"
 	"github.com/antgroup/hugescm/modules/git"
 	"github.com/antgroup/hugescm/modules/hexview"
 	"github.com/antgroup/hugescm/modules/imgview"
+	"github.com/antgroup/hugescm/modules/syntax"
 	"github.com/antgroup/hugescm/modules/term"
 	"github.com/antgroup/hugescm/modules/trace"
 	"github.com/antgroup/hugescm/modules/tui"
+	"github.com/charmbracelet/colorprofile"
 )
 
 const (
@@ -148,13 +148,12 @@ func (c *Cat) isMarkdown() bool {
 	return false
 }
 
-func (c *Cat) getLexer() chroma.Lexer {
+func (c *Cat) getLanguage() string {
 	_, filename, ok := strings.Cut(c.Object, ":")
 	if !ok {
-		return nil
+		return ""
 	}
-	lexer := lexers.Match(filename)
-	return lexer
+	return syntax.ByFilename(filename)
 }
 
 var termWidth = func() (width int, err error) {
@@ -166,87 +165,58 @@ var termWidth = func() (width int, err error) {
 	return 0, err
 }
 
-func (c *Cat) markdownOut(w io.Writer, input io.Reader) error {
+func (c *Cat) markdownOut(w io.Writer, input io.Reader, termLevel term.Level) error {
 	width, _ := termWidth()
 	if width == 0 || width > 120 {
 		width = 80
 	}
-	// Detect background color to pick appropriate style
-	style := "light"
-	if term.HasDarkBackground() {
-		style = "dark"
-	}
-	r, err := glamour.NewTermRenderer(
-		glamour.WithStylePath(style),
-		glamour.WithWordWrap(width),
-	)
+	raw, err := io.ReadAll(input)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = r.Close() }()
-	// Write input to renderer
-	if _, err = io.Copy(r, input); err != nil {
-		return err
+	out := markdown.Render(raw, markdown.Options{Width: width, Dark: term.HasDarkBackground()})
+	// markdown emits 24-bit ANSI; colorprofile maps it to the pager's palette.
+	profile := colorprofile.TrueColor
+	switch termLevel {
+	case term.LevelNone:
+		profile = colorprofile.ASCII
+	case term.Level256:
+		profile = colorprofile.ANSI256
 	}
-	// Close to trigger rendering
-	if err = r.Close(); err != nil {
-		return err
-	}
-	// Write the rendered output to the destination
-	if _, err = io.Copy(w, r); err != nil {
-		return err
-	}
-
-	return nil
+	cw := &colorprofile.Writer{Forward: w, Profile: profile}
+	_, err = io.WriteString(cw, out)
+	return err
 }
 
-func (c *Cat) syntaxHighlightOut(w io.Writer, input io.Reader, termLevel term.Level, lexer chroma.Lexer) error {
+func (c *Cat) syntaxHighlightOut(w io.Writer, input io.Reader, termLevel term.Level, lang string) error {
 	// Read the input into a buffer
 	var buf bytes.Buffer
 	if _, err := io.Copy(&buf, input); err != nil {
 		return err
 	}
 	content := buf.String()
+	// Normalise line endings for display.
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	content = strings.ReplaceAll(content, "\r", "\n")
 
-	// Coalesce the lexer
-	lexer = chroma.Coalesce(lexer)
-
-	// Detect background color to pick appropriate style
-	styleName := "github"
-	if term.HasDarkBackground() {
-		styleName = "dracula"
-	}
-
-	// Get the style
-	style := styles.Get(styleName)
-	if style == nil {
-		style = styles.Fallback
-	}
-
-	// Tokenize the content
-	iterator, err := lexer.Tokenise(nil, content)
-	if err != nil {
-		return err
-	}
-
-	// Choose formatter based on terminal color support level
-	var formatter chroma.Formatter
+	// Detect background color to pick appropriate theme
+	theme := &limntheme.GithubLight
+	profile := colorprofile.TrueColor
 	switch termLevel {
-	case term.Level16M:
-		formatter = formatters.TTY16m
-	case term.Level256:
-		formatter = formatters.TTY256
 	case term.LevelNone:
-		formatter = formatters.NoOp
-	default:
-		formatter = formatters.TTY
+		profile = colorprofile.ASCII
+	case term.Level256:
+		profile = colorprofile.ANSI256
+	}
+	if term.HasDarkBackground() {
+		theme = &limntheme.Dracula
 	}
 
-	if err := formatter.Format(w, style, iterator); err != nil {
-		return err
-	}
-
-	return nil
+	// limn emits 24-bit ANSI; colorprofile downgrades it to the terminal's
+	// supported palette (or strips it entirely for color-less terminals).
+	renderer := render.NewANSI(render.ANSIOptions{Theme: theme})
+	cw := &colorprofile.Writer{Forward: w, Profile: profile}
+	return renderer.WriteHighlight(cw, syntax.Registry(), content, lang)
 }
 
 func (c *Cat) formatObject(o *git.Object) error {
@@ -318,14 +288,14 @@ func (c *Cat) formatObject(o *git.Object) error {
 		if c.isMarkdown() {
 			p := tui.NewPager(term.StdoutLevel, useAltScreen)
 			defer p.Close() // nolint
-			return c.markdownOut(p, io.LimitReader(reader, c.Limit))
+			return c.markdownOut(p, io.LimitReader(reader, c.Limit), p.ColorMode())
 		}
 
 		// Source code handling (only if not markdown)
-		if lexer := c.getLexer(); lexer != nil {
+		if lang := c.getLanguage(); lang != "" {
 			p := tui.NewPager(term.StdoutLevel, useAltScreen)
 			defer p.Close() // nolint
-			return c.syntaxHighlightOut(p, io.LimitReader(reader, c.Limit), p.ColorMode(), lexer)
+			return c.syntaxHighlightOut(p, io.LimitReader(reader, c.Limit), p.ColorMode(), lang)
 		}
 	}
 

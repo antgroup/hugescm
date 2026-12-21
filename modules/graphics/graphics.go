@@ -1,6 +1,6 @@
 // Package graphics holds the terminal graphics value types produced by the image protocols (sixel, kitty, iTerm2) and the glyph protocol. The leaf both pkg/vt (the terminal core) and pkg/render (the
 // renderer) depend on, so the core can model an image WITHOUT pulling the render stack — the same split
-// rio made when it extracted its rio-graphics crate; the types are a 1:1 Go port of rio-graphics/src/lib.rs (upstream: https://github.com/raphamorim/rio; behavior parity matters — the
+// rio made when it extracted its rio-graphics crate; the types are a 1:1 Go port of rio-graphics/src/lib.rs (reference at /home/admin/oss/raphamorim-rio; behavior parity matters — the
 // value layer is the seam protocols and the renderer agree on). DEPENDENCY RULE: graphics imports only
 // the standard library; it MUST NOT depend on pkg/gpu/pkg/render/pkg/vt — that is the whole point of the leaf (a renderer-agnostic core); the renderer converts graphics.Color at the boundary, vt emits
 // graphics.GraphicData without a render dep; `go list -deps ./pkg/graphics` asserts it. NOT YET HERE (the "fill protocols later" half): the sixel/kitty/iTerm2 PARSERS, the glyph-protocol decoder
@@ -121,9 +121,10 @@ type PlacedImage struct {
 	ID GraphicID
 	// Data is the decoded pixel source (+ the resize command the protocol sent).
 	Data GraphicData
-	// MoveAfter is the cursor advance the protocol requested: 2 = right-of-image
-	// (cursor on the image's last row, first column after it), 1 = do-not-move.
+	// MoveAfter is the cursor advance: 1 = stay, 2 = row below, 3 = beside image, 4 = kitty x+=cols/y+=rows-1.
 	MoveAfter uint8
+	// CellXOffset/CellYOffset are the kitty X=/Y= sub-cell pixel offsets from the anchor cell's top-left (clamped to one cell); zero for protocols without them.
+	CellXOffset, CellYOffset uint32
 	// ZIndex is the placement's z= draw-order key within its layer (sixel/iTerm2
 	// leave 0 — their DEC layer is fixed regardless).
 	ZIndex int32
@@ -198,7 +199,7 @@ type GraphicData struct {
 	Width, Height int
 	// ColorType is the pixel format of Pixels.
 	ColorType ColorType
-	// Pixels is the row-major pixel buffer, Width*Height*BytesPerPixel long.
+	// Pixels is the row-major pixel buffer, Width*Height*BytesPerPixel long; immutable after publish (producers replace the slice, never its bytes).
 	Pixels []byte
 	// IsOpaque is true when there are guaranteed-no transparent pixels (a
 	// shortcut for the alpha-check in MaybeTransparent/IsFilled).
@@ -309,19 +310,12 @@ func (g GraphicData) IsImpliedSize() bool {
 // blit instead of 25-logical / 50-device). Auto-derivation + preserve-aspect are
 // scale-invariant (a g.Width/g.Height ratio cancels the unit), so they need no
 // scaling beyond the initial pixel → logical step on the dominant side.
-func (g GraphicData) ComputeDisplayDimensions(cellW, cellH, viewW, viewH int, scale float64) (int, int) {
+func (g GraphicData) ComputeDisplayDimensions(cellW, cellH float64, viewW, viewH int, scale float64) (int, int) {
 	if scale < 1 {
 		scale = 1 // dev-box / unset → identity (logical == physical)
 	}
 	physToLogical := func(px int) int { return roundF(float64(px) / scale) }
-	// The viewport fit (the 2026-11-17 machine call — basco's render is
-	// the reference): an IMPLIED-size image (no c=/r=/w=/h= the protocol
-	// carried) larger than the pane scales DOWN to contain (aspect kept)
-	// so the whole picture is visible without scroll-hunting a band in
-	// history. The footprint advance books the fitted rows
-	// (placedFootprintRows reads the same dims), so the booked and drawn
-	// spans agree by construction. Explicit sizing never clamps: user
-	// intent outranks the pane.
+	// An implied-size image larger than the pane scales down to contain; explicit sizes are never clamped.
 	fit := func(dw, dh int) (int, int) {
 		if viewW <= 0 || viewH <= 0 || dw <= 0 || dh <= 0 {
 			return dw, dh
@@ -367,14 +361,14 @@ func (g GraphicData) ComputeDisplayDimensions(cellW, cellH, viewW, viewH int, sc
 // side + aspect). `scale` only affects ResizePixels: a protocol pixel count N is
 // a device-px request, divided down to logical for the dest rect (see
 // ComputeDisplayDimensions).
-func resizeDim(p ResizeParameter, cell, view int, scale float64) int {
+func resizeDim(p ResizeParameter, cell float64, view int, scale float64) int {
 	switch p.Kind {
 	case ResizeAuto:
 		return 1
 	case ResizePixels:
 		return roundF(float64(p.N) / scale) // device px → logical
 	case ResizeCells:
-		return int(p.N) * cell
+		return roundF(float64(p.N) * cell)
 	case ResizeWindowPercent:
 		return int(p.N) * view / 100
 	default:

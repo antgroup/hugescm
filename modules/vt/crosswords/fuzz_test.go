@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// fuzz_test.go: the crosswords fuzz seam. Seeds run as plain regression tests under every `go test`; long runs: go test ./pkg/vt/crosswords/ -fuzz=FuzzDamageSoundness -fuzztime=60s.
+// fuzz_test.go: the crosswords fuzz seam. Seeds run as plain regression tests under every `go test`; long runs: go test ./modules/vt/crosswords/ -fuzz=FuzzDamageSoundness -fuzztime=60s (recorded in the VT roadmap).
 
 // damageOps is the FuzzDamageSoundness chunk menu — the same surfaces the deterministic damage harness sweeps: text, wide, combining (incl. the lone-0301 target class), moves, erases, insert/delete, scroll region, alt screen.
 var damageOps = []string{

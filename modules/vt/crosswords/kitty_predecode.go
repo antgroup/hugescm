@@ -22,6 +22,16 @@ const kittyPredecodeMax = 64 << 20
 // serves repeats. A var so tests can shrink it.
 var kittyPredecodeEncodedMax = 4 << 20
 
+// clearKittyPredecode drops the memoized decoded frame; called when the store it could re-serve dies.
+func (t *Crosswords) clearKittyPredecode() {
+	p := &t.kittyPredec
+	p.mu.Lock()
+	p.gd = nil
+	p.payload = nil
+	p.payloadB64 = nil
+	p.mu.Unlock()
+}
+
 // kittyPredecode: last pre-decoded frame, keyed on full decoder inputs.
 type kittyPredecode struct {
 	mu          sync.Mutex

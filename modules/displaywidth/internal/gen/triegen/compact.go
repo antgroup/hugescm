@@ -6,7 +6,10 @@ package triegen
 
 // This file defines Compacter and its implementations.
 
-import "io"
+import (
+	"io"
+	"log/slog"
+)
 
 // A Compacter generates an alternative, more space-efficient way to store a
 // trie value block. A trie value block holds all possible values for the last
@@ -54,5 +57,6 @@ func (b *simpleCompacter) Print(io.Writer) error {
 }
 
 func (b *simpleCompacter) Handler() string {
-	panic("Handler should be special-cased for this Compacter")
+	slog.Error("triegen: simpleCompacter.Handler should be special-cased")
+	return ""
 }

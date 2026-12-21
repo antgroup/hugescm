@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strconv"
 	"strings"
 
-	"github.com/alecthomas/chroma/v2"
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"ekesti.dev/limn"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
+
+	"github.com/antgroup/hugescm/modules/syntax"
 )
 
 const (
@@ -36,11 +36,9 @@ type webTemplateData struct {
 	Content   any // page-specific data
 }
 
-// webRenderer holds compiled templates and cached chroma state.
+// webRenderer holds compiled templates.
 type webRenderer struct {
-	tmpl      *template.Template
-	formatter *chromahtml.Formatter
-	style     *chroma.Style
+	tmpl *template.Template
 }
 
 // newWebRenderer parses all embedded templates and returns a webRenderer.
@@ -65,11 +63,6 @@ func newWebRenderer() *webRenderer {
 	t = template.Must(t.ParseFS(templateFileSystem(), "*.tmpl", "partials/*.tmpl"))
 	return &webRenderer{
 		tmpl: t,
-		formatter: chromahtml.New(
-			chromahtml.WithClasses(true),
-			chromahtml.TabWidth(4),
-		),
-		style: styles.Get("github"),
 	}
 }
 
@@ -97,106 +90,65 @@ func (r *webRenderer) renderPartial(w http.ResponseWriter, partial string, data 
 }
 
 // highlightCode returns HTML span-highlighted source code with line numbers.
-// Line numbers are rendered as a separate floated column so they don't merge
-// with code content.
+// Line numbers are rendered as a separate column so they don't merge with code
+// content. Each source line is wrapped in
+// (<span class="line"><span class="ln">N</span><span class="cl">…</span></span>)
+// so the page CSS and the copy-button fallback keep working.
 func highlightCode(source, filename string) template.HTML {
 	if source == "" {
 		return ""
 	}
-	// Expand tabs to 4 spaces BEFORE tokenising. The project ships its
-	// own .chroma CSS which does not include chroma's generated
-	// `tab-size: 4` rule; setting tab-size there also interacts badly
-	// with the line-number inline-block — the leading tab on every
-	// indented line squashes to ~0 columns wide because the line-number
-	// width (~7.84 monospace columns at 0.85rem font + 4rem padding) is
-	// not a multiple of the 4-column tab-stop, so the `\t` only advances
-	// to the next 4-multiple (~0.16 cols). Replacing the tabs in the
-	// source makes indentation robustly 4-spaces wide and the rendering
-	// independent of these layout quirks. The copy button still returns
-	// the ORIGINAL source (with \t) because blob.tmpl embeds the raw
-	// .Content in a hidden <pre id="blob-raw"> that copyBlobContent reads
-	// from directly, bypassing the highlighted DOM.
+	// Expand tabs to 4 spaces BEFORE tokenising. The page CSS does not set a
+	// `tab-size` rule, and the line-number column's fixed width is not a
+	// multiple of the 4-column tab stop, so a leading `\t` would collapse to
+	// ~0 columns. Replacing tabs in the source makes indentation robustly
+	// 4-spaces wide. The copy button still returns the ORIGINAL source (with
+	// \t) because blob.tmpl embeds the raw .Content in a hidden
+	// <pre id="blob-raw"> that copyBlobContent reads from directly.
 	source = strings.ReplaceAll(source, "\t", "    ")
-	lexer := lexers.Match(filename)
-	if lexer == nil {
-		lexer = lexers.Analyse(source)
-	}
-	if lexer == nil {
-		lexer = lexers.Fallback
-	}
-	lexer = chroma.Coalesce(lexer)
-	iterator, err := lexer.Tokenise(nil, source)
-	if err != nil {
-		return template.HTML(escapeHTML(source))
-	}
-	// No chroma line numbers — we add our own to control spacing.
-	formatter := chromahtml.New(
-		chromahtml.WithClasses(true),
-		chromahtml.TabWidth(4),
-	)
-	var buf bytes.Buffer
-	if err := formatter.Format(&buf, styles.Get("github"), iterator); err != nil {
-		return template.HTML(escapeHTML(source))
-	}
-	// chroma outputs: <div class="chroma"><pre class="chroma"><code>...</code></pre></div>
-	// Split the highlighted HTML into lines and wrap each line with a line number.
-	highlighted := buf.String()
-	return template.HTML(wrapLineNumbers(highlighted))
-}
+	// Normalise CRLF to LF so stray '\r' characters never reach the DOM.
+	source = strings.ReplaceAll(source, "\r\n", "\n")
+	source = strings.ReplaceAll(source, "\r", "\n")
+	endsWithNewline := strings.HasSuffix(source, "\n")
 
-// wrapLineNumbers takes chroma's highlighted HTML (a single <pre><code> block)
-// and restructures it so each source line is wrapped in a div with a line
-// number span floated to the left. This gives full control over spacing
-// between line numbers and code.
-func wrapLineNumbers(chromaHTML string) string {
-	// Extract the inner content between <code> and </code>
-	codeOpen := "<code>"
-	codeClose := "</code>"
-	start := strings.Index(chromaHTML, codeOpen)
-	end := strings.LastIndex(chromaHTML, codeClose)
-	if start < 0 || end < 0 || end <= start {
-		return chromaHTML
+	reg := syntax.Registry()
+	lang := syntax.Resolve(filename, source)
+	tokens := limn.Tokenize(source, reg.Lookup(lang), reg)
+	lines := limn.SplitLines(source, tokens)
+	// SplitLines emits a final empty line for a trailing newline; drop it so no
+	// extra blank line is rendered at the end of the file.
+	if endsWithNewline && len(lines) > 0 && len(lines[len(lines)-1]) == 0 {
+		lines = lines[:len(lines)-1]
 	}
-	inner := chromaHTML[start+len(codeOpen) : end]
-	// chroma wraps each line in <span class="line"><span class="cl">...</span></span>
-	// Split on these boundaries to get individual lines.
-	lines := splitChromaLines(inner)
+
 	var b strings.Builder
-	b.WriteString(`<div class="chroma"><pre class="chroma"><code>`)
+	b.Grow(len(source) + len(tokens)*24 + 256)
+	b.WriteString(`<div class="limn"><pre class="limn"><code>`)
 	for i, line := range lines {
-		lineNum := i + 1
-		fmt.Fprintf(&b, `<span class="line"><span class="ln">%d</span><span class="cl">%s</span></span>`, lineNum, line)
+		b.WriteString(`<span class="line"><span class="ln">`)
+		b.WriteString(strconv.Itoa(i + 1))
+		b.WriteString(`</span><span class="cl">`)
+		for _, tok := range line {
+			text := escapeHTML(source[tok.Start:tok.End])
+			if tok.Kind == limn.Plain {
+				b.WriteString(text)
+				continue
+			}
+			b.WriteString(`<span class="limn-`)
+			b.WriteString(tok.Kind.String())
+			b.WriteString(`">`)
+			b.WriteString(text)
+			b.WriteString(`</span>`)
+		}
+		// Preserve the line's trailing newline inside .cl (except on a final
+		// line without one) so concatenating .cl text rebuilds the source.
+		if i < len(lines)-1 || endsWithNewline {
+			b.WriteByte('\n')
+		}
+		b.WriteString(`</span></span>`)
 	}
 	b.WriteString(`</code></pre></div>`)
-	return b.String()
-}
-
-// splitChromaLines extracts individual line content from chroma's
-// <span class="line"><span class="cl">...</span></span> structure.
-func splitChromaLines(inner string) []string {
-	var lines []string
-	// chroma uses <span class="line"><span class="cl">...</span></span> per line
-	lineOpen := `<span class="line"><span class="cl">`
-	lineClose := `</span></span>`
-	remainder := inner
-	for {
-		idx := strings.Index(remainder, lineOpen)
-		if idx < 0 {
-			break
-		}
-		remainder = remainder[idx+len(lineOpen):]
-		endIdx := strings.Index(remainder, lineClose)
-		if endIdx < 0 {
-			break
-		}
-		lines = append(lines, remainder[:endIdx])
-		remainder = remainder[endIdx+len(lineClose):]
-	}
-	if len(lines) == 0 {
-		// fallback: split by newline
-		lines = strings.Split(inner, "\n")
-	}
-	return lines
+	return template.HTML(b.String())
 }
 
 // highlightDiff returns HTML-highlighted diff for a single hunk text.

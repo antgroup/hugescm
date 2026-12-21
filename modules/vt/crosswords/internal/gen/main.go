@@ -33,11 +33,11 @@ func bitmap(lo, hi rune) []byte {
 func emit(sb *bytes.Buffer, name string, b []byte) {
 	fmt.Fprintf(sb, "var %s = [%d]byte{\n", name, len(b))
 	for i, v := range b {
-		if i%16 == 0 {
+		if i%64 == 0 {
 			sb.WriteString("\t")
 		}
 		fmt.Fprintf(sb, "0x%02x,", v)
-		if i%16 == 15 || i == len(b)-1 {
+		if i%64 == 63 || i == len(b)-1 {
 			sb.WriteString("\n")
 		} else {
 			sb.WriteString(" ")

@@ -17,6 +17,8 @@ const (
 	kindStash
 	// kindPlacement charges one inline placement (kitty a=T/a=p direct + sixel/iTerm2) under its GraphicID.
 	kindPlacement
+	// kindVirtualPlacement charges one U+10EEEE virtual placement under (imageID<<32 | placementID).
+	kindVirtualPlacement
 )
 
 // graphicLedgerKey is one charged entry: the kind picks the id space (store/stash = kitty u32 ids and accumulator keys, placement = GraphicID).
@@ -60,7 +62,7 @@ func (l *graphicLedger) drop(key graphicLedgerKey) int {
 	return n
 }
 
-// reseat re-seats one kind against want (id → bytes): vanished ids unload, unseen ones charge at the back, matched ids keep their order slot (idempotent, not an LRU touch).
+// reseat re-seats one kind against want (id → bytes): vanished ids unload, unseen ones charge at the back in ascending-id order, matched ids keep their order slot (idempotent, not an LRU touch).
 func (l *graphicLedger) reseat(kind graphicKind, want map[uint64]int) {
 	for key := range l.bytes {
 		if key.kind != kind {
@@ -70,7 +72,13 @@ func (l *graphicLedger) reseat(kind graphicKind, want map[uint64]int) {
 			l.drop(key)
 		}
 	}
-	for id, n := range want {
+	ids := make([]uint64, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		n := want[id]
 		key := graphicLedgerKey{kind, id}
 		if cur, ok := l.bytes[key]; ok && cur == n {
 			continue
@@ -155,6 +163,11 @@ func kittyStashKey(key uint32) graphicLedgerKey { return graphicLedgerKey{kindSt
 // kittyPlacementKey is the ledger key of one inline placement's GraphicID.
 func kittyPlacementKey(id uint64) graphicLedgerKey { return graphicLedgerKey{kindPlacement, id} }
 
+// kittyVirtualPlacementKey is the ledger key of one U+10EEEE virtual placement.
+func kittyVirtualPlacementKey(imageID, placementID uint32) graphicLedgerKey {
+	return graphicLedgerKey{kindVirtualPlacement, uint64(imageID)<<32 | uint64(placementID)}
+}
+
 // gfxLedgerTotal is the pool's byte total — also the assertion seam for the ledger tests.
 func (t *Crosswords) gfxLedgerTotal() int { return t.gfxLedger.total }
 
@@ -181,6 +194,8 @@ func (t *Crosswords) evictKittyPool(keep graphicLedgerKey, target int) {
 			t.dropKittyChunk(uint32(key.id))
 		case kindPlacement:
 			t.dropKittyPlacement(key.id)
+		case kindVirtualPlacement:
+			t.dropKittyVirtualPlacement(key.id)
 		}
 	})
 }
@@ -221,6 +236,16 @@ func (t *Crosswords) reseatGraphicsLedger() {
 	for _, p := range t.graphics {
 		place[p.ID.Get()] = len(p.Data.Pixels)
 	}
+	stash := make(map[uint64]int, len(t.kittyChunked))
+	for key, tr := range t.kittyChunked {
+		stash[uint64(key)] = len(tr.cmd.payload) + kittyChunkEntryBytes
+	}
+	virtual := make(map[uint64]int, len(t.kittyVirtualPlacements))
+	for key := range t.kittyVirtualPlacements {
+		virtual[uint64(key.imageID)<<32|uint64(key.placementID)] = kittyVirtualPlacementBytes
+	}
 	t.gfxLedger.reseat(kindStore, store)
+	t.gfxLedger.reseat(kindStash, stash)
 	t.gfxLedger.reseat(kindPlacement, place)
+	t.gfxLedger.reseat(kindVirtualPlacement, virtual)
 }

@@ -1,18 +1,15 @@
 package vt
 
-// history_sgr.go — the styled readback of the whole grid. It is
-// HistoryText's shape (soft wraps joined, trailing blanks trimmed, caps at
-// a line boundary) with the cells' SGR state re-emitted as ANSI escapes,
-// so a restored scrollback keeps its prompt and program colors.
+// history_sgr.go — the styled whole-grid readback: soft wraps joined, trailing blanks trimmed, cells re-emitted as ANSI escapes.
 
 import (
 	"strconv"
 	"strings"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
-// sgrStyle is the subset of a cell style the replay writes.
+// sgrStyle is the cell state a replay emits; zero is the default pen.
 type sgrStyle struct {
 	fg, bg grid.Color
 	flags  grid.CellFlags
@@ -20,130 +17,107 @@ type sgrStyle struct {
 
 func (s sgrStyle) zero() bool { return s == sgrStyle{} }
 
-// HistorySGR returns the grid's display as ANSI text, oldest line first,
-// up to maxLines lines and maxBytes output bytes (0 = no cap). It emits
-// only newlines and a whitelist of SGR sequences; OSC, CSI cursor moves
-// and every other control sequence stay out.
-func (s *Surface) HistorySGR(maxLines, maxBytes int) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	g := s.term.Grid()
-	cols := g.Columns()
-	if cols <= 0 {
-		return ""
+// historyPen reads one cell's replay pen; bg-only cells carry their color inline.
+func historyPen(g *grid.Grid, cell grid.Cell) sgrStyle {
+	if cell.IsBGOnly() {
+		return sgrStyle{bg: cell.BGOnlyColor()}
 	}
-	top, bot := g.TopmostLine(), g.BottommostLine()
-	last := bot
-	found := false
-	for ; last >= top; last-- {
-		row := g.Row(last)
-		if row == nil {
-			continue
-		}
-		seg, _ := appendSelectionRow(nil, nil, g, row, 0, cols-1)
-		if len(seg) > 0 {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return ""
-	}
-	if maxLines > 0 && int(last-top+1) > maxLines {
-		top = last - grid.Line(maxLines) + 1
-	}
-	bot = last
-	var b strings.Builder
-	var row strings.Builder
-	prev := sgrStyle{}
-	prevRow := (*grid.Row)(nil)
-	for line := top; line <= bot; line++ {
-		row.Reset()
-		prev = sgrStyle{}
-		appendSGRRow(&row, g, g.Row(line), cols, &prev)
-		// A hard row ends its line; a soft wrap joins the next.
-		sep := ""
-		if line > top && (g.Row(line) == nil || prevRow == nil || !rowContinuesToNext(prevRow, cols)) {
-			sep = "\n"
-		}
-		if maxBytes > 0 && b.Len()+row.Len()+len(sep) > maxBytes {
-			break
-		}
-		if sep != "" {
-			if !prev.zero() {
-				b.WriteString("\x1b[0m")
-			}
-			b.WriteString(sep)
-		}
-		b.WriteString(row.String())
-		prevRow = g.Row(line)
-	}
-	return b.String()
+	st := g.StyleContent(cell.StyleID())
+	return sgrStyle{fg: st.FG, bg: st.BG, flags: st.Flags}
 }
 
-// appendSGRRow writes one grid row's glyphs, trimming trailing default
-// blanks and resetting the pen at the row's end.
-func appendSGRRow(b *strings.Builder, g *grid.Grid, row *grid.Row, cols int, prev *sgrStyle) {
+// historyCellSkipped reports cells that render no glyph of their own: wide spacers and text-block followers.
+func historyCellSkipped(cell grid.Cell) bool {
+	return cell.IsSpacer() || cell.IsLeadingSpacer() || cell.HasTextBlockRow() || cell.HasTextBlockBelow()
+}
+
+// historyCellHasText reports whether a cell survives trailing-blank trimming.
+func historyCellHasText(g *grid.Grid, cell grid.Cell) bool {
+	if cell.IsBGOnly() {
+		return !cell.BGOnlyColor().IsDefault()
+	}
+	ex := g.ExtrasContent(cell.ExtrasID())
+	if ex != nil && ex.TextBlock.Scale != 0 {
+		return ex.TextBlock.Text != ""
+	}
+	if ch := cell.Char(); ch != 0 && ch != ' ' {
+		return true
+	}
+	if ex != nil && len(ex.Zerowidth) > 0 {
+		return true
+	}
+	pen := historyPen(g, cell)
+	return !pen.bg.IsDefault() ||
+		pen.flags&(grid.AllUnderlinesMask()|grid.FlagInverse|grid.FlagStrikeout) != 0
+}
+
+// appendHistoryCell appends a cell's glyphs, a block lead exporting its payload and every cell its combining tail.
+func appendHistoryCell(b *strings.Builder, g *grid.Grid, cell grid.Cell) {
+	if cell.IsBGOnly() {
+		b.WriteByte(' ')
+		return
+	}
+	ex := g.ExtrasContent(cell.ExtrasID())
+	if ex != nil && ex.TextBlock.Scale != 0 {
+		b.WriteString(ex.TextBlock.Text)
+		for _, zr := range ex.Zerowidth {
+			b.WriteRune(zr)
+		}
+		return
+	}
+	if r := cell.Char(); r == 0 {
+		b.WriteByte(' ')
+	} else {
+		b.WriteRune(r)
+	}
+	if ex != nil {
+		for _, zr := range ex.Zerowidth {
+			b.WriteRune(zr)
+		}
+	}
+}
+
+// appendHistoryRow writes one row's glyphs, trimming trailing blanks and returning to the default pen.
+func appendHistoryRow(b *strings.Builder, g *grid.Grid, row *grid.Row, cols int) {
 	if row == nil {
 		return
 	}
 	last := -1
 	for c := 0; c < cols && c < len(row.Inner); c++ {
 		cell := row.At(grid.Column(c))
-		if cell.IsSpacer() || cell.IsLeadingSpacer() {
+		if historyCellSkipped(cell) {
 			continue
 		}
-		ch := cell.Char()
-		st := sgrStyle{}
-		if cell.IsBGOnly() {
-			st.bg = cell.BGOnlyColor()
-			ch = ' '
-		} else {
-			style := g.StyleContent(cell.StyleID())
-			st = sgrStyle{fg: style.FG, bg: style.BG, flags: style.Flags}
-		}
-		if ch != ' ' || !st.bg.IsDefault() {
+		if historyCellHasText(g, cell) {
 			last = c
 		}
 	}
 	if last < 0 {
 		return
 	}
+	pen := sgrStyle{}
 	for c := 0; c <= last && c < cols && c < len(row.Inner); c++ {
 		cell := row.At(grid.Column(c))
-		if cell.IsSpacer() || cell.IsLeadingSpacer() {
+		if historyCellSkipped(cell) {
 			continue
 		}
-		ch, st := cell.Char(), sgrStyle{}
-		if cell.IsBGOnly() {
-			st.bg = cell.BGOnlyColor()
-			ch = ' '
-		} else {
-			style := g.StyleContent(cell.StyleID())
-			st = sgrStyle{fg: style.FG, bg: style.BG, flags: style.Flags}
-		}
-		if *prev != st {
-			if !prev.zero() {
+		if st := historyPen(g, cell); st != pen {
+			if !pen.zero() {
 				b.WriteString("\x1b[0m")
 			}
 			if !st.zero() {
 				b.WriteString(sgrSequence(st))
 			}
-			*prev = st
+			pen = st
 		}
-		if ch == 0 {
-			ch = ' '
-		}
-		b.WriteRune(ch)
+		appendHistoryCell(b, g, cell)
 	}
-	if !prev.zero() {
+	if !pen.zero() {
 		b.WriteString("\x1b[0m")
-		*prev = sgrStyle{}
 	}
 }
 
-// sgrSequence builds the whitelist SGR for one style.
+// sgrSequence builds the whitelisted SGR for one style.
 func sgrSequence(st sgrStyle) string {
 	var params []string
 	if st.flags.Has(grid.FlagBold) {
@@ -167,12 +141,11 @@ func sgrSequence(st sgrStyle) string {
 	if st.flags.Has(grid.FlagStrikeout) {
 		params = append(params, "9")
 	}
-	params = append(params, sgrColor(st.fg, true))
-	params = append(params, sgrColor(st.bg, false))
+	params = append(params, sgrColor(st.fg, true), sgrColor(st.bg, false))
 	return "\x1b[" + strings.Join(params, ";") + "m"
 }
 
-// sgrColor maps a grid color onto an ANSI SGR parameter.
+// sgrColor maps a grid color onto an SGR parameter, defaulting theme slots the ANSI palette cannot name.
 func sgrColor(c grid.Color, fg bool) string {
 	def := "49"
 	if fg {
@@ -209,4 +182,57 @@ func sgrColor(c grid.Color, fg bool) string {
 		return "48;2;" + strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
 	}
 	return def
+}
+
+// HistorySGR returns the grid's display as ANSI text, oldest line first, up to maxLines lines and maxBytes bytes (0 = no cap); only newlines and SGR escapes are emitted.
+func (s *Surface) HistorySGR(maxLines, maxBytes int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	g := s.term.Grid()
+	cols := g.Columns()
+	if cols <= 0 {
+		return ""
+	}
+	top, bot := g.TopmostLine(), g.BottommostLine()
+	last := bot
+	for ; last >= top; last-- {
+		if historyRowHasText(g, g.Row(last), cols) {
+			break
+		}
+	}
+	if last < top {
+		return ""
+	}
+	if maxLines > 0 && int(last-top+1) > maxLines {
+		top = last - grid.Line(maxLines) + 1
+	}
+	bot = last
+	var b strings.Builder
+	var row strings.Builder
+	prevRow := (*grid.Row)(nil)
+	for line := top; line <= bot; line++ {
+		row.Reset()
+		histRow := g.Row(line)
+		appendHistoryRow(&row, g, histRow, cols)
+		// A hard row ends its line; a soft wrap joins the next.
+		sep := ""
+		if line > top && (histRow == nil || prevRow == nil || !rowContinuesToNext(prevRow, cols)) {
+			sep = "\n"
+		}
+		if maxBytes > 0 && b.Len()+row.Len()+len(sep) > maxBytes {
+			break
+		}
+		b.WriteString(sep)
+		b.WriteString(row.String())
+		prevRow = histRow
+	}
+	return b.String()
+}
+
+// historyRowHasText reports whether a row replays any bytes.
+func historyRowHasText(g *grid.Grid, row *grid.Row, cols int) bool {
+	var b strings.Builder
+	appendHistoryRow(&b, g, row, cols)
+	return b.Len() > 0
 }

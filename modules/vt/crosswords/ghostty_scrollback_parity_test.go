@@ -1,11 +1,11 @@
 package crosswords
 
-// ghostty_scrollback_parity_test.go — upstream scrollback limit family; the bytes axis is treated as semantically equivalent under a zero cap.
+// ghostty_scrollback_parity_test.go — upstream scrollback limit family; the bytes axis is treated as semantically equivalent under a zero cap, verdict in the VT roadmap.
 
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Upstream "forwards optional scrollback limits" — the construction cap reaches the engine; no amount of input exceeds 123.
@@ -83,7 +83,7 @@ func TestGhosttyScrollbackCapIsPerGrid(t *testing.T) {
 		t.Fatalf("alt screen must be active")
 	}
 	// The parked primary takes the cap; the active alt keeps its construction-time zero cap.
-	term.inactiveGrid.UpdateHistory(7)
+	term.mainGrid.UpdateHistory(7)
 	for range 30 {
 		feed(term, "alt\r\n")
 	}

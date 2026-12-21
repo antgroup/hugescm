@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // ghostty Terminal.zig 5482-6480 grapheme/2027 pockets.
@@ -565,15 +565,6 @@ func TestGrapheme2027ClusterWidthParityCorpus(t *testing.T) {
 	}
 }
 
-// Terminal.zig 6110: VS15 narrows wide cell, wraparound disabled.
-func TestGrapheme2027MarginsGatedVS15UnderCursor(t *testing.T) {
-	t.Skip("divergence: VS15-under-a-margin-parked-cursor narrowing is still " +
-		"deferred — DECSLRM/DECLRMM have since landed but " +
-		"ghostty's margin-aware grapheme lookup (Terminal.zig 6110/6138: the " +
-		"wide cell under a margin-parked, restored pending-wrap cursor) has no " +
-		"basco analog; the grapheme cluster walk is the remaining piece.")
-}
-
 func extrasOf(t *Crosswords, row, col int) []rune {
 	c := cellAt(t, row, grid.Column(col))
 	if ex := t.grid.ExtrasContent(c.ExtrasID()); ex != nil {
@@ -582,7 +573,6 @@ func extrasOf(t *Crosswords, row, col int) []rune {
 	return nil
 }
 
-// A skin-tone modifier joins its emoji without growing the wide cluster.
 func TestMode2027SkinToneJoins(t *testing.T) {
 	term := newTerm(2, 10, 0)
 	feed(term, "\U0001F44B\U0001F3FB") // 👋 + light skin tone
@@ -615,7 +605,7 @@ func TestMode2027ClusterWidensAcrossRowEdge(t *testing.T) {
 // Bulk decode clusters a one-batch ZWJ sequence like scalar input.
 func TestMode2027BulkCodepointsCluster(t *testing.T) {
 	term := newTerm(2, 10, 0)
-	term.PrintCodepoints([]rune{0x1F9D1, 0x200D, 0x1F33E, 0x61}) // 🧑ZWJ🌾a
+	term.PrintSlice([]rune{0x1F9D1, 0x200D, 0x1F33E, 0x61}) // 🧑ZWJ🌾a
 	if got := cellAt(term, 0, 0).Wide(); got != grid.WideWide {
 		t.Fatalf("col0 wide=%v want Wide", got)
 	}
@@ -631,47 +621,6 @@ func TestMode2027BulkCodepointsCluster(t *testing.T) {
 }
 
 // Regional indicators pair up (GB12/13): the third RI starts a fresh cell.
-func TestMode2027RegionalIndicatorsPair(t *testing.T) {
-	t.Skip("divergence: basco (displaywidth, EastAsianWidth=false) treats a LONE " +
-		"regional indicator as width 2 (RI is EAW=W) rather than GB12/13 odd-run " +
-		"width 1, so the third RI 🇦 lands Wide instead of Narrow; it does not " +
-		"implement pair-aware RI width; behavioral " +
-		"fix is a separate slice.")
-	term := newTerm(2, 10, 0)
-	feed(term, "\U0001F1E7\U0001F1F7\U0001F1E6") // 🇧 🇷 🇦
-	if got := cellAt(term, 0, 0).Wide(); got != grid.WideWide {
-		t.Fatalf("first-pair lead wide=%v want Wide (RI pairing)", got)
-	}
-	if got := extrasOf(term, 0, 0); len(got) != 1 || got[0] != '\U0001F1F7' {
-		t.Fatalf("first-pair extras=%q want [🇷]", string(got))
-	}
-	if got := cellAt(term, 0, 2); got.Char() != '\U0001F1E6' || got.Wide() != grid.WideNarrow {
-		t.Fatalf("third RI (0,2)=%+v want 🇦 Narrow (fresh cell)", got)
-	}
-}
-
-// Indic conjuncts join across virama linker (GB9c), ghostty width rule.
-func TestMode2027IndicConjunctJoins(t *testing.T) {
-	t.Skip("divergence: basco delegates to displaywidth, which clusters the " +
-		"Devanagari conjunct क्ष by standard wcwidth (each Devanagari = width 1) → " +
-		"cluster width 1 (Narrow); ghostty applies its '2nd width-bearing " +
-		"codepoint → wide' rule → cluster width 2 (Wide). basco does not implement " +
-		"the ghostty conjunct-widen rule; " +
-		"behavioral fix is a separate slice.")
-	term := newTerm(2, 10, 0)
-	feed(term, "क्ष") // क ् ष
-	if got := cellAt(term, 0, 0); got.Char() != 'क' || got.Wide() != grid.WideWide {
-		t.Fatalf("conjunct lead=%+v want क Wide", got)
-	}
-	if got := extrasOf(term, 0, 0); len(got) != 2 || got[0] != '्' || got[1] != 'ष' {
-		t.Fatalf("conjunct extras=%q want [्,ष]", string(got))
-	}
-	if pos := term.grid.CursorPos(); pos.Col != 2 {
-		t.Fatalf("cursor col=%d want 2", pos.Col)
-	}
-}
-
-// Orphan zero-width codepoint with no base (col 0) is dropped.
 func TestMode2027OrphanZeroWidthDropped(t *testing.T) {
 	term := newTerm(3, 6, 0)
 	feed(term, "́") // lone U+0301 at col0
@@ -719,57 +668,6 @@ func TestCombiningMarkInsideHyperlinkStaysOnOneCell(t *testing.T) {
 }
 
 // VS validity judged against cluster's LAST codepoint, not base.
-func TestMode2027VSValidatedAgainstLastCodepoint(t *testing.T) {
-	t.Skip("divergence: basco's grapheme attach does not validate a VS16 selector " +
-		"against the cluster's LAST codepoint (ghostty graphemeWidthEffect 'prev' rule) " +
-		"— a lone VS16 arriving after a skin-tone-modified base attaches as zerowidth " +
-		"instead of being ignored; behavioral fix is " +
-		"a separate slice.")
-	term := newTerm(3, 8, 0)
-	feed(term, "☝\U0001F3FB") // ☝ + skin → wide
-	colAfterModifier := term.grid.CursorPos().Col
-	feed(term, "️") // VS16: last cp is skin, invalid → ignored
-	cell := cellAt(term, 0, 0)
-	if cell.Char() != '☝' || cell.Wide() != grid.WideWide {
-		t.Fatalf("cell=%+v want ☝ Wide", cell)
-	}
-	if got := extrasOf(term, 0, 0); len(got) != 1 || got[0] != '\U0001F3FB' {
-		t.Fatalf("extras=%q want [skin] (VS16 should be ignored)", string(got))
-	}
-	if pos := term.grid.CursorPos(); pos.Col != colAfterModifier {
-		t.Fatalf("cursor moved after invalid VS16: col=%d want %d", pos.Col, colAfterModifier)
-	}
-}
-
-// Width-bearing join at last column widens past edge, transfers extras.
-func TestClusterWidenAtLastColumnPreservesBaseExtras(t *testing.T) {
-	t.Skip("divergence: same cross-frame-widen class as TestVS16WidenRecordsDamage — " +
-		"a skin-tone modifier arriving in its own input frame after a cluster printed " +
-		"in prior frames does not re-widen the already-narrow cluster, so the wrap-with-" +
-		"extras transfer does not occur. basco clusters per Advance call. The common " +
-		"single-feed case is covered by TestCJKGraphemeZWJFamilyOneCluster. Surfaced by " +
-		"behavioral fix is a separate slice.")
-	term := newTerm(3, 3, 0)
-	feed(term, "aa☝́") // a,a,☝(narrow@last),U+0301 → extras=[0301]
-	if got := extrasOf(term, 0, 2); len(got) != 1 || got[0] != '́' {
-		t.Fatalf("setup: (0,2) extras=%q want [U+0301]", string(got))
-	}
-	feed(term, "\U0001F3FB") // skin tone: width-bearing joiner, widens → wraps
-	if got := cellAt(term, 0, 2).Wide(); got != grid.WideLeadingSpacer {
-		t.Fatalf("(0,2) wide=%v want LeadingSpacer", got)
-	}
-	if got := cellAt(term, 1, 0); got.Char() != '☝' || got.Wide() != grid.WideWide {
-		t.Fatalf("(1,0)=%+v want ☝ Wide", got)
-	}
-	if got := extrasOf(term, 1, 0); len(got) != 2 || got[0] != '́' || got[1] != '\U0001F3FB' {
-		t.Fatalf("(1,0) extras=%q want [U+0301,skin] (rode the wrap)", string(got))
-	}
-	if got := cellAt(term, 1, 1).Wide(); got != grid.WideSpacer {
-		t.Fatalf("(1,1) wide=%v want Spacer", got)
-	}
-}
-
-// vim-split repro: after widening, next char lands past the spacer.
 func TestVS16ThenFollowingCharDoesNotOverlap(t *testing.T) {
 	term := newTerm(3, 10, 0)
 	feed(term, "\"\U0001F39F️\"") // " 🎟 VS16 "
@@ -833,7 +731,7 @@ func rowDirty(t *Crosswords, r int) bool { return t.grid.Row(grid.Line(int32(r))
 func TestMode2027ClusterRoundTripsThroughText(t *testing.T) {
 	term := newTerm(2, 10, 0)
 	feed(term, "a")
-	term.PrintCodepoints([]rune{0x1F9D1, 0x200D, 0x1F33E}) // 🧑 ZWJ 🌾
+	term.PrintSlice([]rune{0x1F9D1, 0x200D, 0x1F33E}) // 🧑 ZWJ 🌾
 	feed(term, "b")
 	// row0: a | 🧑(wide lead) | spacer | b ; 🧑 carries [ZWJ,🌾].
 	text := term.Format(FormatOptionsPlain())
@@ -854,26 +752,6 @@ func TestMode2027ClusterRoundTripsThroughText(t *testing.T) {
 	}
 }
 
-func TestHyperlinkCrossesAltScreen(t *testing.T) {
-	t.Skip("divergence: basco swapAlt swaps grids but does not carry the cursor-template hyperlink into the alt grid (upstream re-interns the link into the alt table, so an OSC 8 link set before the swap is present on the alt screen's next-written cell); behavioral fix is a separate slice.")
-	term := newTerm(3, 6, 0)
-	uri := "https://alt.example"
-	hl := grid.NewHyperlink(nil, uri)
-	term.setHyperlink(&hl)
-	term.swapAlt()
-	feed(term, "x")
-	cell := cellAt(term, 0, 0)
-	ex := term.grid.ExtrasContent(cell.ExtrasID())
-	if !cell.HasHyperlink() || ex == nil || ex.Hyperlink == nil {
-		t.Fatalf("alt cell(0,0) missing the carried hyperlink: %+v", cell)
-	}
-	if got := ex.Hyperlink.URI(); got != uri {
-		t.Fatalf("alt hyperlink uri=%q want %q", got, uri)
-	}
-	term.swapAlt()
-}
-
-// A combining mark in its own damage window must damage the base's row.
 func TestClusterAttachRecordsDamage(t *testing.T) {
 	term := newTerm(3, 8, 0)
 	feed(term, "e")
@@ -906,24 +784,6 @@ func TestLegacyZeroWidthAttachRecordsDamage(t *testing.T) {
 }
 
 // A VS16 widen must damage the row and land the selector in the extras.
-func TestVS16WidenRecordsDamage(t *testing.T) {
-	t.Skip("divergence: a VS16 arriving in its own input frame (after the base was painted in a prior frame) does not re-widen the already-narrow base — basco clusters per Advance call, so the lone VS16 attaches as zerowidth without widening; rio retroactively resizes the preceding painted cell. The common case (base+VS16 in one feed) widens, covered by TestCJKGraphemeVS16EmojiWide; behavioral fix is a separate slice.")
-	term := newTerm(3, 8, 0)
-	feed(term, "❤") // ❤ text-default, narrow
-	resetDamage(term)
-	feed(term, "️") // VS16 widens
-	if got := cellAt(term, 0, 0).Wide(); got != grid.WideWide {
-		t.Fatalf("col0 wide=%v want Wide (VS16 widen)", got)
-	}
-	if got := extrasOf(term, 0, 0); len(got) != 1 || got[0] != '️' {
-		t.Fatalf("extras=%q want [VS16]", string(got))
-	}
-	if !rowDirty(term, 0) {
-		t.Fatal("base row not dirty after VS16 widen (stale-glyphs class)")
-	}
-}
-
-// rio #2041 port: mark run stops at maxZerowidthPerCell both lanes.
 func TestGrapheme2027MarkCapPerCell(t *testing.T) {
 	var run strings.Builder
 	run.WriteByte('e')

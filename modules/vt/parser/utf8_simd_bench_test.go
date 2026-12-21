@@ -24,7 +24,7 @@ func benchCorpora() []struct {
 	lines := strings.Join([]string{
 		"$ git status --short\r\n",
 		"On branch simd-opt, 工作区干净。\r\n",
-		"构建完成: 耗时 12.3s, 输出 /tmp/crane-日志.txt\r\n",
+		"构建完成: 耗时 12.3s, 输出 /tmp/serow-日志.txt\r\n",
 		"终端渲染器必须保持 VT parser → screen model → glyph atlas 的链路稳定。\r\n",
 		"func main() { fmt.Println(\"你好, 世界\") }\r\n",
 		"error: 无法连接 to code.alipay.com: 连接超时 (timeout)\r\n",
@@ -37,10 +37,10 @@ func benchCorpora() []struct {
 		name string
 		b    []byte
 	}{
-		{"ascii", simdCorpus("Build ok: /tmp/crane-log.txt line 123\r\n", 512<<10)},
+		{"ascii", simdCorpus("Build ok: /tmp/serow-log.txt line 123\r\n", 512<<10)},
 		{"cjk", simdCorpus("终端渲染器必须保持解析器到屏幕模型的链路稳定。", 512<<10)},
 		{"emoji", simdCorpus("😀🚀🎉🌍🔥🧪🛠️📦🎯🧭", 512<<10)},
-		{"mixed", simdCorpus("Build 完成: 耗时 12.3s ✅ — see /tmp/crane-日志.txt\n", 512<<10)},
+		{"mixed", simdCorpus("Build 完成: 耗时 12.3s ✅ — see /tmp/serow-日志.txt\n", 512<<10)},
 		{"varied-cjk", varied},
 		{"mixed-lines", mixed},
 	}
@@ -89,7 +89,7 @@ func BenchmarkDecodeUTF8(b *testing.B) {
 		{"cjk", "终端渲染器必须保持解析器到屏幕模型的链路稳定，中文文本用于测试多字节解码性能。"},
 		{"emoji", "😀🚀🎉🌍🔥🧪🛠️📦🎯🧭"},
 		{"emoji-pure", "😀🚀🎉🌍🔥🧪📦🎯🧭"},
-		{"mixed", "Build 完成: 耗时 12.3s ✅ — see /tmp/crane-日志.txt for details."},
+		{"mixed", "Build 完成: 耗时 12.3s ✅ — see /tmp/serow-日志.txt for details."},
 	}
 	for _, c := range corpora {
 		corpus := simdCorpus(c.text, 64<<10)

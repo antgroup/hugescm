@@ -81,20 +81,20 @@ function copyBlobContent(btn) {
     text = raw.textContent;
   } else {
     // Fallback for legacy views without a stash: reconstruct from the
-    // chroma .cl spans (each carries its line's trailing \n already, so
-    // concatenate rather than joining with extra '\n').
+    // highlighted .cl spans (each carries its line's trailing \n already,
+    // so concatenate rather than joining with extra '\n').
     var container = document.getElementById('blob-content');
     if (container) {
-      var chroma = container.querySelector('.chroma');
+      var highlighted = container.querySelector('.limn');
       var md = container.querySelector('.markdown-body');
-      if (chroma) {
-        var codeSpans = chroma.querySelectorAll('.cl');
+      if (highlighted) {
+        var codeSpans = highlighted.querySelectorAll('.cl');
         if (codeSpans.length > 0) {
           var parts = [];
           codeSpans.forEach(function(s) { parts.push(s.textContent); });
           text = parts.join('');
         } else {
-          text = chroma.textContent;
+          text = highlighted.textContent;
         }
       } else if (md) {
         text = md.textContent;

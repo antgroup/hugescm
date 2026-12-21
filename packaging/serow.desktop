@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Serow
+GenericName=VCS Workbench
+Comment=HugeSCM commit and review workbench
+Exec=serow %f
+Icon=serow
+Terminal=false
+Categories=Development;VersionControl;
+Keywords=git;zeta;hugescm;vcs;diff;commit;
+StartupNotify=true
+StartupWMClass=serow

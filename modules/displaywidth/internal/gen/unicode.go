@@ -18,6 +18,7 @@ type UnicodeData struct {
 	EastAsianWidth       map[rune]string // From EastAsianWidth.txt
 	ExtendedPictographic map[rune]bool   // From emoji-data.txt (Extended_Pictographic property)
 	EmojiPresentation    map[rune]bool   // From emoji-data.txt (Emoji_Presentation property)
+	EmojiModifierBase    map[rune]bool   // From emoji-data.txt (Emoji_Modifier_Base property)
 	VS16Eligible         map[rune]bool   // From emoji-variation-sequences.txt (base chars with valid FE0F sequence)
 	RegionalIndicator    map[rune]bool   // From emoji-data.txt (Regional Indicator symbols, range 1F1E6..1F1FF)
 	ControlChars         map[rune]bool   // From Go stdlib
@@ -41,6 +42,7 @@ var PropertyDefinitions = []PropertyDefinition{
 	{"Wide", "Always 2 wide (East Asian Wide F/W, Emoji, Regional Indicator)"},
 	{"East_Asian_Ambiguous", "Width depends on EastAsianWidth option"},
 	{"VS16_Eligible", "Default width 1, but FE0F (VS16) requests emoji presentation (width 2)"},
+	{"Emoji_Modifier_Base", "Emoji modifier base (UTS #51): a skin tone modifier widens the cluster"},
 }
 
 // these constants are used to build the property bitmap, internally.
@@ -54,6 +56,8 @@ const (
 	east_Asian_Ambiguous
 	// Valid base for emoji variation sequence with VS16 (FE0F)
 	vs16_Eligible
+	// Emoji modifier base: a following skin tone modifier asks for the wide form
+	emoji_Modifier_Base
 )
 
 // ParseUnicodeData downloads and parses all required Unicode data files
@@ -62,6 +66,7 @@ func ParseUnicodeData() (*UnicodeData, error) {
 		EastAsianWidth:       make(map[rune]string),
 		ExtendedPictographic: make(map[rune]bool),
 		EmojiPresentation:    make(map[rune]bool),
+		EmojiModifierBase:    make(map[rune]bool),
 		VS16Eligible:         make(map[rune]bool),
 		RegionalIndicator:    make(map[rune]bool),
 		ControlChars:         make(map[rune]bool),
@@ -122,7 +127,7 @@ func downloadFile(url, filepath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { _ = resp.Body.Close() }() // best-effort close
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("bad status: %s", resp.Status)
@@ -132,7 +137,7 @@ func downloadFile(url, filepath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
+	defer func() { _ = out.Close() }() // best-effort close
 
 	_, err = io.Copy(out, resp.Body)
 	if err != nil {
@@ -149,7 +154,7 @@ func parseEastAsianWidth(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }()
+	defer func() { _ = file.Close() }() // best-effort close
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -205,7 +210,7 @@ func parseEmojiData(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }()
+	defer func() { _ = file.Close() }() // best-effort close
 
 	scanner := bufio.NewScanner(file)
 
@@ -271,8 +276,9 @@ func parseEmojiData(filename string, data *UnicodeData) error {
 			continue
 		}
 
-		// We're only interested in Extended_Pictographic and Emoji_Presentation for non-Regional Indicator characters
-		if propertyStr != "Extended_Pictographic" && propertyStr != "Emoji_Presentation" {
+		// We're only interested in Extended_Pictographic, Emoji_Presentation, and
+		// Emoji_Modifier_Base for non-Regional Indicator characters.
+		if propertyStr != "Extended_Pictographic" && propertyStr != "Emoji_Presentation" && propertyStr != "Emoji_Modifier_Base" {
 			continue
 		}
 
@@ -283,6 +289,8 @@ func parseEmojiData(filename string, data *UnicodeData) error {
 				data.ExtendedPictographic[r] = true
 			case "Emoji_Presentation":
 				data.EmojiPresentation[r] = true
+			case "Emoji_Modifier_Base":
+				data.EmojiModifierBase[r] = true
 			}
 		}
 	}
@@ -303,7 +311,7 @@ func parseEmojiVariationSequences(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }()
+	defer func() { _ = file.Close() }() // best-effort close
 
 	scanner := bufio.NewScanner(file)
 	lineNum := 0
@@ -425,6 +433,10 @@ func buildPropertyBitmap(r rune, data *UnicodeData) property {
 
 	if data.VS16Eligible[r] {
 		props |= vs16_Eligible
+	}
+
+	if data.EmojiModifierBase[r] {
+		props |= emoji_Modifier_Base
 	}
 
 	if eaw, exists := data.EastAsianWidth[r]; exists {

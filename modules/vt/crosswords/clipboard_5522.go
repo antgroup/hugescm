@@ -330,7 +330,7 @@ func KittyClipEncodeResponse(dst []byte, r *kittyClipResponse) []byte {
 type kittyClipReadSuccess struct {
 	primary    bool
 	id         string
-	pw         string // terminal-initiated paste; crane never sets it yet
+	pw         string // terminal-initiated paste; serow never sets it yet
 	list       bool
 	available  []string
 	contents   []KittyClipContent

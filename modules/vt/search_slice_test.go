@@ -7,6 +7,7 @@ package vt
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,25 @@ func sliceFixture(t *testing.T) (*Surface, []GridMatch) {
 	return surf, ref
 }
 
+// TestGridMatchLegacyZeroEndLine pins the pre-EndLine literal: a negative Line with an unset EndLine stays single-row.
+func TestGridMatchLegacyZeroEndLine(t *testing.T) {
+	m := GridMatch{Line: -3, StartCol: 4, EndCol: 6}
+	if got := m.LastLine(); got != -3 {
+		t.Fatalf("LastLine=%d want -3 for the legacy zero-value EndLine", got)
+	}
+	if s, e, ok := m.SegmentAt(-3, 80); !ok || s != 4 || e != 6 {
+		t.Fatalf("SegmentAt=%d..%d ok=%v want 4..6", s, e, ok)
+	}
+}
+
+// TestGridMatchWrappedToScreenTop pins that the scan's explicit EndLine still spans scrollback into row 0.
+func TestGridMatchWrappedToScreenTop(t *testing.T) {
+	m := GridMatch{Line: -1, StartCol: 4, EndLine: 0, EndCol: 6, endSet: true}
+	if got := m.LastLine(); got != 0 {
+		t.Fatalf("LastLine=%d want 0 for an explicit scrollback-to-top wrap", got)
+	}
+}
+
 // TestSearchGridSlice_SlicesEqualFullScan drives the whole range in 400-row slices and asserts the concatenation reproduces the full scan exactly (order included).
 func TestSearchGridSlice_SlicesEqualFullScan(t *testing.T) {
 	surf, ref := sliceFixture(t)
@@ -40,6 +60,33 @@ func TestSearchGridSlice_SlicesEqualFullScan(t *testing.T) {
 	var got []GridMatch
 	for from, done := top, false; !done; {
 		m, next, d, _ := surf.SearchGridSlice("needle", SearchOptions{}, from, 400)
+		got = append(got, m...)
+		from, done = next, d
+	}
+	if !slices.Equal(got, ref) {
+		t.Fatalf("sliced scan = %d hits, want the full scan's %d identical hits", len(got), len(ref))
+	}
+}
+
+// TestSearchGridSlice_LogicalLineBoundaries pins that a one-row budget extends to the logical end and still equals the full scan.
+func TestSearchGridSlice_LogicalLineBoundaries(t *testing.T) {
+	line := strings.Repeat("0123456789", 4)
+	surf := searchSurface(t, 16, 4, 200, strings.Repeat(line+"\r\n", 50))
+	ref, _ := surf.SearchGridStamped("01234567890123456789", SearchOptions{})
+	wrapped := false
+	for _, m := range ref {
+		if m.EndLine > m.Line {
+			wrapped = true
+			break
+		}
+	}
+	if !wrapped {
+		t.Fatalf("fixture produced no wrapped hit: %+v", ref[:min(len(ref), 4)])
+	}
+	top, _ := surf.SearchLineRange()
+	var got []GridMatch
+	for from, done := top, false; !done; {
+		m, next, d, _ := surf.SearchGridSlice("01234567890123456789", SearchOptions{}, from, 1)
 		got = append(got, m...)
 		from, done = next, d
 	}

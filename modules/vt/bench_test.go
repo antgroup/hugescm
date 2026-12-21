@@ -23,7 +23,7 @@ func newBenchSurface(cols, rows, scrollback, lines int) *Surface {
 	var b strings.Builder
 	for i := range lines {
 		fmt.Fprintf(&b,
-			"[%s] %05d crane %06d some ascii log line with 世 and more words\r\n",
+			"[%s] %05d serow %06d some ascii log line with 世 and more words\r\n",
 			"INFO", i, i*7)
 		if i%23 == 0 {
 			fmt.Fprintf(&b, "  warn: filtered=%d total=%d テスト %d\r\n", i, i*3, i*11)
@@ -39,22 +39,24 @@ func BenchmarkIngestASCII(b *testing.B) {
 	var sb strings.Builder
 	const lines = 40
 	for i := range lines {
-		fmt.Fprintf(&sb, "crane: compiling module %02d and echoing this plain ASCII line out\r\n", i)
+		fmt.Fprintf(&sb, "serow: compiling module %02d and echoing this plain ASCII line out\r\n", i)
 	}
 	payload := []byte(sb.String())
 	b.ReportAllocs()
 	b.SetBytes(int64(len(payload) * lines))
 
 	for b.Loop() {
+		b.StopTimer()
 		s := newBenchSurface(120, 40, 2000, 1)
+		b.StartTimer()
 		for range lines {
 			s.Inject(payload)
 		}
 	}
 }
 
-// BenchmarkCrosswordsPrintStrASCII isolates the printer via PrintStr.
-func BenchmarkCrosswordsPrintStrASCII(b *testing.B) {
+// BenchmarkCrosswordsPrintSliceASCII isolates the printer via PrintStr.
+func BenchmarkCrosswordsPrintSliceASCII(b *testing.B) {
 	const paragraphs = 20
 	text := strings.Repeat(
 		"The terminal core prints this printable-ASCII paragraph as one bulk run; "+
@@ -72,9 +74,9 @@ func BenchmarkCrosswordsPrintStrASCII(b *testing.B) {
 	}
 }
 
-// BenchmarkCrosswordsPrintStrASCII_seamFallback forces the seam gate
+// BenchmarkCrosswordsPrintSliceASCII_seamFallback forces the seam gate
 // to refuse the bulk path.
-func BenchmarkCrosswordsPrintStrASCII_seamFallback(b *testing.B) {
+func BenchmarkCrosswordsPrintSliceASCII_seamFallback(b *testing.B) {
 	s := newBenchSurface(120, 40, 0, 0)
 	// 20 wide chars → seam cells under the fill
 	const seed = "世界漢字テスト世界漢字テスト"
@@ -90,8 +92,8 @@ func BenchmarkCrosswordsPrintStrASCII_seamFallback(b *testing.B) {
 	}
 }
 
-// BenchmarkCrosswordsPrintStrASCII_seamRefused: per-cell Print path.
-func BenchmarkCrosswordsPrintStrASCII_seamRefused(b *testing.B) {
+// BenchmarkCrosswordsPrintSliceASCII_seamRefused: per-cell Print path.
+func BenchmarkCrosswordsPrintSliceASCII_seamRefused(b *testing.B) {
 	s := newBenchSurface(120, 40, 0, 0)
 	// 20 wide chars → seam cells under the fill
 	const seed = "世界漢字テスト世界漢字テスト"
@@ -124,7 +126,7 @@ func BenchmarkUpdate_200x50(b *testing.B) {
 func BenchmarkUpdate_200x50_Busy(b *testing.B) {
 	s := newBenchSurface(200, 50, 2000, 50)
 	rs := s.NewRenderState()
-	line := []byte("crane: compiling module 07 and echoing this plain ASCII line out\r\n")
+	line := []byte("serow: compiling module 07 and echoing this plain ASCII line out\r\n")
 	b.ReportAllocs()
 
 	for b.Loop() {
@@ -138,7 +140,7 @@ func BenchmarkSearchGrid_FullScrollback(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		hits := s.SearchGrid("crane", SearchOptions{})
+		hits := s.SearchGrid("serow", SearchOptions{})
 		if len(hits) == 0 {
 			b.Fatal("no hits")
 		}
@@ -150,7 +152,7 @@ func BenchmarkSearchGrid_FullScrollback_Regex(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		hits := s.SearchGrid(`crane \d+`, SearchOptions{Regex: true})
+		hits := s.SearchGrid(`serow \d+`, SearchOptions{Regex: true})
 		if len(hits) == 0 {
 			b.Fatal("no hits")
 		}
@@ -191,7 +193,9 @@ func BenchmarkIngestCJK(b *testing.B) {
 	b.SetBytes(int64(len(payload) * lines))
 
 	for b.Loop() {
+		b.StopTimer()
 		s := newBenchSurface(120, 40, 2000, 1)
+		b.StartTimer()
 		for range lines {
 			s.Inject(payload)
 		}
@@ -209,7 +213,9 @@ func BenchmarkIngestCJK_Grapheme(b *testing.B) {
 	b.SetBytes(int64(len(payload) * 40))
 
 	for b.Loop() {
+		b.StopTimer()
 		s := newBenchSurface(120, 40, 2000, 1)
+		b.StartTimer()
 		for range 40 {
 			s.Inject(payload)
 		}
@@ -229,7 +235,9 @@ func BenchmarkIngestNFD(b *testing.B) {
 	b.SetBytes(int64(len(payload) * 40))
 
 	for b.Loop() {
+		b.StopTimer()
 		s := newBenchSurface(120, 40, 2000, 1)
+		b.StartTimer()
 		for range 40 {
 			s.Inject(payload)
 		}
@@ -241,7 +249,7 @@ func BenchmarkIngestSGRMix(b *testing.B) {
 	var bld strings.Builder
 	for i := range 40 {
 		fmt.Fprintf(&bld,
-			"\x1b[1m\x1b[38;5;203m[crane]\x1b[0m %05d \x1b[32mbuild \x1b[38;5;81mmodule %02d\x1b[0m"+
+			"\x1b[1m\x1b[38;5;203m[serow]\x1b[0m %05d \x1b[32mbuild \x1b[38;5;81mmodule %02d\x1b[0m"+
 				" elapsed=%dms \x1b[4;4mwarn tail\x1b[0m done\r\n", i, i%13, i*7)
 	}
 	payload := []byte(bld.String())
@@ -249,7 +257,9 @@ func BenchmarkIngestSGRMix(b *testing.B) {
 	b.SetBytes(int64(len(payload) * 40))
 
 	for b.Loop() {
+		b.StopTimer()
 		s := newBenchSurface(120, 40, 2000, 1)
+		b.StartTimer()
 		for range 40 {
 			s.Inject(payload)
 		}
@@ -421,9 +431,9 @@ type head2headParserSink struct {
 	csis    uint64
 }
 
-func (p *head2headParserSink) PrintCodepoints(cps []rune)                     { p.printed += uint64(len(cps)) }
+func (p *head2headParserSink) PrintSlice(cps []rune)                          { p.printed += uint64(len(cps)) }
 func (p *head2headParserSink) PrintStr(s string)                              { p.printed += uint64(len(s)) }
-func (p *head2headParserSink) PrintStrASCII(s string)                         { p.printed += uint64(len(s)) }
+func (p *head2headParserSink) PrintSliceASCII(s string)                       { p.printed += uint64(len(s)) }
 func (p *head2headParserSink) Print(c rune)                                   { p.printed++ }
 func (p *head2headParserSink) CsiDispatch(*parser.Params, []byte, bool, rune) { p.csis++ }
 

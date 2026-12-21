@@ -65,13 +65,26 @@ reproduced under FluentUI above applies to every entry marked MIT.
 - Source: https://github.com/ghostty-org/ghostty
 - Note: cited as a behavioral reference; the shipped code is the Go port.
 
-### go-text/typesetting
+### Microsoft Terminal / OpenConsole
 
-- Files: `modules/graphics/colrv1/provenanceTables.go`
-- License: Unlicense OR BSD-3-Clause
-- Copyright 2021 The go-text authors
-- Source: https://github.com/go-text/typesetting
-- Local license: `modules/graphics/colrv1/LICENSE`
+- Referenced by: `modules/conosta` and `modules/vt/console` (console-API
+  dispatch and Win32 console semantics; `dep/Console/conmsgl1-3.h` is the
+  ABI source)
+- License: MIT
+- Copyright (c) Microsoft Corporation. All rights reserved.
+- Source: https://github.com/microsoft/terminal
+- Note: cited as the ABI and behavioral reference; the shipped code is the
+  Go port, with the upstream source files named in comments.
+
+### corehost
+
+- Referenced by: `modules/conosta` (console-host semantics and console-API
+  handler coverage)
+- License: MIT
+- Copyright (c) 2025-2026 YexuanXiao
+- Source: https://github.com/YexuanXiao/corehost
+- Note: cited as the behavioral reference; the shipped code is the Go port,
+  with the upstream source files named in comments.
 
 ### clipperhouse/uax29
 
@@ -91,21 +104,21 @@ reproduced under FluentUI above applies to every entry marked MIT.
 
 ### Hugeicons
 
-- Files: `internal/crane/chrome/icons/*.svg`, `packaging/crane.svg`,
-  and the Hugeicons entries under `internal/crane/chrome/persona/*.svg`
+- Files: `internal/serow/chrome/icons/*.svg`, `packaging/serow.svg`,
+  and the Hugeicons entries under `internal/serow/chrome/persona/*.svg`
 - License: MIT
 - Copyright (c) 2025 Hugeicons
 - Source: https://github.com/hugeicons/hugeicons
-- Local license: `internal/crane/chrome/icons/LICENSE.md` and
-  `internal/crane/chrome/persona/LICENSE-hugeicons.md`
+- Local license: `internal/serow/chrome/icons/LICENSE.md` and
+  `internal/serow/chrome/persona/LICENSE-hugeicons.md`
 
 ### Simple Icons brand marks
 
-- Files: `internal/crane/chrome/persona/*.svg` (brand glyphs such as the
+- Files: `internal/serow/chrome/persona/*.svg` (brand glyphs such as the
   Claude, Codex, Gemini and Copilot marks)
 - License: CC0 1.0 for the glyph artwork
 - Source: https://simpleicons.org
-- Local license: `internal/crane/chrome/persona/LICENSE-simpleicons.md`
+- Local license: `internal/serow/chrome/persona/LICENSE-simpleicons.md`
 - Trademarks: the marks are the property of their respective owners and
   are shipped only to identify the program running in a terminal pane;
   they do not imply affiliation or endorsement. `PROVENANCE.md` in that

@@ -7,7 +7,7 @@ import (
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
-// dcs_decrqss_test.go locks the DECRQSS (DCS $ q … ST) reply contract for the settings crane supports. Every DCS final that isn't Sixel no-ops (see dcs_sixel.go), so this surface is crane-native — and the reply is a side-channel the ptyWriter-less vt-oracle drops anyway, so these tests are the only lock on it.  Reply shapes mirror ghostty's Command.DECRQSS.encode (dts. c.zig, "DECRQSS response encoding"): recognized → `DCS 1 $ r {value} ST`, everything else → `DCS 0 $ r ST` (xterm's documented nack).
+// dcs_decrqss_test.go locks the DECRQSS (DCS $ q … ST) reply contract for the settings serow supports. Every DCS final that isn't Sixel no-ops (see dcs_sixel.go), so this surface is serow-native — and the reply is a side-channel the ptyWriter-less vt-oracle drops anyway, so these tests are the only lock on it.  Reply shapes mirror ghostty's Command.DECRQSS.encode (dts. c.zig, "DECRQSS response encoding"): recognized → `DCS 1 $ r {value} ST`, everything else → `DCS 0 $ r ST` (xterm's documented nack).
 
 // feedDCS drives a raw byte string (a whole DCS, including ESC P … ST) through the Williams parser so the Perform Hook/Put/PutSlice/Unhook path fires the same way the vt-oracle would.
 func feedDCS(t *testing.T, term *Crosswords, s string) {
@@ -101,10 +101,10 @@ func TestDECRQSSDoesNotTrashSixelHook(t *testing.T) {
 	}
 }
 
-//  The m arm answers the EXACTING style (unlike writeSgr's lossy screen replay): fancy underlines carry `4:{2|3|4|5}` and the underline color rides SGR 58, ghostty's DECRQSS `sgr` shape (dcs.zig "DECRQSS response encoding") minus its blink/overline bits — crane parses SGR 5/53 but models neither, so claiming them in a reply would advertise a no-op.
+//  The m arm answers the EXACTING style (unlike writeSgr's lossy screen replay): fancy underlines carry `4:{2|3|4|5}` and the underline color rides SGR 58, ghostty's DECRQSS `sgr` shape (dcs.zig "DECRQSS response encoding") minus its blink/overline bits — serow parses SGR 5/53 but models neither, so claiming them in a reply would advertise a no-op.
 
 func TestDECRQSSSGRFancyUnderlines(t *testing.T) {
-	// 4:2 double / 4:3 curl / 4:4 dotted / 4:5 dashed round-trip their subparameter. 4:1-style plain underline answers plain `4` (applySGR's [4, other] default), matching both crane's model and ghostty.
+	// 4:2 double / 4:3 curl / 4:4 dotted / 4:5 dashed round-trip their subparameter. 4:1-style plain underline answers plain `4` (applySGR's [4, other] default), matching both serow's model and ghostty.
 	for _, tc := range []struct{ sgr, want string }{
 		{"4:2", "4:2"},
 		{"4:3", "4:3"},
@@ -155,7 +155,7 @@ func TestDECRQSSSGRColorsSemicolonForm(t *testing.T) {
 }
 
 func TestDECRQSSSGRUnrenderedAttrsAreSilent(t *testing.T) {
-	// 53 (overline) and 5 (blink) are parsed but modeled by nothing in crane (grid has no such flags; sgr.go attrBlink* are documented no-ops) — the reply must NOT carry a description of a style the terminal cannot hold (no 53 / no 5 in the output, still a valid 1$r form).
+	// 53 (overline) and 5 (blink) are parsed but modeled by nothing in serow (grid has no such flags; sgr.go attrBlink* are documented no-ops) — the reply must NOT carry a description of a style the terminal cannot hold (no 53 / no 5 in the output, still a valid 1$r form).
 	for _, attr := range []string{"53", "5"} {
 		term, _, pty := newSpyTerm(24, 80, 0)
 		feedDCS(t, term, "\x1b["+attr+"m\x1bP$qm\x1b\\")

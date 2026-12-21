@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // ildl_wrap_test.go — IL/DL move rows whole, so the wrap claim above the moved band goes stale the moment its successor is gone: the claim must drop (copy would join lines that were never one line, a reflow would fuse them; xterm keeps the stale flag, VTE/iTerm2/ghostty drop it — ghostty #15309).
@@ -53,5 +53,26 @@ func TestWrapIntactWithoutILDL(t *testing.T) {
 	feed(term, "\r\nX") // plain print on the successor row never touches the claim
 	if !cellAt(term, 0, 1).WrapLine() {
 		t.Fatalf("row0 lost its wrap without any IL/DL")
+	}
+}
+
+// The last moved row also needs its claim dropped: its old successor left the region.
+func TestILRelinquishesWrapOnMovedTail(t *testing.T) {
+	term := newTerm(6, 2, 0)
+	feed(term, "A\r\nB\r\nC\r\nD\r\nE\r\nF")
+	term.grid.CellMut(grid.NewPos(4, 1)).SetWrapLine(true)
+	feed(term, "\x1b[3;1H\x1b[L") // IL 1 at row2: old row4 lands at row5
+	if cellAt(term, 5, 1).WrapLine() {
+		t.Fatalf("moved tail still claims a soft wrap after IL")
+	}
+}
+
+func TestDLRelinquishesWrapOnMovedTail(t *testing.T) {
+	term := newTerm(6, 2, 0)
+	feed(term, "A\r\nB\r\nC\r\nD\r\nE\r\nF")
+	term.grid.CellMut(grid.NewPos(5, 1)).SetWrapLine(true)
+	feed(term, "\x1b[3;1H\x1b[M") // DL 1 at row2: old row5 lands at row4, followed by a blank
+	if cellAt(term, 4, 1).WrapLine() {
+		t.Fatalf("moved tail still claims a soft wrap after DL")
 	}
 }

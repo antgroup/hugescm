@@ -13,6 +13,11 @@ const (
 	ModCtrl
 	ModAlt
 	ModSuper
+	// ModCapsLock, ModNumLock and ModScrollLock mirror dispatch's lock bits; the
+	// win32 input encoder carries them in the record's control-key state.
+	ModCapsLock
+	ModNumLock
+	ModScrollLock
 	ModEmpty Modifiers = 0
 )
 
@@ -126,7 +131,7 @@ const (
 	ProgramKindAuth       = crosswords.ProgramKindAuth
 )
 
-// The two kinds crane's host actually renders (the selection overlay); the full kind list lives in crosswords (stored and queryable, but not drawn by the renderer).
+// The two kinds serow's host actually renders (the selection overlay); the full kind list lives in crosswords (stored and queryable, but not drawn by the renderer).
 const (
 	SpecialHighlightBackground = crosswords.SpecialHighlightBackground // OSC 17
 	SpecialHighlightForeground = crosswords.SpecialHighlightForeground // OSC 19

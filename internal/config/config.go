@@ -11,11 +11,19 @@ import (
 
 // Config is the whole file as the app reads it.
 type Config struct {
-	Terminal   TerminalConfig   `toml:"terminal"`
+	Terminal   TerminalOptions  `toml:"terminal"`
 	Appearance AppearanceConfig `toml:"appearance"`
+	// Window is the startup grid for the terminal form's window.
+	Window WindowConfig `toml:"window"`
 	// Keymap overrides the shipped chords by action id; an empty value
 	// disables the action.
 	Keymap map[string]string `toml:"keymap,omitempty"`
+}
+
+// WindowConfig is the terminal form's startup grid.
+type WindowConfig struct {
+	Cols int `toml:"cols,omitempty"`
+	Rows int `toml:"rows,omitempty"`
 }
 
 // AppearanceConfig holds the user's font families and type sizes.
@@ -37,6 +45,15 @@ type AppearanceConfig struct {
 	// ProcessReadout keeps the process readout (CPU and memory) in the status
 	// bar's far edge. Off hides it; the sampler then idles.
 	ProcessReadout bool `toml:"process_readout"`
+	// Minimap shows the code minimap beside the editor. Off by default.
+	Minimap bool `toml:"minimap"`
+	// FollowSystem lets the window and the default terminal theme follow
+	// the system light/dark appearance; false pins Dark.
+	FollowSystem bool `toml:"follow_system"`
+	// Dark is the pinned appearance while FollowSystem is off.
+	Dark bool `toml:"dark,omitempty"`
+	// Glass shows the window's material behind translucent surfaces.
+	Glass bool `toml:"glass,omitempty"`
 }
 
 // UIPt is the interface type size: the Apple HIG ladder's rungs.
@@ -143,12 +160,16 @@ type ProfileConfig struct {
 	Name  string   `toml:"name"`
 	Shell string   `toml:"shell,omitempty"` // "" = the [terminal] shell / $SHELL
 	Args  []string `toml:"args,omitempty"`  // empty = the shell's default
-	Cwd   string   `toml:"cwd,omitempty"`   // "" = the [terminal] cwd policy
+	CWD   string   `toml:"cwd,omitempty"`   // "" = the [terminal] cwd policy
 	Env   []string `toml:"env,omitempty"`   // KEY=VALUE pairs appended at spawn
+	// Icon names a persona glyph shown while the shell itself is in front;
+	// "" = the shell's own glyph. Color tints its tab tile and head glyph.
+	Icon  string `toml:"icon,omitempty"`
+	Color string `toml:"color,omitempty"`
 }
 
-// TerminalConfig mirrors the [terminal] table.
-type TerminalConfig struct {
+// TerminalOptions mirrors the [terminal] table.
+type TerminalOptions struct {
 	Cursor     string `toml:"cursor"`      // beam | block | underline
 	Blink      bool   `toml:"blink"`       // renderer-paced cursor blink
 	Theme      string `toml:"theme"`       // a themes/*.toml stem
@@ -162,17 +183,213 @@ type TerminalConfig struct {
 	BoldColor string `toml:"bold_color"`
 	// Scrollback is the history-line cap; 0 = unlimited, else the default.
 	Scrollback int `toml:"scrollback"`
+	// RememberSessions restores the --terminal window's tabs and splits
+	// on launch (saved in terminal-session.json beside session.json).
+	RememberSessions bool `toml:"remember_sessions,omitempty"`
 	// LightOpt enables the light-theme contrast pass; nil means on.
 	LightOpt *bool `toml:"light_opt,omitempty"`
 	// Shell is the executable a new shell runs; "" = $SHELL / COMSPEC.
 	Shell string   `toml:"shell"`
 	Args  []string `toml:"args,omitempty"`
-	// Cwd: "" / "repo" = the repository root, "home", "inherit", or a path.
-	Cwd string `toml:"cwd"`
+	// Pipeless selects conosta's in-process Windows console engine over
+	// the default sidecar conhost; ignored on other platforms.
+	Pipeless bool `toml:"pipeless,omitempty"`
+	// CodepointMap overrides the fallback family for terminal codepoint
+	// ranges (Nerd Font symbols and the like), consulted before auto
+	// fallback.
+	CodepointMap []CodepointMapEntry `toml:"codepoint_map,omitempty"`
+	// ClipboardOSC52 gates the OSC 52 / 5522 clipboard channel: "off",
+	// "read", "write" (the default) or "rw".
+	ClipboardOSC52 string `toml:"clipboard_osc52,omitempty"`
+	// ProgramResume enables the OSC 7577 Program Resume Protocol: a per-PTY
+	// token lands in the first process's environment, accepted reports are
+	// recorded, and surviving programs are restored at the next launch.
+	ProgramResume bool `toml:"program_resume,omitempty"`
+	// CWD: "" / "repo" = the repository root, "home", "inherit", or a path.
+	CWD string `toml:"cwd"`
+	// SplitCWD: "" / "inherited" = the split pane's current directory,
+	// "initial" = the shell's starting directory, "repo" = repository root.
+	SplitCWD string `toml:"split_cwd,omitempty"`
 	// DefaultProfile names the profile a new shell uses; "" = the first.
 	// Keep this scalar ahead of Profiles: go-toml emits in field order.
 	DefaultProfile string          `toml:"default_profile,omitempty"`
 	Profiles       []ProfileConfig `toml:"profiles,omitempty"`
+}
+
+// CodepointMapEntry maps a codepoint range to a fallback family.
+type CodepointMapEntry struct {
+	Range  string `toml:"range"`
+	Family string `toml:"family"`
+}
+
+// ParseCodepointRange parses "U+E000" or "U+E000-U+E0FF"; miss fails.
+func ParseCodepointRange(s string) (lo, hi rune, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, 0, false
+	}
+	left, rest, span := strings.Cut(s, "-")
+	lo, ok = ParseCodepoint(left)
+	if !ok {
+		return 0, 0, false
+	}
+	if hi = lo; span {
+		if hi, ok = ParseCodepoint(rest); !ok {
+			return 0, 0, false
+		}
+	}
+	if lo > hi {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+// ParseCodepoint parses one range half: optional U+/u+ prefix, 1-6 digits.
+func ParseCodepoint(s string) (rune, bool) {
+	s = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(s), "U+"), "u+")
+	if s == "" || len(s) > 6 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(s, 16, 32)
+	if err != nil || v > 0x10FFFF {
+		return 0, false
+	}
+	return rune(v), true
+}
+
+// NormalizeCodepointMap drops malformed entries and trims the rest.
+func NormalizeCodepointMap(list []CodepointMapEntry) []CodepointMapEntry {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]CodepointMapEntry, 0, len(list))
+	for _, e := range list {
+		lo, hi, ok := ParseCodepointRange(e.Range)
+		family := strings.TrimSpace(e.Family)
+		if !ok || family == "" {
+			continue
+		}
+		out = append(out, CodepointMapEntry{Range: formatCodepointRange(lo, hi), Family: family})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// formatCodepointRange renders the canonical U+XXXX or U+XXXX-U+YYYY.
+func formatCodepointRange(lo, hi rune) string {
+	if lo == hi {
+		return "U+" + strings.ToUpper(strconv.FormatInt(int64(lo), 16))
+	}
+	return "U+" + strings.ToUpper(strconv.FormatInt(int64(lo), 16)) + "-U+" + strings.ToUpper(strconv.FormatInt(int64(hi), 16))
+}
+
+// OSC 52 clipboard-permission spellings for [TerminalOptions.ClipboardOSC52].
+const (
+	OSC52Off   = "off"
+	OSC52Read  = "read"
+	OSC52Write = "write"
+	OSC52RW    = "rw"
+
+	// DefaultClipboardOSC52 keeps writes open and reads closed.
+	DefaultClipboardOSC52 = OSC52Write
+)
+
+// NormalizeClipboardOSC52 answers the canonical spelling ("" = default write).
+func NormalizeClipboardOSC52(word string) string {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "", "write":
+		return OSC52Write
+	case "read":
+		return OSC52Read
+	case "rw", "readwrite", "read-write", "read_write":
+		return OSC52RW
+	case "off":
+		return OSC52Off
+	}
+	return OSC52Off
+}
+
+// OSC52Access resolves the effective (read, write) clipboard permissions.
+func (c *Config) OSC52Access() (read, write bool) {
+	mode := ""
+	if c != nil {
+		mode = c.Terminal.ClipboardOSC52
+	}
+	return OSC52AccessFor(mode)
+}
+
+// OSC52AccessFor resolves a policy word to its (read, write) permissions;
+// "" reads the shipped default (write only), unknown denies both.
+func OSC52AccessFor(word string) (read, write bool) {
+	mode := DefaultClipboardOSC52
+	if strings.TrimSpace(word) != "" {
+		mode = NormalizeClipboardOSC52(word)
+	}
+	switch mode {
+	case OSC52Read:
+		read = true
+	case OSC52Write:
+		write = true
+	case OSC52RW:
+		read, write = true, true
+	}
+	return read, write
+}
+
+// Startup window grid defaults and bounds.
+const (
+	DefaultWindowCols = 120
+	DefaultWindowRows = 30
+	MinWindowCols     = 20
+	MaxWindowCols     = 400
+	MinWindowRows     = 5
+	MaxWindowRows     = 200
+)
+
+// WindowGrid resolves the effective startup grid: configured values when
+// set (>0), else the 120x30 default.
+func (c *Config) WindowGrid() (cols, rows int) {
+	cols, rows = DefaultWindowCols, DefaultWindowRows
+	if c == nil {
+		return cols, rows
+	}
+	if c.Window.Cols > 0 {
+		cols = ClampWindowCols(c.Window.Cols)
+	}
+	if c.Window.Rows > 0 {
+		rows = ClampWindowRows(c.Window.Rows)
+	}
+	return cols, rows
+}
+
+// ClampWindowCols bounds columns; 0 stays 0 (default).
+func ClampWindowCols(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if n < MinWindowCols {
+		return MinWindowCols
+	}
+	if n > MaxWindowCols {
+		return MaxWindowCols
+	}
+	return n
+}
+
+// ClampWindowRows bounds rows; 0 stays 0 (default).
+func ClampWindowRows(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if n < MinWindowRows {
+		return MinWindowRows
+	}
+	if n > MaxWindowRows {
+		return MaxWindowRows
+	}
+	return n
 }
 
 // the scrollback bounds
@@ -184,18 +401,19 @@ const (
 // Default is the zero-config baseline.
 func Default() Config {
 	return Config{
-		Terminal: TerminalConfig{
-			Cursor:     "beam",
-			Theme:      "default",
-			FontSize:   DefaultFontPt,
-			LineHeight: 1.0,
-			Scrollback: DefaultScrollback,
+		Terminal: TerminalOptions{
+			Cursor:         "beam",
+			Theme:          "default",
+			FontSize:       DefaultFontPt,
+			LineHeight:     1.0,
+			Scrollback:     DefaultScrollback,
+			ClipboardOSC52: OSC52Write,
 		},
-		Appearance: AppearanceConfig{UISize: DefaultUIPt, CodeSize: DefaultCodePt, Zoom: 100, Language: "auto", ProcessReadout: true},
+		Appearance: AppearanceConfig{UISize: DefaultUIPt, CodeSize: DefaultCodePt, Zoom: 100, Language: "auto", ProcessReadout: true, FollowSystem: true},
 	}
 }
 
-// normalize clamps every word to its documented vocabulary.
+// Normalize clamps every word to its documented vocabulary.
 func Normalize(c *Config) {
 	switch c.Terminal.Cursor {
 	case "beam", "block", "underline":
@@ -214,13 +432,20 @@ func Normalize(c *Config) {
 	c.Appearance.Language = NormalizeLanguage(c.Appearance.Language)
 	c.Terminal.BoldColor = NormalizeBoldColor(c.Terminal.BoldColor)
 	c.Terminal.Shell = strings.TrimSpace(c.Terminal.Shell)
-	c.Terminal.Cwd = NormalizeCwdWord(c.Terminal.Cwd)
+	c.Terminal.CWD = NormalizeCWDWord(c.Terminal.CWD)
+	c.Terminal.SplitCWD = NormalizeSplitCWD(c.Terminal.SplitCWD)
 	c.Terminal.DefaultProfile = strings.TrimSpace(c.Terminal.DefaultProfile)
+	c.Terminal.CodepointMap = NormalizeCodepointMap(c.Terminal.CodepointMap)
+	c.Terminal.ClipboardOSC52 = NormalizeClipboardOSC52(c.Terminal.ClipboardOSC52)
+	c.Window.Cols = ClampWindowCols(c.Window.Cols)
+	c.Window.Rows = ClampWindowRows(c.Window.Rows)
 	for i := range c.Terminal.Profiles {
 		p := &c.Terminal.Profiles[i]
 		p.Name = strings.TrimSpace(p.Name)
 		p.Shell = strings.TrimSpace(p.Shell)
-		p.Cwd = strings.TrimSpace(p.Cwd)
+		p.CWD = strings.TrimSpace(p.CWD)
+		p.Icon = strings.TrimSpace(p.Icon)
+		p.Color = NormalizeProfileColor(p.Color)
 		for j := range p.Args {
 			p.Args[j] = strings.TrimSpace(p.Args[j])
 		}
@@ -319,8 +544,28 @@ func IsHexColor(s string) bool {
 	return err == nil
 }
 
-// NormalizeCwdWord lowercases the two enum handles, keeps literals.
-func NormalizeCwdWord(word string) string {
+// NormalizeSplitCWD clamps split_cwd to inherited (""), initial or repo.
+func NormalizeSplitCWD(word string) string {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "initial", "start":
+		return "initial"
+	case "repo", "root", "workspace", "workspaceroot":
+		return "repo"
+	}
+	return ""
+}
+
+// NormalizeProfileColor keeps a #rgb/#rrggbb ink, dropping invalid input.
+func NormalizeProfileColor(word string) string {
+	w := strings.ToLower(strings.TrimSpace(word))
+	if IsHexColor(w) {
+		return w
+	}
+	return ""
+}
+
+// NormalizeCWDWord lowercases the two enum handles, keeps literals.
+func NormalizeCWDWord(word string) string {
 	w := strings.TrimSpace(word)
 	switch strings.ToLower(w) {
 	case "", "repo", "root":

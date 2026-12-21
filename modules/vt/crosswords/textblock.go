@@ -2,7 +2,7 @@ package crosswords
 
 import (
 	"github.com/antgroup/hugescm/modules/displaywidth"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // OSC 66 text-sizing placement (kitty "How it works"); the lead carries the TextBlock extras, followers only marker bits, so walks fail closed.
@@ -10,7 +10,7 @@ import (
 // placeOSC66 lands one parsed text-sizing frame; s=1 w=0 frames ride the plain print path.
 func (t *Crosswords) placeOSC66(f osc66Frame) {
 	if f.Scale == 1 && f.Width == 0 {
-		t.PrintCodepoints([]rune(f.Text))
+		t.PrintSlice([]rune(f.Text))
 		return
 	}
 	if f.Width > 0 {
@@ -64,20 +64,14 @@ func (t *Crosswords) placeTextBlock(tb grid.TextBlock, w, h int) {
 	}
 	bg := t.templateBG()
 	blank := t.blankWithBg(bg)
-	// crane parks at the last column with shouldWrap where kitty parks at x == columns; both mean "start on the next row", so burn the parked wrap first.
+	// serow parks at the last column with shouldWrap where kitty parks at x == columns; both mean "start on the next row", so burn the parked wrap first.
 	if t.grid.CursorShouldWrap() && t.mode.Has(ModeLineWrap) {
 		t.wrapline()
 	}
 	// kitty screen.c:1756 move_cursor_past_multicell runs first: rule ④ hops past continuation cells, DECAWM-independent within a row, wrapping at the row tail.
 	t.gateBlocksForPrint(w)
 	// kitty screen.c:1779-1797 vertical fit: scroll free lines, lift the cursor onto the block's top row; the lift may land on body rows the footprint clears.
-	if row := int(t.grid.CursorPos().Row); row+h > regionBottom {
-		if row < regionBottom {
-			// kitty screen_scroll is a full-width region move and knows no DECSLRM slice, so a block's freed-row scroll spans whole-row geometry.
-			t.scrollUpRelative(t.scrollStart, row+h-regionBottom, true)
-		}
-		t.grid.SetCursorPos(grid.NewPos(grid.Line(int32(regionBottom-h)), t.grid.CursorPos().Col))
-	}
+	t.liftBlockToFit(h, regionBottom)
 	pos := t.grid.CursorPos()
 	col, row := int(pos.Col), int(pos.Row)
 	// kitty's draw path knows no left/right margins, so the fit gate stays full-width and the write defers to this terminal's print limit (slice edge = row edge).
@@ -90,12 +84,7 @@ func (t *Crosswords) placeTextBlock(tb grid.TextBlock, w, h int) {
 			t.wrapline()
 			// Re-secure both axes: the wrapped head may sit on body cells (kitty's skip loop re-checks after each continue_to_next_line), and the wrap can scroll.
 			t.gateBlocksForPrint(w)
-			if row := int(t.grid.CursorPos().Row); row+h > regionBottom {
-				if row < regionBottom {
-					t.scrollUpRelative(t.scrollStart, row+h-regionBottom, true)
-				}
-				t.grid.SetCursorPos(grid.NewPos(grid.Line(int32(regionBottom-h)), t.grid.CursorPos().Col))
-			}
+			t.liftBlockToFit(h, regionBottom)
 			pos = t.grid.CursorPos()
 			col, row = int(pos.Col), int(pos.Row)
 			if col < int(t.marginRightEx) {
@@ -121,7 +110,7 @@ func (t *Crosswords) placeTextBlock(tb grid.TextBlock, w, h int) {
 	t.eraseBlocksUnderFootprint(grid.NewPos(grid.Line(int32(row)), grid.Column(col)), w, h, blank)
 	// Wide pairs at the footprint edges repair per touched row, mirroring the bulk print.
 	for r := row; r < row+h; r++ {
-		t.printCpBulkSeams(t.grid.Row(grid.Line(int32(r))), grid.Line(int32(r)), col, col+w)
+		t.printSliceSeams(t.grid.Row(grid.Line(int32(r))), grid.Line(int32(r)), col, col+w)
 	}
 	if !t.writeTextBlock(tb, grid.NewPos(grid.Line(int32(row)), grid.Column(col)), w, h) {
 		return // extras table full: the block is abandoned whole, the cursor holds
@@ -355,4 +344,16 @@ func textBlockLeadLeft(g *grid.Grid, l grid.Line, col int) (grid.Pos, bool) {
 		return grid.Pos{}, false
 	}
 	return grid.Pos{}, false
+}
+
+// liftBlockToFit scrolls and lifts the cursor to the block's top row when h overflows the region.
+func (t *Crosswords) liftBlockToFit(h, regionBottom int) {
+	row := int(t.grid.CursorPos().Row)
+	if row+h <= regionBottom {
+		return
+	}
+	if row < regionBottom {
+		t.scrollUpRelative(t.scrollStart, row+h-regionBottom, true)
+	}
+	t.grid.SetCursorPos(grid.NewPos(grid.Line(int32(regionBottom-h)), t.grid.CursorPos().Col))
 }

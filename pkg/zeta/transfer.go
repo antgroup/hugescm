@@ -21,8 +21,8 @@ import (
 	"golang.org/x/term"
 )
 
-// termWidth function returns the visible width of the current terminal
-// and can be redefined for testing
+// termWidth returns the visible width of the current terminal.
+// It can be replaced in tests.
 var termWidth = func() (width int, err error) {
 	width, _, err = term.GetSize(int(os.Stderr.Fd()))
 	if err == nil {

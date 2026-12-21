@@ -139,7 +139,7 @@ func TestKittyChunkedPoolEvictsOldestTransmission(t *testing.T) {
 		t.Fatal("first chunk of 8 ok=false")
 	}
 	// …then a fake pool filler charged AFTER it: new enough to be younger than transmission 8 on the LRU, big enough that the next stash tips the cap.
-	term.gfxLedger.charge(kittyStashKey(0xFFFFFF00), kittyStoreCapBytes-len(px))
+	term.gfxLedger.charge(kittyStashKey(0xFFFFFF00), kittyStoreCapBytes-(len(px)+kittyChunkEntryBytes))
 	if got := term.gfxLedgerTotal(); got != kittyStoreCapBytes {
 		t.Fatalf("setup: pool=%d, want %d", got, kittyStoreCapBytes)
 	}
@@ -164,6 +164,20 @@ func TestKittyChunkedPoolEvictsOldestTransmission(t *testing.T) {
 	}
 	if _, ok := term.kittyChunked[8]; !ok {
 		t.Fatal("the orphaned continuation never re-stashed")
+	}
+}
+
+// A flood of zero-byte chunked transmissions must stay bounded and accounted.
+func TestKittyChunkedZeroByteStashesBounded(t *testing.T) {
+	term := New(4, 8, 0, CursorShapeBlock)
+	for i := 1; i <= kittyChunkedMaxEntries+80; i++ {
+		sendKittyAPC(term, "a=t,m=1,i="+u32(uint32(i)))
+	}
+	if got := len(term.kittyChunked); got > kittyChunkedMaxEntries {
+		t.Fatalf("stash entries=%d want <= %d", got, kittyChunkedMaxEntries)
+	}
+	if got, want := term.gfxLedgerTotal(), len(term.kittyChunked)*kittyChunkEntryBytes; got != want {
+		t.Fatalf("ledger=%d want %d (entries=%d)", got, want, len(term.kittyChunked))
 	}
 }
 
@@ -269,9 +283,9 @@ func TestKittyChunkedStaleEvictionKillsReplaced(t *testing.T) {
 
 // TestKittyChunkedOversizeAbandonKillsReplaced: the oversize drop is a transmission failure, and a failed transmission still takes the replaced image down with it (450+225 decoded bytes -> 675 > the 512 test cap, past the first-chunk gate).
 func TestKittyChunkedOversizeAbandonKillsReplaced(t *testing.T) {
-	restore := kittyMaxGraphicBytes
+	old := kittyMaxGraphicBytes
 	kittyMaxGraphicBytes = 512
-	defer func() { kittyMaxGraphicBytes = restore }()
+	t.Cleanup(func() { kittyMaxGraphicBytes = old })
 
 	term := New(4, 8, 10, CursorShapeBlock)
 	ctrl, px := makeKittyRGBA(9, 2, 2)
@@ -292,9 +306,9 @@ func TestKittyChunkedOversizeAbandonKillsReplaced(t *testing.T) {
 
 // TestKittyChunkedFirstChunkOversizeKillsReplaced: a first chunk blown past the cap is a transmission that never started — an explicit i= reuse still deletes the replaced image.
 func TestKittyChunkedFirstChunkOversizeKillsReplaced(t *testing.T) {
-	restore := kittyMaxGraphicBytes
+	old := kittyMaxGraphicBytes
 	kittyMaxGraphicBytes = 512
-	defer func() { kittyMaxGraphicBytes = restore }()
+	t.Cleanup(func() { kittyMaxGraphicBytes = old })
 
 	term := New(4, 8, 10, CursorShapeBlock)
 	ctrl, px := makeKittyRGBA(9, 2, 2)
@@ -334,5 +348,55 @@ func TestKittyChunkedFileMediaAbandonsDirectLoad(t *testing.T) {
 	}
 	if len(gd.Pixels) != len(filePx) || !bytes.Equal(gd.Pixels, filePx) {
 		t.Fatalf("stored pixels len=%d, want the 16-byte file body (not the stitched direct bytes)", len(gd.Pixels))
+	}
+}
+
+// Ghostty 1.1: a chunked transmission crossing the graphics storage limit dies as the chunk arrives (mid-flight, first chunk, or the final stitch) with an ENOMEM reply instead of accepting silently — the stash is abandoned and the client sees the failure.
+func TestKittyChunkedOverLimitENOMEMReply(t *testing.T) {
+	b64 := base64.StdEncoding.EncodeToString
+	old := kittyMaxGraphicBytes
+	kittyMaxGraphicBytes = 512
+	t.Cleanup(func() { kittyMaxGraphicBytes = old })
+	big := b64(make([]byte, 480))
+
+	// Mid-flight: the second chunk tips the stored 400B over 512.
+	term := New(4, 8, 0, CursorShapeBlock)
+	if _, ok := term.parseKittyAPC(kittyChunkAPC("a=t,f=24,s=1,v=1,i=1,m=1", big)); !ok {
+		t.Fatal("first chunk ok=false")
+	}
+	resp, ok := term.parseKittyAPC(kittyChunkAPC("m=1,i=1", big))
+	if !ok || !strings.Contains(resp.response, "ENOMEM: chunked transmission exceeds the graphics storage limit") {
+		t.Fatalf("mid-flight crossing reply=%q ok=%v, want the ENOMEM reply", resp.response, ok)
+	}
+	if _, ok := term.kittyChunked[1]; ok {
+		t.Fatal("the oversize transmission survived the ENOMEM drop")
+	}
+
+	// The final stitch crossing drops and replies the same way.
+	term = New(4, 8, 0, CursorShapeBlock)
+	if _, ok := term.parseKittyAPC(kittyChunkAPC("a=t,f=24,s=1,v=1,i=2,m=1", big)); !ok {
+		t.Fatal("first chunk ok=false")
+	}
+	resp, ok = term.parseKittyAPC(kittyChunkAPC("m=0,i=2", big))
+	if !ok || !strings.Contains(resp.response, "ENOMEM") {
+		t.Fatalf("final-stitch crossing reply=%q, want ENOMEM", resp.response)
+	}
+	if _, ok := term.kittyChunked[2]; ok {
+		t.Fatal("the oversize stitch survived the drop")
+	}
+
+	// A first chunk alone past the cap never starts: the same ENOMEM and no stash.
+	term = New(4, 8, 0, CursorShapeBlock)
+	resp, ok = term.parseKittyAPC(kittyChunkAPC("a=t,f=24,s=1,v=1,i=3,m=1", b64(make([]byte, 600))))
+	if !ok || !strings.Contains(resp.response, "ENOMEM") {
+		t.Fatalf("first-chunk oversize reply=%q, want ENOMEM", resp.response)
+	}
+	if _, ok := term.kittyChunked[3]; ok {
+		t.Fatal("the oversize first chunk stashed anyway")
+	}
+	// Under the cap still stitches silently (a=b bytes stay under 512).
+	term = New(4, 8, 0, CursorShapeBlock)
+	if resp, ok := term.parseKittyAPC(kittyChunkAPC("a=t,f=24,s=1,v=1,i=4,m=1", big)); !ok || resp.response != "" {
+		t.Fatalf("under-cap chunk answered %q, want silence", resp.response)
 	}
 }

@@ -5,7 +5,7 @@ package vt
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 func block66(meta, payload string) string {

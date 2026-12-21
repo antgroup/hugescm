@@ -10,9 +10,9 @@ import (
 
 // TestApcRawAccumulatorHardCap shrinks the MAX_SIZE var to byte scale (same var-shrink trick as the media cap boundary test) so the cap boundary is reachable without a half-gigabyte fixture.
 func TestApcRawAccumulatorHardCap(t *testing.T) {
-	restore := kittyMaxGraphicBytes
+	old := kittyMaxGraphicBytes
 	kittyMaxGraphicBytes = 512
-	defer func() { kittyMaxGraphicBytes = restore }()
+	t.Cleanup(func() { kittyMaxGraphicBytes = old })
 
 	term := newTerm(4, 20, 0)
 	spy := &spyDelegate{}

@@ -277,7 +277,7 @@ func New(ctx context.Context, opts *NewOptions) (*Repository, error) {
 		_ = os.RemoveAll(destination)
 	}()
 
-	ta, err := client.NewTransport(ctx, endpoint, transport.DOWNLOAD, opts.Verbose)
+	ta, err := TransportFactory(ctx, endpoint, transport.DOWNLOAD, opts.Verbose)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connect remote: %v\n", err)
 		return nil, err
@@ -787,6 +787,11 @@ func (r *Repository) cleanedRemote() string {
 	return u.String()
 }
 
+// TransportFactory builds the transport for one remote endpoint. It is
+// a package variable so tests (and embedders with a custom carrier) can
+// substitute the HTTP/SSH factory; production leaves the default.
+var TransportFactory = client.NewTransport
+
 func (r *Repository) newTransport(ctx context.Context, operation transport.Operation) (transport.Transport, error) {
 	credStorage, credEncryptionKey, credStoragePath := parseCredentialConfig(r.Config, r.values)
 	endpoint, err := transport.NewEndpoint(r.Core.Remote, &transport.Options{
@@ -801,7 +806,7 @@ func (r *Repository) newTransport(ctx context.Context, operation transport.Opera
 		fmt.Fprintf(os.Stderr, "bad remote: %v\n", err)
 		return nil, err
 	}
-	t, err := client.NewTransport(ctx, endpoint, operation, r.verbose)
+	t, err := TransportFactory(ctx, endpoint, operation, r.verbose)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connect remote: %v\n", err)
 		return nil, err

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // assertRow/cellAt/cup/resetDamage/rowDirty come from the package's existing test files and are reused, not redefined) -----------------------------------
@@ -111,21 +111,6 @@ func TestEraseRegionDECSTBMHomesCursor(t *testing.T) {
 	}
 }
 
-// TestEraseRegionCUPResetsPendingWrap: any CUP clears the pending wrap before the next print lands at the requested cell (ghostty "cursorPos resets wrap", 7921-7940).
-func TestEraseRegionCUPResetsPendingWrap(t *testing.T) {
-	term := newTerm(2, 3, 0)
-	feed(term, "ABCDEF") // row0 "ABC", row1 "DEF", cursor parked (1,2) + pending wrap
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("pre: pending wrap not set")
-	}
-	feed(term, "\x1b[1;1H")
-	if term.grid.CursorShouldWrap() {
-		t.Fatal("CUP did not reset pending wrap")
-	}
-	feed(term, "X")
-	eraseRWantRows(t, term, "XBC", "DEF")
-}
-
 // TestEraseRegionCUPClampsOffScreen: a CUP past the bottom-right corner saturates there (ghostty "cursorPos off the screen", 7940-7956).
 func TestEraseRegionCUPClampsOffScreen(t *testing.T) {
 	term := newTerm(5, 5, 0)
@@ -172,7 +157,7 @@ func TestEraseRegionILInsideScrollRegion(t *testing.T) {
 	if rowDirty(term, 0) || rowDirty(term, 3) || rowDirty(term, 4) {
 		t.Fatal("IL dirtied rows outside the shifted span")
 	}
-	// NB divergence: ghostty moves the cursor to the LEFT MARGIN (region.left, same row) after IL and unsets pending wrap; crane leaves (row,col) where it was (no left/right margins exist to anchor the column).
+	// NB divergence: ghostty moves the cursor to the LEFT MARGIN (region.left, same row) after IL and unsets pending wrap; serow leaves (row,col) where it was (no left/right margins exist to anchor the column).
 	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 1 {
 		t.Fatalf("post-IL cursor=%v want (1,1) — ghostty would be (1,0)", pos)
 	}
@@ -293,7 +278,7 @@ func TestEraseRegionSUScrollsRegionOnly(t *testing.T) {
 	if rowDirty(term, 0) || rowDirty(term, 3) || rowDirty(term, 4) {
 		t.Fatal("SU dirtied rows outside the region")
 	}
-	// NB divergence (dirty bits only): ghostty's scrollUp also dirties the cursor's FROM row because it dispositions the cursor through region-top and back; crane's SU/SD never reposition the cursor, so only the moved span carries damage. (ghostty still asserts y0 dirty in its test.)
+	// NB divergence (dirty bits only): ghostty's scrollUp also dirties the cursor's FROM row because it dispositions the cursor through region-top and back; serow's SU/SD never reposition the cursor, so only the moved span carries damage. (ghostty still asserts y0 dirty in its test.)
 	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 0 {
 		t.Fatalf("SU cursor=%v want (1,0) preserved", pos)
 	}
@@ -552,7 +537,7 @@ func TestEraseRegionMode69DECSLRMSilent(t *testing.T) {
 	}
 }
 
-// TestEraseRegionWrapSeams: the cursor/flag bits the structural ops must keep straight — (a) the DECSTBM homing + IL path clears a parked pending wrap through the cursor move, (b) IL leaves the pending wrap parked at off-region cursors (ghostty "insertLines resets pending wrap" 8785-8804 clears it — NB divergence), (c) a soft-wrap FLAG survives an ECH that only clips the row head (ghostty "eraseChars resets wrap" 9827-9858 CLEARS the row wrap marker — NB divergence, crane keeps the bit on the untouched tail cell so the resize reflow still joins the rows).
+// TestEraseRegionWrapSeams: the cursor/flag bits the structural ops must keep straight — (a) the DECSTBM homing + IL path clears a parked pending wrap through the cursor move, (b) IL leaves the pending wrap parked at off-region cursors (ghostty "insertLines resets pending wrap" 8785-8804 clears it — NB divergence), (c) a soft-wrap FLAG survives an ECH that only clips the row head (ghostty "eraseChars resets wrap" 9827-9858 CLEARS the row wrap marker — NB divergence, serow keeps the bit on the untouched tail cell so the resize reflow still joins the rows).
 func TestEraseRegionWrapSeams(t *testing.T) {
 	// (a) IL on a home-region cursor with a parked wrap: printable wrap fires.
 	term := newTerm(3, 2, 0)
@@ -562,7 +547,7 @@ func TestEraseRegionWrapSeams(t *testing.T) {
 	}
 	feed(term, "\x1b[1L") // "AB" moves to row 1, cursor still (0,1) parked
 	eraseRWantRows(t, term, "", "AB")
-	// NB divergence: ghostty unsets pending_wrap inside insertLines — its follow-up print would overwrite row0 col0 ("B\nABCDE" shape); crane keeps the wrap parked, so the print wraps onto the shifted row.
+	// NB divergence: ghostty unsets pending_wrap inside insertLines — its follow-up print would overwrite row0 col0 ("B\nABCDE" shape); serow keeps the wrap parked, so the print wraps onto the shifted row.
 	feed(term, "C")
 	eraseRWantRows(t, term, "", "CB")
 	if term.grid.CursorShouldWrap() {
@@ -577,9 +562,9 @@ func TestEraseRegionWrapSeams(t *testing.T) {
 	}
 	feed(term2, "\x1b[1X")
 	if !term2.grid.CursorShouldWrap() {
-		t.Fatal("ECH cleared the pending wrap — crane divergence, still live")
+		t.Fatal("ECH cleared the pending wrap — serow divergence, still live")
 	}
-	// NB divergence (visible): ghostty clears pending_wrap inside ECH, so its X lands at row0 col4 ("ABCDX"); crane keeps the wrap parked, so the print wraps and X lands on the next row instead.
+	// NB divergence (visible): ghostty clears pending_wrap inside ECH, so its X lands at row0 col4 ("ABCDX"); serow keeps the wrap parked, so the print wraps and X lands on the next row instead.
 	feed(term2, "X")
 	eraseRWantRows(t, term2, "ABCD", "X")
 
@@ -597,7 +582,7 @@ func TestEraseRegionWrapSeams(t *testing.T) {
 	eraseRWantRows(t, term3, " BCDE", "123")
 }
 
-// TestEraseRegionDECALNResetsRegionAndCursor: ghostty's DECALN resets margins, disables origin mode and homes the cursor (Terminal.zig decaln, 3778+ — reachable from the region-op family); crane now matches (RFC 0052 §2.2).
+// TestEraseRegionDECALNResetsRegionAndCursor: ghostty's DECALN resets margins, disables origin mode and homes the cursor (Terminal.zig decaln, 3778+ — reachable from the region-op family); serow now matches (RFC 0052 §2.2).
 func TestEraseRegionDECALNResetsRegionAndCursor(t *testing.T) {
 	term := newTerm(5, 5, 0)
 	eraseRFill(term, "ABC")

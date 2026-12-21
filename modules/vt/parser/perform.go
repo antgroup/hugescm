@@ -3,7 +3,7 @@ package parser
 
 import "unicode/utf8"
 
-// Perform is the dispatch surface driven by [Parser.Advance]: the state machine calls exactly these methods and never assigns meaning — that is the implementer's job. Implement only the subset you care about and inherit the rest from [PerformDefaults]; the bulk/single-byte pairs (PrintStr/Print, PrintCodepoints/Print, PutSlice/Put, SosPutSlice/SosPut, PmPutSlice/PmPut, ApcPutSlice/ApcPut) default to looping the single-byte hook via [PerformDefaults.Self].
+// Perform is the dispatch surface driven by [Parser.Advance]: the state machine calls exactly these methods and never assigns meaning — that is the implementer's job. Implement only the subset you care about and inherit the rest from [PerformDefaults]; the bulk/single-byte pairs (PrintStr/Print, PrintSlice/Print, PutSlice/Put, SosPutSlice/SosPut, PmPutSlice/PmPut, ApcPutSlice/ApcPut) default to looping the single-byte hook via [PerformDefaults.Self].
 type Perform interface {
 	// Print draws one character and updates state.
 	Print(c rune)
@@ -11,8 +11,8 @@ type Perform interface {
 	// PrintStr draws a contiguous run of characters in one batch; specialize to skip per-char dispatch + width lookup for known-printable/narrow runs.
 	PrintStr(s string)
 
-	// PrintCodepoints draws a contiguous run of pre-decoded Unicode codepoints in one batch.
-	PrintCodepoints(cps []rune)
+	// PrintSlice draws a contiguous run of pre-decoded Unicode codepoints in one batch.
+	PrintSlice(cps []rune)
 
 	// Execute runs a C0 or C1 control function.
 	Execute(b byte)
@@ -73,7 +73,7 @@ func (d PerformDefaults) PrintStr(s string) {
 	}
 }
 
-func (d PerformDefaults) PrintCodepoints(cps []rune) {
+func (d PerformDefaults) PrintSlice(cps []rune) {
 	for _, cp := range cps {
 		if !utf8.ValidRune(cp) {
 			cp = replacementRune
@@ -135,9 +135,9 @@ func (d PerformDefaults) ApcAbort() {}
 // replacementRune is U+FFFD, the Unicode replacement character emitted for each invalid UTF-8 maximal subpart during ground-state decode (W3C "Substitution of Maximal Subparts").
 const replacementRune = '�'
 
-// bulkPrintStr is the optional bulk seam a [Perform] implementer may expose (defined consumer-side; parser is the dispatcher): PrintStrASCII takes a run the ground scan already verified printable-ASCII (every byte 0x20..=0x7E), letting the implementer skip the per-byte validation its exported PrintStr must keep for third-party callers. Same copy-at-receive contract as PrintStr. The assertion is resolved once per advanceGround call, not per run — a per-run assertE2I2 was measurable end to end.
-type bulkPrintStr interface {
-	PrintStrASCII(s string)
+// bulkPrintSlice is the optional bulk seam a [Perform] implementer may expose (defined consumer-side; parser is the dispatcher): PrintSliceASCII takes a run the ground scan already verified printable-ASCII (every byte 0x20..=0x7E), letting the implementer skip the per-byte validation its exported PrintStr must keep for third-party callers. Same copy-at-receive contract as PrintStr. The assertion is resolved once per advanceGround call, not per run — a per-run assertE2I2 was measurable end to end.
+type bulkPrintSlice interface {
+	PrintSliceASCII(s string)
 }
 
 // crlfExec is the optional fused seam for a CR LF pair in one ground chunk: the implementer runs both controls as one unit. Resolved once per advanceGround call.

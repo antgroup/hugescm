@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/antgroup/hugescm/modules/merkletrie/noder"
 	"github.com/antgroup/hugescm/modules/plumbing"
@@ -74,6 +75,11 @@ func (w *Worktree) readStashRev(stashRev string) (*reflog.Entry, error) {
 
 type StashPushOptions struct {
 	U bool
+	// Message overrides the generated "WIP on ..." stash message.
+	Message string
+	// StagedOnly stashes only the index changes and restores those paths
+	// to HEAD, leaving unstaged and untracked worktree changes alone.
+	StagedOnly bool
 }
 
 func (w *Worktree) restoreIndex(ctx context.Context, treeOID plumbing.Hash) error {
@@ -165,10 +171,51 @@ func (w *Worktree) StashPush(ctx context.Context, opts *StashPushOptions) error 
 	committer := w.NewCommitter()
 	messageIndex := fmt.Sprintf("index on %s: %s %s\n", current.Name().Short(), shortHash(cc.Hash), cc.Subject())
 	messageWorktree := fmt.Sprintf("WIP on %s: %s %s\n", current.Name().Short(), shortHash(cc.Hash), cc.Subject())
+	if opts.Message != "" {
+		messageWorktree = fmt.Sprintf("On %s: %s\n", current.Name().Short(), opts.Message)
+		messageIndex = fmt.Sprintf("index on %s: %s\n", current.Name().Short(), opts.Message)
+	}
+	if opts.StagedOnly {
+		stagedPaths, addedPaths, err := stagedOnlySelection(status)
+		if err != nil {
+			return err
+		}
+		result, err := w.stashStoreStaged(ctx, cc, committer, messageIndex, messageWorktree)
+		if err != nil {
+			return err
+		}
+		if err := w.publishStash(ctx, result, committer, messageWorktree); err != nil {
+			return err
+		}
+		if err := w.Restore(ctx, &RestoreOptions{Source: "HEAD", Staged: true, Worktree: true, Paths: stagedPaths}); err != nil {
+			die_error("restore staged paths: %v", err)
+			return err
+		}
+		for _, path := range addedPaths {
+			if err := rmFileAndDirsIfEmpty(w.fs, path); err != nil {
+				return err
+			}
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "Saved working directory and index state %s", messageWorktree)
+		return nil
+	}
 	result, err := w.stashStore(ctx, cc, committer, opts.U, messageIndex, messageWorktree)
 	if err != nil {
 		return err
 	}
+	if err := w.publishStash(ctx, result, committer, messageWorktree); err != nil {
+		return err
+	}
+	if err := w.Reset(ctx, &ResetOptions{Commit: cc.Hash, Mode: MergeReset, Quiet: w.quiet}); err != nil {
+		die_error("reset worktree error: %v", err)
+		return err
+	}
+	_, _ = fmt.Fprintf(os.Stdout, "Saved working directory and index state %s", messageWorktree)
+	return nil
+}
+
+// publishStash moves refs/stash onto a freshly stored stash commit.
+func (w *Worktree) publishStash(ctx context.Context, result *stashStoreResult, committer *object.Signature, message string) error {
 	var oldRev plumbing.Hash
 	old, err := w.Reference(StashName)
 	if err != nil && !errors.Is(err, plumbing.ErrReferenceNotFound) {
@@ -178,16 +225,73 @@ func (w *Worktree) StashPush(ctx context.Context, opts *StashPushOptions) error 
 	if old != nil {
 		oldRev = old.Hash()
 	}
-	if err := w.DoUpdate(ctx, StashName, oldRev, result.stashWorktree, committer, messageWorktree); err != nil {
+	if err := w.DoUpdate(ctx, StashName, oldRev, result.stashWorktree, committer, message); err != nil {
 		die("update-ref refs/stash: %v", err)
 		return err
 	}
-	if err := w.Reset(ctx, &ResetOptions{Commit: cc.Hash, Mode: MergeReset, Quiet: w.quiet}); err != nil {
-		die_error("reset worktree error: %v", err)
-		return err
-	}
-	_, _ = fmt.Fprintf(os.Stdout, "Saved working directory and index state %s", messageWorktree)
 	return nil
+}
+
+// stagedOnlySelection picks the staged paths a --staged stash takes and
+// the added/renamed paths whose worktree copies must leave with them. A
+// path whose worktree differs from its staged copy is refused, matching
+// git's "Cannot remove worktree changes".
+func stagedOnlySelection(status Status) (stagedPaths, addedPaths []string, err error) {
+	for path, fs := range status {
+		if fs.Staging == Unmodified || fs.Staging == Untracked {
+			continue
+		}
+		if fs.Worktree != Unmodified {
+			return nil, nil, fmt.Errorf("cannot stash only staged changes: %s has unstaged changes too", path)
+		}
+		stagedPaths = append(stagedPaths, path)
+		if fs.Extra != "" {
+			stagedPaths = append(stagedPaths, fs.Extra)
+		}
+		if fs.Staging == Added || fs.Staging == Renamed {
+			addedPaths = append(addedPaths, path)
+		}
+	}
+	if len(stagedPaths) == 0 {
+		return nil, nil, errors.New("nothing staged to stash")
+	}
+	sort.Strings(stagedPaths)
+	sort.Strings(addedPaths)
+	return stagedPaths, addedPaths, nil
+}
+
+// stashStoreStaged stores a stash holding only the index tree: both
+// stash commits carry the index tree so applying it restores the staged
+// state without touching the unstaged worktree delta.
+func (w *Worktree) stashStoreStaged(ctx context.Context, base *object.Commit, committer *object.Signature, messageIndex, messageWorktree string) (*stashStoreResult, error) {
+	stashIndexTree, err := w.writeIndexAsTree(ctx, base.Tree, false)
+	if err != nil {
+		die_error("write index as tree: %v", err)
+		return nil, err
+	}
+	stash0, err := w.commitTree(ctx, &CommitTreeOptions{
+		Tree:      stashIndexTree,
+		Author:    *committer,
+		Committer: *committer,
+		Parents:   []plumbing.Hash{base.Hash},
+		Message:   messageIndex,
+	})
+	if err != nil {
+		die("create index commit: %v", err)
+		return nil, err
+	}
+	newRev, err := w.commitTree(ctx, &CommitTreeOptions{
+		Tree:      stashIndexTree,
+		Author:    *committer,
+		Committer: *committer,
+		Parents:   []plumbing.Hash{base.Hash, stash0},
+		Message:   messageWorktree,
+	})
+	if err != nil {
+		die("create worktree commit: %v", err)
+		return nil, err
+	}
+	return &stashStoreResult{stashIndexTree: stashIndexTree, stashWorktreeTree: stashIndexTree, stashIndex: stash0, stashWorktree: newRev}, nil
 }
 
 type StashListOptions struct {

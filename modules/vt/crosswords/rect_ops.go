@@ -2,7 +2,7 @@
 package crosswords
 
 import (
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // rectRegion resolves a `$`-rect request: params default to the screen edges (0 or absent = edge), DECOM folds in the region origin, and the final clamp is absolute — 0-based inclusive bounds, false when the request is invalid (top>bottom / left>right).

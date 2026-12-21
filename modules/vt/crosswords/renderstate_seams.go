@@ -16,11 +16,25 @@ func (t *Crosswords) SetCursorShape(shape CursorShape) {
 // MarkFullyDamaged forces the next RenderState.Update to treat every visible row as dirty (a full viewport repaint); used by the Surface selection entry points and any host action that changes screen geometry without writing through the grid.
 func (t *Crosswords) MarkFullyDamaged() { t.fullDamage = true }
 
-// ConsumeFullDamage reads and clears the full-damage coalescer under the Surface lock: true → mark every visible row dirty and clear, false → Update falls back to the per-row Dirty bits.
-func (t *Crosswords) ConsumeFullDamage() bool {
-	v := t.fullDamage
+// ConsumeDamage reads and clears the full-damage coalescer plus a scroll shift that explains it:
+// full marks every visible row dirty, and scrollShift (positive = content moved up) lets the
+// snapshot rotate rows instead of re-copying them.
+func (t *Crosswords) ConsumeDamage() (full bool, scrollShift int, scroll bool) {
+	full = t.fullDamage
+	if t.scrollValid {
+		scrollShift, scroll = t.scrollShift, true
+	}
 	t.fullDamage = false
-	return v
+	t.scrollShift = 0
+	t.scrollValid = false
+	t.damageDirty = false
+	return full, scrollShift, scroll
+}
+
+// ConsumeFullDamage keeps the boolean-only seam used by tests.
+func (t *Crosswords) ConsumeFullDamage() bool {
+	full, _, _ := t.ConsumeDamage()
+	return full
 }
 
 // PaletteSlots returns the per-grid color override table width (indexed by NamedColor value or a 0..255 indexed slot); a RenderState snapshots exactly this many entries when an OSC color change dirties the palette.

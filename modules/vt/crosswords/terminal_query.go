@@ -25,9 +25,9 @@ func (t *Crosswords) identifyTerminal(intermediate byte) {
 	}
 }
 
-// reportVersion answers XTVERSION (CSI >q): "\x1bP>|crane {version}\x1b\\".
+// reportVersion answers XTVERSION (CSI >q): "\x1bP>|serow {version}\x1b\\".
 func (t *Crosswords) reportVersion() {
-	t.writePTY([]byte("\x1bP>|crane " + CrosswordsVersion + "\x1b\\"))
+	t.writePTY([]byte("\x1bP>|serow " + CrosswordsVersion + "\x1b\\"))
 }
 
 // deviceStatus answers DSR (CSI n): 5 → "\x1b[0n" (OK), 6 → the cursor position "\x1b[{row+1};{col+1}R".
@@ -36,19 +36,24 @@ func (t *Crosswords) deviceStatus(arg int) {
 	case 5:
 		t.writePTY([]byte("\x1b[0n"))
 	case 6:
-		// Ghostty reports region-relative under origin mode (saturating at the region edge).
-		pos := t.grid.CursorPos()
-		row, col := int(pos.Row)+1, int(pos.Col)+1
-		if t.mode.Has(ModeOrigin) {
-			if row -= int(t.scrollStart); row < 1 {
-				row = 1
-			}
-			if col -= int(t.marginLeft); col < 1 {
-				col = 1
-			}
-		}
+		row, col := t.cursorReport()
 		t.writeTTYf("\x1b[%d;%dR", row, col)
 	}
+}
+
+// cursorReport returns the 1-based cursor row/col, region-relative under origin mode.
+func (t *Crosswords) cursorReport() (int, int) {
+	pos := t.grid.CursorPos()
+	row, col := int(pos.Row)+1, int(pos.Col)+1
+	if t.mode.Has(ModeOrigin) {
+		if row -= int(t.scrollStart); row < 1 {
+			row = 1
+		}
+		if col -= int(t.marginLeft); col < 1 {
+			col = 1
+		}
+	}
+	return row, col
 }
 
 // versionNumber folds a "major.minor.patch[-pre]" semver into a comparable base-100 int ("1.2.3" → 10203), ignoring the pre-release suffix.

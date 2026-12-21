@@ -1,4 +1,4 @@
-//go:build crane_simd && goexperiment.simd
+//go:build serow_simd && goexperiment.simd
 
 package parser
 

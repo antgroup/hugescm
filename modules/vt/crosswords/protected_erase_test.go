@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Protected-attribute family (DECSCA / SPA / EPA + protected erase) fed byte-for-byte through the parser. Semantics: no SGR form arms protection — only DECSCA (`CSI Ps " q`, 1 = the DEC class), SPA (ESC V, iso) and EPA (ESC W); ECH honors it only under the remembered ISO class, ED/EL additionally under the `?` selective request; DECSED/DECSEL skip guarded cells regardless; the pen guard survives DECSC/DECRC and SGR 0 (it is a cursor mark, not a style attribute); RIS alone returns the class to off.
@@ -213,12 +213,12 @@ func TestProtectedEraseDisplayAboveIsoRespected(t *testing.T) {
 	eraseRWantRows(t, term, "ABC", "DEF", "GHI")
 }
 
-// TestProtectedEraseDisplayAboveDecsel — ghostty "eraseDisplay protected above" (15300, cols=10): the guarded X survives an above-erase straddling it; '9' right of the cursor survives the cursor-row partial. NB divergence (upstream parity, not this feature): ghostty's ED-above clears rows 0..cursor-1 unconditionally, while crane gates that region reset on cursor.row > 1, so with the cursor on row 1 the region arm is skipped and the pre-guard 'A' on row 0 survives even unprotected. The selective arm keeps the plain arm's gate so the two ED shapes stay parallel; the DECSEL-specific shape (guard honored under the DEC class) is what this case pins.
+// TestProtectedEraseDisplayAboveDecsel — ghostty "eraseDisplay protected above" (15300, cols=10): the guarded X survives an above-erase; the unprotected row above and the cells left of the cursor die.
 func TestProtectedEraseDisplayAboveDecsel(t *testing.T) {
 	term := newTerm(3, 10, 0)
 	feed(term, "A\r\n123456789")
 	feed(term, peCup(2, 6)+protectDEC+"X"+peCup(2, 8)+"\x1b[?1J")
-	eraseRWantRows(t, term, "A", "     X  9")
+	eraseRWantRows(t, term, "", "     X  9")
 }
 
 // TestProtectedEraseDisplayCompleteDecsel — ghostty "eraseDisplay protected complete" (15230, cols=10): a full-screen selective erase keeps only the guarded cell; the cell written BEFORE the guard was armed dies.

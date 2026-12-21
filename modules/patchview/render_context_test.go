@@ -44,7 +44,7 @@ func TestRenderContextLinesPresent(t *testing.T) {
 
 // TestRenderContextLinesHighlighted repeats the probe with syntax
 // highlighting enabled (the real `--nav` configuration on a TTY): the
-// chroma round-trip must not swallow Equal-line content.
+// highlighter round-trip must not swallow Equal-line content.
 func TestRenderContextLinesHighlighted(t *testing.T) {
 	r := NewPatchRenderer()
 	r.SetSyntaxHighlight(true)

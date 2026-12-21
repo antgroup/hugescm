@@ -1,0 +1,97 @@
+# https://toml.io/en/
+#
+# Bali packaging config for the Serow desktop client. This file is
+# intentionally separate from the project-root bali.toml (which packages
+# the zeta CLI, zeta-mc and hot) so the desktop client ships on its own.
+#
+# Usage:
+#   make serow-bali-package
+#   # or directly:
+#   bali -M cmd/serow build -T linux -A amd64 --pack tar --release 1 \
+#     -D out/serow
+#   bali -M cmd/serow build -T windows -A amd64 --pack setup --release 1 \
+#     -D out/serow
+#
+# SEROW_LDFLAGS carries the complete -ldflags argument (see crate.toml):
+# bali cannot merge repeated -ldflags pairs, so the Makefile target fills
+# it per target.
+#
+# The package ships:
+#   bin/serow
+#   share/serow/{README.md,LEGAL.md,LICENSE,CHANGELOG.md,VERSION}
+# Linux additionally ships the .desktop entry and the scalable icon;
+# Windows additionally ships a Bali Setup installer (single-file .exe).
+
+name = "serow"
+summary = "Serow - HugeSCM commit and review workbench"
+description = "Serow - HugeSCM commit and review workbench"
+package-name = "serow"
+version = "0.30.0"
+license = "Apache-2.0"
+prefix = "/usr/local"
+packager = "江二"
+vendor = "蚂蚁集团代码平台团队"
+group = "alipay/application"
+authors = [""]
+
+# Only the serow main package ships. With bali -M cmd/serow the module
+# directory is cmd/serow/, so the crate path "." is the crate.toml in this
+# same directory.
+crates = [
+    ".",
+]
+
+[[include]]
+path = "../../README.md"
+destination = "share/serow"
+
+[[include]]
+path = "../../LEGAL.md"
+destination = "share/serow"
+
+[[include]]
+path = "../../LICENSE"
+destination = "share/serow"
+
+[[include]]
+path = "../../CHANGELOG.md"
+destination = "share/serow"
+
+[[include]]
+path = "../../VERSION"
+destination = "share/serow"
+
+# Linux desktop integration. The [target.*] tables are the v5 override
+# form: the plain [[include]] above ships everywhere, these only on Linux.
+[[target.linux.include]]
+path = "../../packaging/serow.desktop"
+destination = "share/applications"
+
+[[target.linux.include]]
+path = "../../packaging/serow.svg"
+destination = "share/icons/hicolor/scalable/apps"
+
+# Windows ships the portable zip and the Bali Setup installer. The target
+# pack appends to the requested pack list: `--pack zip` (the Makefile
+# default) produces both, while an explicit `--pack setup` narrows it.
+[target.windows]
+pack = ["setup"]
+
+# Bali Setup: one installer for the crate's bin/serow.exe. Per-user scope
+# keeps the installer out of UAC (Serow's config and session live in the
+# user profile); the Start Menu and desktop shortcuts launch the GUI exe.
+[setup]
+scope = "user"
+theme = "dark"
+icon = "res/serow.ico"
+aumid = "io.github.antgroup.hugescm.serow"
+
+[setup.uninstaller]
+display-name = "Serow"
+reg-key = "Serow"
+
+[[setup.shortcuts]]
+target = "bin/serow.exe"
+label = "Serow"
+description = "HugeSCM commit and review workbench"
+location = "both"

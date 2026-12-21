@@ -36,7 +36,7 @@ func BenchmarkAdvanceUTF8(b *testing.B) {
 	}{
 		{"cjk", "终端渲染器必须保持解析器到屏幕模型的链路稳定，中文文本用于测试多字节解码性能。\r\n"},
 		{"emoji", "😀🚀🎉🌍🔥🧪🛠️📦🎯🧭 terminal output 日志 emoji 混排\r\n"},
-		{"mixed", "Build 完成: 耗时 12.3s ✅ — see /tmp/crane-日志.txt for details.\r\n"},
+		{"mixed", "Build 完成: 耗时 12.3s ✅ — see /tmp/serow-日志.txt for details.\r\n"},
 	}
 	for _, u := range units {
 		b.Run(u.name, func(b *testing.B) {
@@ -57,7 +57,7 @@ func BenchmarkAdvanceUTF8Real(b *testing.B) {
 	lines := []string{
 		"$ git status --short\r\n",
 		"On branch tech-v5, 工作区干净。\r\n",
-		"构建完成: 耗时 12.3s, 输出 /tmp/crane-日志.txt\r\n",
+		"构建完成: 耗时 12.3s, 输出 /tmp/serow-日志.txt\r\n",
 		"终端渲染器必须保持 VT parser → screen model → glyph atlas 的链路稳定。\r\n",
 		"func main() { fmt.Println(\"你好, 世界\") }\r\n",
 		"error: 无法连接 to code.alipay.com: 连接超时 (timeout)\r\n",

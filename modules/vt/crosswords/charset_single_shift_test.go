@@ -1,11 +1,11 @@
 package crosswords
 
-// charset_single_shift_test.go — SS2/SS3 single-shift parity with ghostty #14576 ("apply a single shift to exactly one printed character"): the shift is consumed by EVERY received codepoint — a combining mark or VS16 cancels it unmapped (DEC STD 070 3.8.3.2) — and cluster paths consume the shift on the lead, never re-applying it to spacers/tails. crane landed the FIXED semantics arms-first (its SS2/SS3 drain arm predates this fix), so the upstream repro cases assert the fixed behavior directly: with the DEC special set in G2, "j" maps to "┘" and cancellation keeps the glyph raw.
+// charset_single_shift_test.go — SS2/SS3 single-shift parity with ghostty #14576 ("apply a single shift to exactly one printed character"): the shift is consumed by EVERY received codepoint — a combining mark or VS16 cancels it unmapped (DEC STD 070 3.8.3.2) — and cluster paths consume the shift on the lead, never re-applying it to spacers/tails. serow landed the FIXED semantics arms-first (its SS2/SS3 drain arm predates this fix), so the upstream repro cases assert the fixed behavior directly: with the DEC special set in G2, "j" maps to "┘" and cancellation keeps the glyph raw.
 
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 func TestSS2MapsExactlyOneGlyph(t *testing.T) {
@@ -109,7 +109,7 @@ func TestREPConsumesPendingSingleShift(t *testing.T) {
 }
 
 func TestSS2CancelledByLoneMarkNextClusterUsesLocking(t *testing.T) {
-	// One PrintCodepoints burst under 2027: a lone combining mark is its own width-0 cluster (UAX29 — Extend with no base) → the SS2 cancels there; the NEXT cluster in the same burst ('j') maps via the LOCKING shift (G0) — the dead shift must not come back for the follower.
+	// One PrintSlice burst under 2027: a lone combining mark is its own width-0 cluster (UAX29 — Extend with no base) → the SS2 cancels there; the NEXT cluster in the same burst ('j') maps via the LOCKING shift (G0) — the dead shift must not come back for the follower.
 	term := newTerm(2, 10, 0)
 	feed(term, "\x1b[?2027h\x1b*0\x1bŃj")
 	if term.singleShift != ssNone {

@@ -102,6 +102,86 @@ func StageSplice(oldLines, newLines []string, newSide bool, start, end int) []st
 	return out
 }
 
+// RevertSplice returns newLines with the selected delta lines reverted
+// to oldLines. It is StageSplice's inverse: a new-side range puts the
+// old lines back in place of the selected new lines (dropping pure
+// insertions), while an old-side range restores the selected old lines
+// into the new side (including lines deleted outright). Lines outside
+// the selected changes stay as newLines.
+func RevertSplice(oldLines, newLines []string, newSide bool, start, end int) []string {
+	if start > end {
+		start, end = end, start
+	}
+	if newSide {
+		if start < 0 {
+			start = 0
+		}
+		if end >= len(newLines) {
+			end = len(newLines) - 1
+		}
+		if start > end || len(newLines) == 0 {
+			return newLines
+		}
+	} else {
+		if start < 0 {
+			start = 0
+		}
+		if end >= len(oldLines) {
+			end = len(oldLines) - 1
+		}
+		if start > end || len(oldLines) == 0 {
+			return newLines
+		}
+	}
+	changes, err := diferenco.DiffSlices(context.Background(), oldLines, newLines, diferenco.Histogram)
+	if err != nil || len(changes) == 0 {
+		return newLines
+	}
+	out := make([]string, 0, len(newLines))
+	ni := 0
+	for _, ch := range changes {
+		for ni < ch.P2 {
+			out = append(out, newLines[ni])
+			ni++
+		}
+		for k := 0; k < ch.Ins; k++ {
+			newIdx := ch.P2 + k
+			oldIdx := ch.P1 + k
+			if newSide {
+				if newIdx >= start && newIdx <= end {
+					if k < ch.Del {
+						out = append(out, oldLines[oldIdx])
+					}
+					continue // a selected pure insertion is dropped
+				}
+				out = append(out, newLines[newIdx])
+				continue
+			}
+			if k < ch.Del && oldIdx >= start && oldIdx <= end {
+				out = append(out, oldLines[oldIdx])
+			} else {
+				out = append(out, newLines[newIdx])
+			}
+		}
+		if !newSide {
+			// Old lines deleted outright by this change live beyond the
+			// new block; restore the selected ones after it.
+			for k := ch.Ins; k < ch.Del; k++ {
+				oldIdx := ch.P1 + k
+				if oldIdx >= start && oldIdx <= end {
+					out = append(out, oldLines[oldIdx])
+				}
+			}
+		}
+		ni = ch.P2 + ch.Ins
+	}
+	for ni < len(newLines) {
+		out = append(out, newLines[ni])
+		ni++
+	}
+	return out
+}
+
 // SplitKeepNewline splits text into lines and reports a trailing newline.
 func SplitKeepNewline(text string) (lines []string, endedWithNewline bool) {
 	// one trailing newline is the shape marker; JoinLines restores it

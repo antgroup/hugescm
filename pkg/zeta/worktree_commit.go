@@ -176,13 +176,17 @@ func (w *Worktree) Commit(ctx context.Context, opts *CommitOptions) (plumbing.Ha
 		if status, err = w.status(context.Background(), oldRev); err != nil {
 			return plumbing.ZeroHash, err
 		}
-		if status.IsClean() {
-			return plumbing.ZeroHash, ErrNoChanges
-		}
-		cs := newChanges(status, w.baseDir)
-		if !cs.hasStagedChanges(opts.All) {
-			cs.show()
-			return plumbing.ZeroHash, ErrNothingToCommit
+		// AllowEmptyCommits creates a commit on an unchanged index, so
+		// the clean-tree and staged-change gates stand down for it.
+		if !opts.AllowEmptyCommits {
+			if status.IsClean() {
+				return plumbing.ZeroHash, ErrNoChanges
+			}
+			cs := newChanges(status, w.baseDir)
+			if !cs.hasStagedChanges(opts.All) {
+				cs.show()
+				return plumbing.ZeroHash, ErrNothingToCommit
+			}
 		}
 	}
 

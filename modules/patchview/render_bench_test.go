@@ -43,7 +43,7 @@ func BenchmarkRenderViewport(b *testing.B) {
 		hunks int
 	}{{"2khunks", 2000}, {"20khunks", 20000}} {
 		r := NewPatchRenderer()
-		// Isolate the viewport/scroll cost from the chroma highlighter cache.
+		// Isolate the viewport/scroll cost from the syntax highlighter cache.
 		r.SetSyntaxHighlight(false)
 		r.SetPatch(buildLargePatch("a/big.rs", "b/big.rs", scale.hunks, 90))
 		r.SetSize(200, 60)

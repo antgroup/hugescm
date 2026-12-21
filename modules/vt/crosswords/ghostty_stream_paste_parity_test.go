@@ -1,6 +1,6 @@
 package crosswords
 
-// ghostty_stream_paste_parity_test.go — the vt-1.0.0 stream_terminal.zig paste/kitty-clipboard/size-report/enquiry family; lane split and roster below.
+// ghostty_stream_paste_parity_test.go — the vt-1.0.0 stream_terminal.zig paste/kitty-clipboard/size-report/enquiry family; lane split and roster in the VT roadmap.
 
 import (
 	"strings"

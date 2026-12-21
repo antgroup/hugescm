@@ -848,13 +848,24 @@ func (pv *PatchView) renderFooter() string {
 		keys = "j/k:navigate  l/→:diff  tab:diff  n/p:file  q:quit"
 	}
 
+	// FooterBg pads one column on each side, and Width() wraps at the
+	// width minus that padding: keep the content inside the padded box,
+	// or the footer silently becomes two rows and the composite view
+	// outgrows the window.
+	inner := max(pv.width-2, 0)
 	leftWidth := lipgloss.Width(scrollInfo)
 	rightWidth := lipgloss.Width(keys)
-	spaceWidth := max(pv.width-leftWidth-rightWidth-2, 0)
+	spaceWidth := max(inner-leftWidth-rightWidth-1, 0)
+	var content strings.Builder
+	content.WriteString(scrollInfo)
+	if spaceWidth > 0 || inner > leftWidth {
+		content.WriteByte(' ')
+	}
+	content.WriteString(strings.Repeat(" ", spaceWidth))
+	content.WriteString(keys)
 
-	content := scrollInfo + " " + strings.Repeat(" ", spaceWidth) + keys
-
-	return pv.style.FooterBg.Width(pv.width).Render(content)
+	clipped := ansi.TruncateWc(content.String(), inner, "…")
+	return pv.style.FooterBg.Width(pv.width).Render(clipped)
 }
 
 // truncatePath truncates a path from the left to fit within maxWidth.

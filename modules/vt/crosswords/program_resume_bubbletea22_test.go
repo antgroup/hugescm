@@ -60,7 +60,8 @@ func TestResumeBubbletea22Judgments(t *testing.T) {
 		t.Fatalf("extracted %d frames, want 4", len(sink.bodies))
 	}
 	for i, body := range sink.bodies {
-		r := ReadProgramResume([]byte(body), resumeTestToken, sink.lens[i])
+		// The capture is from a POSIX host; pin it against the POSIX grammar on every host.
+		r := readProgramResume([]byte(body), resumeTestToken, sink.lens[i], false)
 		switch i {
 		case 0:
 			want := []string{"nvim", "-S", "/home/user/.local/state/nvim/sessions/8f2c1d.vim"}

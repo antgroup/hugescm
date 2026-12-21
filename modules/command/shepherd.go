@@ -5,6 +5,7 @@ import (
 	"io"
 	"os/exec"
 	"sync/atomic"
+	"time"
 
 	"github.com/antgroup/hugescm/modules/env"
 )
@@ -72,6 +73,11 @@ func (s *shepherd) NewFromOptions(ctx context.Context, opt *RunOpts, name string
 	c := &Command{rawCmd: cmd, context: ctx, s: s, detached: opt.Detached}
 	if !opt.NoSetpgid {
 		setSysProcAttribute(cmd, c.detached)
+		// Cancellation kills the whole process group: a shell or git
+		// hook child can keep the output pipes open after the direct
+		// child dies. WaitDelay bounds the pipe drain after the kill.
+		cmd.Cancel = func() error { return killProcessGroup(cmd) }
+		cmd.WaitDelay = 2 * time.Second
 	}
 	return c
 }

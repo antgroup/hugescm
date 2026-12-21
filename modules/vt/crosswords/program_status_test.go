@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// program_status_test.go locks the OSC 7501 Program Status Protocol. The parser vectors mirror ghostty's src/terminal/osc/parsers/program_status.zig test block (the reference implementation the spec ships against); the store/lifecycle tests pin the terminal half — record replacement, subtree clear, the 256-record LRU, app inheritance, the OSC 133 A prompt drop, and RIS.
+// program_status_test.go locks the OSC 7501 Program Status Protocol (the spec). The parser vectors mirror ghostty's src/terminal/osc/parsers/program_status.zig test block (the reference implementation the spec ships against); the store/lifecycle tests pin the terminal half — record replacement, subtree clear, the 256-record LRU, app inheritance, the OSC 133 A prompt drop, and RIS.
 
 // feedStatus feeds one report and returns the LAST fanned snapshot.
 func feedStatus(t *testing.T, term *Crosswords, spy *spyDelegate, body string) []ProgramStatusRecord {
@@ -172,6 +172,25 @@ func TestProgramStatusProgressRange(t *testing.T) {
 	}
 }
 
+func TestProgramStatusProgressLastValueWins(t *testing.T) {
+	term, spy, _ := newSpyTerm(1, 4, 0)
+	// The last repeat wins even when it is unusable: the key then reads absent, not the earlier value.
+	for _, body := range []string{
+		"state=working:progress=42:progress=junk",
+		"state=working:progress=42:progress=101",
+		"state=working:progress=42:progress=",
+	} {
+		recs := feedStatus(t, term, spy, body)
+		if recs[0].HasProgress {
+			t.Fatalf("%q kept the earlier progress: %+v", body, recs[0])
+		}
+	}
+	recs := feedStatus(t, term, spy, "state=working:progress=junk:progress=7")
+	if !recs[0].HasProgress || recs[0].Progress != 7 {
+		t.Fatalf("last valid progress lost: %+v", recs[0])
+	}
+}
+
 func TestProgramStatusInvalidAppIgnored(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
 	// 'app' may carry ',', '/' and '=' as VALUE bytes; anything outside the NAME alphabet is treated as absent, not a discard.
@@ -256,10 +275,10 @@ func TestProgramStatusEmptyTextAbsent(t *testing.T) {
 
 func TestProgramStatusDiscardedReports(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
-	// 192 bytes of title and 2048 bytes of message are the most allowed ("QUFB" → "AAA", "QUE" → "AA"); fill counts the whole sequence, "\x1b]7501;" through "\x1b\\".
+	// At-limit encodings: "QUFB" → "AAA" and "QUE" → "AA"; fill counts the whole sequence through BEL.
 	titleAtLimit := strings.Repeat("QUFB", maxProgramStatusTitleEncoded/4)
 	msgAtLimit := strings.Repeat("QUFB", maxProgramStatusMsg/3) + "QUE"
-	fill := maxProgramStatusSequence - len("\x1b]7501;state=idle:") - 2
+	fill := maxProgramStatusSequence - len("\x1b]7501;state=idle:") - len("\x07")
 
 	cases := []struct {
 		body    string
@@ -293,6 +312,33 @@ func TestProgramStatusDiscardedReports(t *testing.T) {
 			t.Fatalf("body %q...: applied=%v want %v",
 				c.body[:min(40, len(c.body))], spy.psCalls > 0, c.applies)
 		}
+	}
+}
+
+func TestProgramStatusSequenceLimitPerTerminator(t *testing.T) {
+	term, spy, _ := newSpyTerm(1, 4, 0)
+	body := func(termLen int) string {
+		return "state=idle:" + strings.Repeat("x",
+			maxProgramStatusSequence-programStatusFrame-termLen-len("state=idle:"))
+	}
+	// The 4096 cap counts the terminator that actually arrived: BEL (1) and ST (2) both fit a full-size report.
+	for _, c := range []struct {
+		name string
+		seq  string
+	}{
+		{"bel", "\x1b]7501;" + body(1) + "\x07"},
+		{"st", "\x1b]7501;" + body(2) + "\x1b\\"},
+	} {
+		spy.psCalls = 0
+		feed(term, c.seq)
+		if spy.psCalls != 1 {
+			t.Fatalf("%s: report of exactly %d bytes was discarded", c.name, maxProgramStatusSequence)
+		}
+	}
+	spy.psCalls = 0
+	feed(term, "\x1b]7501;"+body(1)+"x\x07")
+	if spy.psCalls != 0 {
+		t.Fatalf("report over %d bytes was applied", maxProgramStatusSequence)
 	}
 }
 

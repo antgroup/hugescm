@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // osc66 feeds one text-sizing frame: metadata;p1;p2 joined as the frame body.

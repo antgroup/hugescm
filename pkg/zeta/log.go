@@ -48,23 +48,26 @@ func (r *Repository) ReferencesEx(ctx context.Context) (*ReferencesEx, error) {
 		return nil, err
 	}
 	m := make(map[plumbing.Hash][]*ReferenceLite)
-	hr := rdb.HEAD()
-	switch hr.Type() {
-	case plumbing.HashReference:
-		m[hr.Hash()] = []*ReferenceLite{
-			{
-				Name:      plumbing.HEAD,
-				ShortName: plumbing.HEAD,
-			},
-		}
-	case plumbing.SymbolicReference:
-		if target, err := rdb.Resolve(hr.Target()); err == nil {
-			m[target.Hash()] = []*ReferenceLite{
+	// hr can be nil on an unborn HEAD's fresh DB (HEAD's symbolic
+	// target has not landed yet) — dereference only when it is there.
+	if hr := rdb.HEAD(); hr != nil {
+		switch hr.Type() {
+		case plumbing.HashReference:
+			m[hr.Hash()] = []*ReferenceLite{
 				{
 					Name:      plumbing.HEAD,
 					ShortName: plumbing.HEAD,
-					Target:    plumbing.ReferenceName(rdb.ShortName(target.Name(), true)),
 				},
+			}
+		case plumbing.SymbolicReference:
+			if target, err := rdb.Resolve(hr.Target()); err == nil {
+				m[target.Hash()] = []*ReferenceLite{
+					{
+						Name:      plumbing.HEAD,
+						ShortName: plumbing.HEAD,
+						Target:    plumbing.ReferenceName(rdb.ShortName(target.Name(), true)),
+					},
+				}
 			}
 		}
 	}

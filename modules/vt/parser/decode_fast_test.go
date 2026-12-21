@@ -107,7 +107,7 @@ func TestAppendValidRunesScalarInvalidClasses(t *testing.T) {
 func TestAppendValidRunesScalarLengths(t *testing.T) {
 	units := []string{
 		"a", "ä", "中", "😀",
-		"Build 完成: 耗时 12.3s ✅ — see /tmp/crane-日志.txt\n",
+		"Build 完成: 耗时 12.3s ✅ — see /tmp/serow-日志.txt\n",
 	}
 	for _, u := range units {
 		for n := 0; n <= 200; n++ {

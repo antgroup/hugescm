@@ -110,3 +110,34 @@ func TestFreshRootPerDiffIsSafe(t *testing.T) {
 		t.Fatalf("second pass: %v", err)
 	}
 }
+
+// TestRootNodeWithMatcherPrunesDirs pins the scoped read's index side:
+// directories the matcher does not reach leave the root, while files of
+// a kept level stay (matchers gate directories only, as the filesystem
+// and tree noders do).
+func TestRootNodeWithMatcherPrunesDirs(t *testing.T) {
+	idx := &index.Index{Entries: []*index.Entry{
+		{Name: "a.txt", Mode: filemode.Regular, Stage: index.Merged},
+		{Name: "other/z.txt", Mode: filemode.Regular, Stage: index.Merged},
+		{Name: "sub/x.txt", Mode: filemode.Regular, Stage: index.Merged},
+		{Name: "sub/y.txt", Mode: filemode.Regular, Stage: index.Merged},
+	}}
+	m := noder.NewSparseTreeMatcher([]string{"sub/x.txt"})
+	root := NewRootNodeWithMatcher(t.Context(), idx, nil, m).(*Node)
+
+	children := make([]string, 0, len(root.children))
+	for _, c := range root.children {
+		children = append(children, c.(*Node).path)
+	}
+	if len(children) != 2 || children[0] != "a.txt" || children[1] != "sub" {
+		t.Fatalf("root children = %v, want [a.txt sub]", children)
+	}
+	sub := root.children[1].(*Node)
+	children = children[:0]
+	for _, c := range sub.children {
+		children = append(children, c.(*Node).path)
+	}
+	if len(children) != 2 || children[0] != "sub/x.txt" || children[1] != "sub/y.txt" {
+		t.Fatalf("sub children = %v, want [sub/x.txt sub/y.txt]", children)
+	}
+}

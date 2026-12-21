@@ -39,6 +39,10 @@ type ReplayMD struct {
 	LAST       plumbing.Hash          `toml:"LAST"`       // LAST
 	MERGE_TREE plumbing.Hash          `toml:"MERGE_TREE"` // MERGE_TREE
 	HEAD       plumbing.ReferenceName `toml:"HEAD"`       // HEAD aka CURRENT --> branch
+	// Command names the operation that stopped (cherry-pick or revert).
+	// Metadata written before this field reads empty; continue for such
+	// a state stays a terminal job.
+	Command string `toml:"COMMAND,omitempty"`
 }
 
 const (
@@ -143,6 +147,7 @@ func (w *Worktree) CherryPick(ctx context.Context, opts *CherryPickOptions) erro
 			LAST:       pickRev,
 			MERGE_TREE: result.NewTree,
 			HEAD:       current.Name(),
+			Command:    "cherry-pick",
 		}, result.Conflicts)
 		// format error:
 		fmt.Fprintln(os.Stderr, W("Cherry-pick failed; fix conflicts and then commit the result."))
@@ -163,7 +168,7 @@ func (w *Worktree) CherryPick(ctx context.Context, opts *CherryPickOptions) erro
 		return err
 	}
 	messagePrefix := fmt.Sprintf("Cherry pick '%s' to %s", pickRev, branchName)
-	if err := w.DoUpdate(ctx, current.Name(), bc.Hash, newRev, committer, "cherry-pick: "+messagePrefix); err != nil {
+	if err := w.DoUpdate(ctx, current.Name(), ac.Hash, newRev, committer, "cherry-pick: "+messagePrefix); err != nil {
 		die_error("update rebase: %v", err)
 		return err
 	}
@@ -171,7 +176,7 @@ func (w *Worktree) CherryPick(ctx context.Context, opts *CherryPickOptions) erro
 		die_error("reset worktree: %v", err)
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s %s..%s\n", W("Updating"), shortHash(bc.Hash), shortHash(newRev))
+	fmt.Fprintf(os.Stderr, "%s %s..%s\n", W("Updating"), shortHash(ac.Hash), shortHash(newRev))
 	fmt.Fprintf(os.Stderr, W("Successfully cherry-pick and updated %s.\n"), current.Name())
 	return nil
 }
@@ -346,6 +351,7 @@ func (w *Worktree) Revert(ctx context.Context, opts *RevertOptions) error {
 			LAST:       revertRev,
 			MERGE_TREE: result.NewTree,
 			HEAD:       current.Name(),
+			Command:    "revert",
 		}, result.Conflicts)
 		// format error:
 		fmt.Fprintln(os.Stderr, W("Revert failed; fix conflicts and then commit the result."))
@@ -366,7 +372,7 @@ func (w *Worktree) Revert(ctx context.Context, opts *RevertOptions) error {
 		return err
 	}
 	messagePrefix := fmt.Sprintf("Revert '%s' on %s", revertRev, branchName)
-	if err := w.DoUpdate(ctx, current.Name(), oc.Hash, newRev, committer, "revert: "+messagePrefix); err != nil {
+	if err := w.DoUpdate(ctx, current.Name(), ac.Hash, newRev, committer, "revert: "+messagePrefix); err != nil {
 		die_error("update rebase: %v", err)
 		return err
 	}
@@ -374,7 +380,7 @@ func (w *Worktree) Revert(ctx context.Context, opts *RevertOptions) error {
 		die_error("reset worktree: %v", err)
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s %s..%s\n", W("Updating"), shortHash(oc.Hash), shortHash(newRev))
+	fmt.Fprintf(os.Stderr, "%s %s..%s\n", W("Updating"), shortHash(ac.Hash), shortHash(newRev))
 	fmt.Fprintf(os.Stderr, W("Successfully revert and updated %s.\n"), current.Name())
 	return nil
 }

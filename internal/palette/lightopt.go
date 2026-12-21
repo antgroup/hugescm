@@ -5,7 +5,7 @@ package palette
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // lightRGB is the 0..1 float color the contrast math uses.
@@ -161,12 +161,12 @@ func trueOptKey(fg, bg lightRGB, hasBg bool) uint64 {
 
 // ---- the ui.Color and lightRGB bridge ----
 
-func lighten(c ui.Color) lightRGB {
+func lighten(c style.Color) lightRGB {
 	return lightRGB{R: float32(c.R) / 255, G: float32(c.G) / 255, B: float32(c.B) / 255, A: float32(c.A) / 255}
 }
 
-func darken(c lightRGB) ui.Color {
-	return ui.RGB(uint8(c.R*255+0.5), uint8(c.G*255+0.5), uint8(c.B*255+0.5))
+func darken(c lightRGB) style.Color {
+	return style.RGB(uint8(c.R*255+0.5), uint8(c.G*255+0.5), uint8(c.B*255+0.5))
 }
 
 // ApplyLightOpt bakes the light-theme contrast pass onto the palette.
@@ -185,7 +185,7 @@ func (t *Theme) ApplyLightOpt(on bool) {
 		t.Sel = t.Sel.Alpha(0.28)
 	}
 	// pure black folds to soft black; others move only if under threshold
-	for _, pick := range []*ui.Color{&t.FG, &t.Cursor} {
+	for _, pick := range []*style.Color{&t.FG, &t.Cursor} {
 		c := lighten(*pick)
 		if c.A == 0 {
 			continue
@@ -229,9 +229,9 @@ func (t *Theme) ApplyLightOpt(on bool) {
 }
 
 // AdaptTruecolorFg applies the contrast pass to a truecolor foreground.
-func (t *Theme) AdaptTruecolorFg(fg, bg ui.Color, hasBg bool) (ui.Color, bool) {
+func (t *Theme) AdaptTruecolorFg(fg, bg style.Color, hasBg bool) (style.Color, bool) {
 	if !t.trueOptOn {
-		return ui.Color{}, false
+		return style.Color{}, false
 	}
 	key := trueOptKey(lighten(fg), lighten(bg), hasBg)
 	if hit, ok := t.trueOptCache[key]; ok {
@@ -241,7 +241,7 @@ func (t *Theme) AdaptTruecolorFg(fg, bg ui.Color, hasBg bool) (ui.Color, bool) {
 		t.putTrueOpt(key, hit)
 		return hit, hit.A != 0
 	}
-	var out ui.Color
+	var out style.Color
 	var ok bool
 	switch {
 	case nearBlack(lighten(fg)):
@@ -253,7 +253,7 @@ func (t *Theme) AdaptTruecolorFg(fg, bg ui.Color, hasBg bool) (ui.Color, bool) {
 		}
 		ratio := contrastRatio(lighten(fg), measure)
 		if ratio >= t.trueOptThr || (t.trueOptKeepExact && ratio >= t.trueOptDire) {
-			out, ok = ui.Color{}, false
+			out, ok = style.Color{}, false
 		} else if nudged, nudgedOK := adjustFg(lighten(fg), measure, t.trueOptThr, t.trueOptReduceSat); nudgedOK {
 			out, ok = darken(nudged), true
 		}
@@ -263,12 +263,12 @@ func (t *Theme) AdaptTruecolorFg(fg, bg ui.Color, hasBg bool) (ui.Color, bool) {
 }
 
 // putTrueOpt writes a verdict and rotates generations at the cap.
-func (t *Theme) putTrueOpt(key uint64, out ui.Color) {
+func (t *Theme) putTrueOpt(key uint64, out style.Color) {
 	if t.trueOptCache == nil {
-		t.trueOptCache = make(map[uint64]ui.Color)
+		t.trueOptCache = make(map[uint64]style.Color)
 	} else if len(t.trueOptCache) >= trueOptCacheMax {
 		t.trueOptCachePrev = t.trueOptCache
-		t.trueOptCache = make(map[uint64]ui.Color)
+		t.trueOptCache = make(map[uint64]style.Color)
 	}
 	t.trueOptCache[key] = out
 }

@@ -127,11 +127,11 @@ func (pr *Parser) advanceGround(p Perform, bytes []byte) int {
 	peel := trimValidPartialUTF8(bytes)
 	armed := peel == numBytes || bytesIndexByteEsc(bytes[peel:]) < 0
 	// PrintStr runs are scan-verified printable-ASCII; bulk takes the view.
-	bulk, hasBulk := p.(bulkPrintStr)
+	bulk, hasBulk := p.(bulkPrintSlice)
 	crlf, hasCRLF := p.(crlfExec)
 	printStr := func(v string) {
 		if hasBulk {
-			bulk.PrintStrASCII(v)
+			bulk.PrintSliceASCII(v)
 			return
 		}
 		p.PrintStr(v)
@@ -298,13 +298,13 @@ func dispatchCodepoints(p Perform, codepoints []rune) {
 	for i, cp := range codepoints {
 		if cp < 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0x9F) {
 			if start < i {
-				p.PrintCodepoints(codepoints[start:i])
+				p.PrintSlice(codepoints[start:i])
 			}
 			p.Execute(byte(cp))
 			start = i + 1
 		}
 	}
 	if start < len(codepoints) {
-		p.PrintCodepoints(codepoints[start:])
+		p.PrintSlice(codepoints[start:])
 	}
 }

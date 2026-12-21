@@ -398,55 +398,31 @@ tr:hover {
     font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }
 
-/* Chroma syntax highlight (light - based on GitHub Light) */
-.chroma {
+/* limn syntax highlight (light - based on GitHub Light) */
+.limn {
     background: transparent !important;
     color: #24292f;
     margin: 0;
 }
-.chroma code, .chroma pre, .chroma table, .chroma td, .chroma th, .chroma tr {
+.limn code, .limn pre, .limn table, .limn td, .limn th, .limn tr {
     background: transparent !important;
 }
-.chroma .k { color: #cf222e; font-weight: 600; }
-.chroma .kc { color: #0550ae; }
-.chroma .kd { color: #cf222e; font-weight: 600; }
-.chroma .kn { color: #cf222e; font-weight: 600; }
-.chroma .kp { color: #cf222e; font-weight: 600; }
-.chroma .kr { color: #cf222e; font-weight: 600; }
-.chroma .kt { color: #953800; }
-.chroma .n { color: #24292f; }
-.chroma .na { color: #0550ae; }
-.chroma .nb { color: #953800; }
-.chroma .nc { color: #953800; font-weight: 600; }
-.chroma .nd { color: #8250df; }
-.chroma .nf { color: #8250df; }
-.chroma .ni { color: #24292f; }
-.chroma .nl { color: #8250df; }
-.chroma .nn { color: #24292f; }
-.chroma .nt { color: #116329; }
-.chroma .s { color: #0a3069; }
-.chroma .s1 { color: #0a3069; }
-.chroma .s2 { color: #0a3069; }
-.chroma .se { color: #0a3069; }
-.chroma .sh { color: #0a3069; }
-.chroma .si { color: #0a3069; }
-.chroma .sx { color: #0a3069; }
-.chroma .sr { color: #0a3069; }
-.chroma .c { color: #6e7781; font-style: italic; }
-.chroma .c1 { color: #6e7781; font-style: italic; }
-.chroma .cm { color: #6e7781; font-style: italic; }
-.chroma .cp { color: #6e7781; font-style: italic; }
-.chroma .m { color: #0550ae; }
-.chroma .mi { color: #0550ae; }
-.chroma .mf { color: #0550ae; }
-.chroma .mh { color: #0550ae; }
-.chroma .mo { color: #0550ae; }
-.chroma .o { color: #cf222e; }
-.chroma .ow { color: #cf222e; font-weight: 600; }
-.chroma .gd { color: var(--red); background-color: var(--status-danger-bg); }
-.chroma .gi { color: var(--green); background-color: var(--status-success-bg); }
-.chroma .gu { color: #0550ae; font-weight: bold; }
-.chroma .err { color: var(--red); }
+.limn .limn-kwd { color: #cf222e; font-weight: 600; }
+.limn .limn-type { color: #953800; }
+.limn .limn-const { color: #0550ae; }
+.limn .limn-num { color: #0550ae; }
+.limn .limn-str { color: #0a3069; }
+.limn .limn-esc { color: #0a3069; }
+.limn .limn-cmnt { color: #6e7781; font-style: italic; }
+.limn .limn-func { color: #8250df; }
+.limn .limn-var { color: #24292f; }
+.limn .limn-prop { color: #0550ae; }
+.limn .limn-oper { color: #cf222e; }
+.limn .limn-punct { color: #57606a; }
+.limn .limn-section { color: #0550ae; font-weight: 600; }
+.limn .limn-ins { color: var(--green); background-color: var(--status-success-bg); }
+.limn .limn-del { color: var(--red); background-color: var(--status-danger-bg); }
+.limn .limn-err { color: var(--red); }
 
 /* Diff view */
 .diff-view {
@@ -959,11 +935,11 @@ textarea.form-control,
 }
 
 /* Code line numbers (custom rendering) */
-.chroma .line {
+.limn .line {
     display: block;
 }
 
-.chroma .ln {
+.limn .ln {
     display: inline-block;
     width: 3rem;
     padding-right: 1rem;
@@ -974,7 +950,7 @@ textarea.form-control,
     white-space: nowrap;
 }
 
-.chroma .cl {
+.limn .cl {
     display: inline;
 }
 
@@ -1282,25 +1258,22 @@ textarea.form-control,
     }
 }
 
-/* Syntax highlighting adapts to dark mode — the GitHub-Light chroma
-   palette is unreadable on a dark code card, so re-tint the token
-   classes to a GitHub-Dark-adjacent palette (readable on #292929). */
+/* Syntax highlighting adapts to dark mode — the GitHub-Light limn palette is
+   unreadable on a dark code card, so re-tint the token classes to a
+   GitHub-Dark-adjacent palette (readable on #292929). */
 @media (prefers-color-scheme: dark) {
-    .chroma { color: #e5e5e5; }
-    .chroma .n, .chroma .ni, .chroma .nn { color: #e5e5e5; }
-    .chroma .k, .chroma .kd, .chroma .kn, .chroma .kp, .chroma .kr,
-    .chroma .o, .chroma .ow { color: #ff7b93; }
-    .chroma .kc { color: #79c0ff; }
-    .chroma .kt, .chroma .nb, .chroma .nc { color: #ffb380; }
-    .chroma .na { color: #79c0ff; }
-    .chroma .nd, .chroma .nf, .chroma .nl { color: #d2a8ff; }
-    .chroma .nt { color: #7ee787; }
-    .chroma .s, .chroma .s1, .chroma .s2, .chroma .se, .chroma .sh,
-    .chroma .si, .chroma .sx, .chroma .sr { color: #a5d6ff; }
-    .chroma .c, .chroma .c1, .chroma .cm, .chroma .cp { color: #8b949e; font-style: italic; }
-    .chroma .m, .chroma .mi, .chroma .mf, .chroma .mh, .chroma .mo { color: #79c0ff; }
-    .chroma .gu { color: #79c0ff; font-weight: bold; }
-    .chroma .err { color: #f48795; }
-    .chroma .gd { color: var(--red); background-color: var(--status-danger-bg); }
-    .chroma .gi { color: var(--green); background-color: var(--status-success-bg); }
+    .limn { color: #e5e5e5; }
+    .limn .limn-var, .limn .limn-punct { color: #e5e5e5; }
+    .limn .limn-kwd, .limn .limn-oper { color: #ff7b93; }
+    .limn .limn-const { color: #79c0ff; }
+    .limn .limn-type { color: #ffb380; }
+    .limn .limn-prop { color: #79c0ff; }
+    .limn .limn-func { color: #d2a8ff; }
+    .limn .limn-str, .limn .limn-esc { color: #a5d6ff; }
+    .limn .limn-cmnt { color: #8b949e; font-style: italic; }
+    .limn .limn-num { color: #79c0ff; }
+    .limn .limn-section { color: #79c0ff; font-weight: bold; }
+    .limn .limn-err { color: #f48795; }
+    .limn .limn-del { color: var(--red); background-color: var(--status-danger-bg); }
+    .limn .limn-ins { color: var(--green); background-color: var(--status-success-bg); }
 }

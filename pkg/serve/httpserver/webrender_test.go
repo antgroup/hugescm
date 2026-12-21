@@ -4,15 +4,9 @@
 package httpserver
 
 import (
-	"bytes"
 	"io/fs"
 	"strings"
 	"testing"
-
-	"github.com/alecthomas/chroma/v2"
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
 )
 
 // TestNewWebRendererParsesTemplates guarantees embedded templates still
@@ -35,9 +29,9 @@ func TestNewWebRendererParsesTemplates(t *testing.T) {
 // would be derived from the highlighted DOM: it would either lose the
 // original `\t` characters (highlightCode expands them to 4 spaces for
 // visual reasons — see TestHighlightCodeExpandsTabs) or gain extra blank
-// lines between every pair of code lines (chroma's .cl spans each retain
-// the trailing `\n` of their source line). Inspecting the template source
-// keeps this test robust without mocking the full database page data.
+// lines between every pair of code lines (the highlighted .cl spans each
+// retain the trailing `\n` of their source line). Inspecting the template
+// source keeps this test robust without mocking the full database page data.
 func TestBlobTemplateStashesRawSourceForCopy(t *testing.T) {
 	raw, err := fs.ReadFile(templateFileSystem(), "blob.tmpl")
 	if err != nil {
@@ -60,12 +54,11 @@ func TestBlobTemplateStashesRawSourceForCopy(t *testing.T) {
 }
 
 // TestHighlightCodeExpandsTabs asserts that literal tab characters in the
-// source are expanded to 4 spaces before chroma tokenises the input. The
-// project ships its own .chroma CSS which does not include the
-// `tab-size: 4` rule chroma would otherwise auto-emit; even when added,
-// the `.ln` inline-block's width (~7.84 monospace cols at 0.85rem font +
-// 4rem padding) is not a multiple of the 4-col tab-stop, so the leading
-// tab of every indented line would squash to ~0 cols wide. Source-level
+// source are expanded to 4 spaces before tokenising. The page CSS does not
+// set a `tab-size: 4` rule; even when added, the `.ln` inline-block's width
+// (~7.84 monospace cols at 0.85rem font + 4rem padding) is not a multiple of
+// the 4-col tab-stop, so the leading tab of every indented line would squash
+// to ~0 cols wide. Source-level
 // replacement fixes this robustly. This does not affect the copy button,
 // which reads the raw `.Content` from the hidden <pre id="blob-raw">
 // stash (see TestBlobTemplateStashesRawSourceForCopy).
@@ -77,36 +70,25 @@ func TestHighlightCodeExpandsTabs(t *testing.T) {
 	}
 }
 
-// TestChromaCLSpansRebuildSourceViaConcat pins the behaviour of the legacy
+// TestHighlightCLSpansRebuildSourceViaConcat pins the behaviour of the legacy
 // fallback path in copyBlobContent (used when #blob-raw is absent for any
-// reason). Each <span class="cl"> emitted by chroma retains the trailing
-// newline of its source line, so concatenating the per-line textContent
-// (NOT joining with '\n') rebuilds the post-highlight input byte-for-byte.
-// Joining with '\n' (the original, buggy implementation) inserts one extra
-// blank line between every adjacent pair of code lines.
-func TestChromaCLSpansRebuildSourceViaConcat(t *testing.T) {
+// reason). Each <span class="cl"> retains the trailing newline of its source
+// line, so concatenating the per-line textContent (NOT joining with '\n')
+// rebuilds the post-highlight input byte-for-byte. Joining with '\n' (the
+// original, buggy implementation) inserts one extra blank line between every
+// adjacent pair of code lines.
+func TestHighlightCLSpansRebuildSourceViaConcat(t *testing.T) {
 	const src = "package main\n\nfunc main() {\n\tx := 1\n\tprintln(x)\n}\n"
-	// Mirror highlightCode's preprocessing; only the tab-replaced bytes
-	// reach chroma, so the reconstructed text reflects the post-tab-
-	// expansion form (the raw tabs are preserved only inside the
-	// #blob-raw stash — not in the chroma DOM).
+	// Mirror highlightCode's preprocessing; only the tab-replaced bytes reach
+	// the highlighter, so the reconstructed text reflects the post-tab-
+	// expansion form (the raw tabs are preserved only inside the #blob-raw
+	// stash — not in the highlighted DOM).
 	srcExpanded := strings.ReplaceAll(src, "\t", "    ")
 
-	lexer := chroma.Coalesce(lexers.Get("go"))
-	iterator, err := lexer.Tokenise(nil, srcExpanded)
-	if err != nil {
-		t.Fatalf("tokenise: %v", err)
-	}
-	formatter := chromahtml.New(chromahtml.WithClasses(true), chromahtml.TabWidth(4))
-	var buf bytes.Buffer
-	if err := formatter.Format(&buf, styles.Get("github"), iterator); err != nil {
-		t.Fatalf("format: %v", err)
-	}
-
-	inner := extractCodeBlockForTest(buf.String())
-	lines := splitChromaLines(inner)
+	out := string(highlightCode(src, "main.go"))
+	lines := extractCLLinesForTest(out)
 	if len(lines) == 0 {
-		t.Fatalf("splitChromaLines returned 0 lines")
+		t.Fatalf("extractCLLinesForTest returned 0 lines")
 	}
 
 	var parts []string
@@ -129,25 +111,15 @@ func TestChromaCLSpansRebuildSourceViaConcat(t *testing.T) {
 	}
 }
 
-// TestChromaCLSpansRebuildSourceWithoutTrailingNewline covers the edge case
-// where the source has no trailing newline. The last line emitted by chroma
-// does not carry a trailing '\n', so concatenation recovers the original
-// content verbatim — confirming the contract holds regardless of trailing
-// newline presence.
-func TestChromaCLSpansRebuildSourceWithoutTrailingNewline(t *testing.T) {
+// TestHighlightCLSpansRebuildSourceWithoutTrailingNewline covers the edge case
+// where the source has no trailing newline. The last rendered line does not
+// carry a trailing '\n', so concatenation recovers the original content
+// verbatim — confirming the contract holds regardless of trailing newline
+// presence.
+func TestHighlightCLSpansRebuildSourceWithoutTrailingNewline(t *testing.T) {
 	const src = "line1\nline2"
-	lexer := chroma.Coalesce(lexers.Get("go"))
-	iterator, err := lexer.Tokenise(nil, src)
-	if err != nil {
-		t.Fatalf("tokenise: %v", err)
-	}
-	formatter := chromahtml.New(chromahtml.WithClasses(true), chromahtml.TabWidth(4))
-	var buf bytes.Buffer
-	if err := formatter.Format(&buf, styles.Get("github"), iterator); err != nil {
-		t.Fatalf("format: %v", err)
-	}
-	inner := extractCodeBlockForTest(buf.String())
-	lines := splitChromaLines(inner)
+	out := string(highlightCode(src, "main.go"))
+	lines := extractCLLinesForTest(out)
 	var parts []string
 	for _, lineHTML := range lines {
 		parts = append(parts, stripTagsForTest(lineHTML))
@@ -157,20 +129,55 @@ func TestChromaCLSpansRebuildSourceWithoutTrailingNewline(t *testing.T) {
 	}
 }
 
-// extractCodeBlockForTest returns the content between <code> and the last
-// </code> in the supplied chroma HTML. Mirrors the inline logic in
-// wrapLineNumbers.
-func extractCodeBlockForTest(s string) string {
-	const (
-		codeOpen  = "<code>"
-		codeClose = "</code>"
-	)
-	start := strings.Index(s, codeOpen)
-	end := strings.LastIndex(s, codeClose)
-	if start < 0 || end < 0 || end <= start {
-		return s
+// TestHighlightCodeLineCount pins that a source ending in a newline renders
+// exactly that many lines — no extra blank final line.
+func TestHighlightCodeLineCount(t *testing.T) {
+	const src = "a\nb\nc\n"
+	out := string(highlightCode(src, "main.go"))
+	if got := len(extractCLLinesForTest(out)); got != 3 {
+		t.Fatalf("rendered %d lines, want 3", got)
 	}
-	return s[start+len(codeOpen) : end]
+}
+
+// TestHighlightCodeEmitsLimnClasses guards the contract with style.css: the
+// highlighted DOM must use limn-* token classes (and the .limn container),
+// otherwise every token silently loses its color.
+func TestHighlightCodeEmitsLimnClasses(t *testing.T) {
+	out := string(highlightCode("func main() {}\n", "main.go"))
+	for _, needle := range []string{`class="limn"`, `class="limn-kwd"`, `class="limn-punct"`} {
+		if !strings.Contains(out, needle) {
+			t.Errorf("highlighted HTML missing %q", needle)
+		}
+	}
+	if strings.Contains(out, "chroma") {
+		t.Errorf("highlighted HTML still references chroma: %s", out)
+	}
+}
+
+// extractCLLinesForTest returns the inner HTML of every <span class="cl">
+// element. Tokens are nested inside .cl, so the first closing </span></span>
+// after the opening tag marks the end of the line.
+func extractCLLinesForTest(s string) []string {
+	const (
+		lineOpen  = `<span class="cl">`
+		lineClose = `</span></span>`
+	)
+	var lines []string
+	remainder := s
+	for {
+		idx := strings.Index(remainder, lineOpen)
+		if idx < 0 {
+			break
+		}
+		remainder = remainder[idx+len(lineOpen):]
+		endIdx := strings.Index(remainder, lineClose)
+		if endIdx < 0 {
+			break
+		}
+		lines = append(lines, remainder[:endIdx])
+		remainder = remainder[endIdx+len(lineClose):]
+	}
+	return lines
 }
 
 // stripTagsForTest emulates the DOM textContent accessor: it discards all

@@ -32,7 +32,7 @@ func TestEsctestDSR5(t *testing.T) {
 	wantReply(t, term, "\x1b[5n", "\x1b[0n", "esctest DSR5")
 }
 
-// CSI 6n reports REGION-RELATIVE under origin mode, matching xterm and esctest's test_cpr ("2;1R" here). Crane matches (RFC 0052 §2.8).
+// CSI 6n reports REGION-RELATIVE under origin mode, matching xterm and esctest's test_cpr ("2;1R" here). Serow matches (RFC 0052 §2.8).
 func TestEsctestDSR6CPRRegionRelative(t *testing.T) {
 	term, _ := replyTerm(6, 20)
 	feed(term, "\x1b[2;4r") // region rows 2..4

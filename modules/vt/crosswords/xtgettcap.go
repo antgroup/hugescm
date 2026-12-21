@@ -150,9 +150,9 @@ var xtgettcapTable = []xtgettcapCap{
 	{"696E697463", []byte("\x1bP1+r696E697463=5C455D343B25703125643B7267625C3A257032257B3235357D252A257B313030307D252F25322E32582F257033257B3235357D252A257B313030307D252F25322E32582F257034257B3235357D252A257B313030307D252F25322E32585C455C5C\x1b\\")},
 	// invis: SGR 8 hidden (attrHidden)
 	{"696E766973", []byte("\x1bP1+r696E766973=1B5B386D\x1b\\")},
-	// kbs: key encoder sends 0x7F for backspace (pkg/vt/key.go)
+	// kbs: key encoder sends 0x7F for backspace (modules/vt/key.go)
 	{"6B6273", []byte("\x1bP1+r6B6273=7F\x1b\\")},
-	// kcbt: Shift-Tab sends CSI Z (pkg/vt/key.go:400 KeyTab+Shift)
+	// kcbt: Shift-Tab sends CSI Z (modules/vt/key.go:400 KeyTab+Shift)
 	{"6B636274", []byte("\x1bP1+r6B636274=1B5B5A\x1b\\")},
 	// km: app keypad ESC=/ESC> (EscDispatch)
 	{"6B6D", []byte("\x1bP1+r6B6D\x1b\\")},

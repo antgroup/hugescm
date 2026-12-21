@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Resize-reflow semantics (ghostty Screen.zig resize tests asserting the current basco behavior; every divergence carries `// NB:`): a rows grow top-anchors the viewport (history unfolds from the top); column reflow treats every row above the anchor as scrollback and ignores DECAWM; the saved cursor is a plain (row,col,template,wrap) slot the column reflow does not remap (a resize must not home the cursor — SetSize's region reset is now a direct field write). Covered elsewhere (not duplicated): the oracle-parity reflow + wide-char remap pins and the SetSize saved-cursor/snapshot contracts in the other resize test files.
@@ -185,7 +185,7 @@ func TestResizeReflowShrinkColsOverflowGoesToScrollback(t *testing.T) {
 	}
 }
 
-// TestResizeReflowShrinkColsWraparoundDiverges "resize with wraparound off" (truncates: "01" retained) and 16149 "resize with wraparound on" (re-wraps it into the viewport: "23" with the overflow pushed above). Ghostty gates primary reflow on DECAWM (Terminal.zig resize); crane matches (RFC 0052 §2.4).
+// TestResizeReflowShrinkColsWraparoundDiverges "resize with wraparound off" (truncates: "01" retained) and 16149 "resize with wraparound on" (re-wraps it into the viewport: "23" with the overflow pushed above). Ghostty gates primary reflow on DECAWM (Terminal.zig resize); serow matches (RFC 0052 §2.4).
 func TestResizeReflowShrinkColsWraparoundDiverges(t *testing.T) {
 	term := newTerm(2, 4, 3)
 	feed(term, "\x1b[?7l")

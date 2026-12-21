@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // selection_text.go — the host copy payload with soft-wrapped rows rejoined; block = per-row ranges.
@@ -71,7 +71,7 @@ func (s *Surface) SelectionText() string {
 			kept = len(b) // a line with content extends the kept prefix
 		}
 		if len(b) >= selectionTextCap {
-			slog.Warn("crane: selection copy truncated at the cap", "cap", selectionTextCap)
+			slog.Warn("serow: selection copy truncated at the cap", "cap", selectionTextCap)
 			return string(b[:kept])
 		}
 		if line == endLine {

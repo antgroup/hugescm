@@ -1,16 +1,16 @@
 package crosswords
 
-// grapheme_parity_test.go: RFC 0005 parity gate, lookahead print vs legacy.
+// grapheme_parity_test.go: legacy RFC 0005 parity gate, lookahead print vs legacy.
 
 import (
 	"fmt"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
-// legacyPrintCodepoints: pre-RFC-0005 PrintCodepoints body (parity oracle).
-func legacyPrintCodepoints(t *Crosswords, cps []rune) {
+// legacyPrintSlice: pre-RFC-0005 PrintSlice body (parity oracle).
+func legacyPrintSlice(t *Crosswords, cps []rune) {
 	if !t.mode.Has(ModeGraphemeCluster) {
 		for _, cp := range cps {
 			t.Print(cp)
@@ -55,8 +55,8 @@ func runParity(t *testing.T, name string, ops []string) {
 	t.Helper()
 	legacy, next := newTerm(4, 20, 2), newTerm(4, 20, 2)
 	for _, op := range ops {
-		legacyPrintCodepoints(legacy, []rune(op))
-		next.PrintCodepoints([]rune(op))
+		legacyPrintSlice(legacy, []rune(op))
+		next.PrintSlice([]rune(op))
 	}
 	if a, b := termCellDump(legacy), termCellDump(next); a != b {
 		t.Fatalf("%s: cell dump diverged\n legacy: %s\n new:    %s", name, a, b)
@@ -66,7 +66,7 @@ func runParity(t *testing.T, name string, ops []string) {
 	}
 }
 
-// TestGraphemeParityGlueClasses - the RFC 0005 corpus of glue-class shapes.
+// TestGraphemeParityGlueClasses - the legacy RFC 0005 corpus of glue-class shapes.
 func TestGraphemeParityGlueClasses(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -136,8 +136,8 @@ func TestGraphemeParityGlueClasses(t *testing.T) {
 func TestGraphemeParityWrapCrossing(t *testing.T) {
 	legacy, next := newTerm(4, 8, 0), newTerm(4, 8, 0)
 	cps := []rune("中文中❤\ufe0f文\U0001F468\u200d\U0001F469\u200d\U0001F467中")
-	legacyPrintCodepoints(legacy, cps)
-	next.PrintCodepoints(cps)
+	legacyPrintSlice(legacy, cps)
+	next.PrintSlice(cps)
 	if a, b := termCellDump(legacy), termCellDump(next); a != b {
 		t.Fatalf("wrap-crossing cells diverged:\n legacy: %s\n new:    %s", a, b)
 	}
@@ -153,8 +153,8 @@ func TestGraphemeParityLegacyMode(t *testing.T) {
 		feed(term, "\x1b[?2027l")
 	}
 	cps := []rune("\U0001F468\u200d\U0001F469中文")
-	legacyPrintCodepoints(legacy, cps)
-	next.PrintCodepoints(cps)
+	legacyPrintSlice(legacy, cps)
+	next.PrintSlice(cps)
 	if a, b := altPlain(legacy), altPlain(next); a != b {
 		t.Fatalf("legacy-mode text diverged: %q vs %q", a, b)
 	}

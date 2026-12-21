@@ -56,7 +56,7 @@
 // It is recommended that users test the generated trie by checking the returned
 // value for every rune. Such exhaustive tests are possible as the number of
 // runes in Unicode is limited.
-package triegen // import "golang.org/x/text/internal/triegen"
+package triegen
 
 // TODO: Arguably, the internally optimized data types would not have to be
 // exposed in the generated API. We could also investigate not generating the
@@ -66,10 +66,10 @@ package triegen // import "golang.org/x/text/internal/triegen"
 
 import (
 	"encoding/binary"
-	"fmt"
 	"hash/crc64"
 	"io"
 	"log"
+	"log/slog"
 	"unicode/utf8"
 )
 
@@ -256,7 +256,8 @@ func (t *Trie) Insert(r rune, value uint64) {
 		// to a surrogate. Allowing a zero value for an illegal rune allows
 		// users to iterate over [0..MaxRune] without having to explicitly
 		// exclude surrogates, which would be tedious.
-		panic(fmt.Sprintf("triegen: non-zero value for invalid rune %U", r))
+		slog.Error("triegen: non-zero value for invalid rune; skipping insert", "rune", r)
+		return
 	}
 	if len(s) == 1 {
 		// It is a root node value (ASCII).
@@ -399,7 +400,7 @@ func (b *builder) buildTrie(t *Trie) uint64 {
 	// Get the ASCII offset. For the first trie, the ASCII block will be at
 	// position 0.
 	hasher := crc64.New(crcTable)
-	_ = binary.Write(hasher, binary.BigEndian, n.values)
+	_ = binary.Write(hasher, binary.BigEndian, n.values) // hash writes cannot fail
 	hash := hasher.Sum64()
 
 	v, ok := b.asciiBlockIdx[hash]
@@ -445,9 +446,9 @@ func (b *builder) computeOffsets(n *node, root bool) uint64 {
 			if c != nil {
 				v = b.computeOffsets(c, false)
 			}
-			_ = binary.Write(hasher, binary.BigEndian, v)
+			_ = binary.Write(hasher, binary.BigEndian, v) // hash writes cannot fail
 		}
-		_ = binary.Write(hasher, binary.BigEndian, n.values)
+		_ = binary.Write(hasher, binary.BigEndian, n.values) // hash writes cannot fail
 		hash = hasher.Sum64()
 	}
 

@@ -182,17 +182,16 @@ func (w *Worktree) excludeIgnoredChanges(changes merkletrie.Changes) merkletrie.
 		}
 		// Del
 		if ch.To == nil {
-			rmItems[strings.ToLower(ch.From.String())] = ch
+			rmItems[canonicalName(ch.From.String())] = ch
 			continue
 		}
-		// modified
 		if w.unifyChangeFileMode(&ch) {
 			continue
 		}
 		res = append(res, ch)
 	}
 	for _, ch := range newItems {
-		name := strings.ToLower(ch.To.String())
+		name := canonicalName(ch.To.String())
 		if c, ok := rmItems[name]; ok {
 			if !bytes.Equal(c.From.Hash(), ch.To.Hash()) {
 				ch.From = c.From

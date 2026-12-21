@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -203,13 +204,18 @@ func TestKittyQueryFileMediaAndShmProbe(t *testing.T) {
 
 	// The SharedMemory medium LANDED (kitty_shm_unix.go) — the old "negotiation EINVAL" probe contract is gone: a=q,t=s now runs the real decode, so a probe naming a MISSING object answers the medium's own ENOENT (a probe naming a real object answers OK — kitty_shm_test.go).
 	shm := newTerm(4, 8, 10)
-	shmName := base64.StdEncoding.EncodeToString([]byte("/crane-no-such-probe-shm"))
+	shmName := base64.StdEncoding.EncodeToString([]byte("/serow-no-such-probe-shm"))
 	rsp, ok = shm.parseKittyAPC([]byte("G" + "a=q,i=5,f=32,s=1,v=1,t=s;" + shmName))
 	if !ok {
 		t.Fatal("shm probe ok=false, want true")
 	}
-	if got := rsp.response; !strings.Contains(got, "ENOENT: file not found") {
-		t.Errorf("a=q,t=s response=%q, want the real decode's ENOENT (missing object)", got)
+	// POSIX shm landed (kitty_shm_unix.go); Windows and other hosts refuse the medium up front.
+	wantShm := "ENOENT: file not found"
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		wantShm = "EINVAL: unsupported medium"
+	}
+	if got := rsp.response; !strings.Contains(got, wantShm) {
+		t.Errorf("a=q,t=s response=%q, want %s", got, wantShm)
 	}
 }
 
@@ -265,9 +271,9 @@ func TestKittyFileMediaZlibCombo(t *testing.T) {
 
 // TestKittyMediaCapBoundary pins the limit+1 ceiling on both bounded paths (whole-file S=0 and zlib inflate) with the MAX_SIZE ceiling shrunk to a byte-scale var (kittyMaxGraphicBytes is a package var exactly for this): body == cap is E2BIG, body == cap-1 is OK (cap+1-window compare plus the produced-size check).
 func TestKittyMediaCapBoundary(t *testing.T) {
-	restore := kittyMaxGraphicBytes
+	old := kittyMaxGraphicBytes
 	kittyMaxGraphicBytes = 512
-	defer func() { kittyMaxGraphicBytes = restore }()
+	t.Cleanup(func() { kittyMaxGraphicBytes = old })
 
 	dir := t.TempDir()
 	atCap := kittyFileTestPath(t, dir, "at-cap.raw", bytes.Repeat([]byte{0x77}, 513))

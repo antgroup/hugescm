@@ -182,7 +182,7 @@ func (w *kittyClipWriteState) data(meta *kittyClipMetadata, payload []byte) erro
 	if w.current < 0 {
 		if len(w.entries) >= kittyClipMaxWriteMimes {
 			// Silently ignored — the transaction lives on without this mime.
-			slog.Debug("crane: kitty clip write has too many mimes, ignoring", "mime", meta.mime)
+			slog.Debug("serow: kitty clip write has too many mimes, ignoring", "mime", meta.mime)
 			return nil
 		}
 		w.entries = append(w.entries, kittyClipWriteEntry{
@@ -251,7 +251,7 @@ func (w *kittyClipWriteState) alias(meta *kittyClipMetadata, payload []byte) err
 			continue
 		}
 		if len(w.aliases) >= kittyClipMaxWriteAliases {
-			slog.Debug("crane: kitty clip write has too many aliases, ignoring")
+			slog.Debug("serow: kitty clip write has too many aliases, ignoring")
 			return nil
 		}
 		w.aliases = append(w.aliases, kittyClipWriteAlias{
@@ -327,7 +327,7 @@ type errKittyClipSentinel string
 
 func (e errKittyClipSentinel) Error() string { return string(e) }
 
-// kittyClipGrants is the session password-grant table: a request carrying a granted pw would skip an embedder's permission prompt (crane mints none in production yet).
+// kittyClipGrants is the session password-grant table: a request carrying a granted pw would skip an embedder's permission prompt (serow mints none in production yet).
 type kittyClipGrants struct {
 	entries []kittyClipGrantEntry
 }

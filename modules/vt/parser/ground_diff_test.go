@@ -27,7 +27,7 @@ type refRecorder struct{ evs []refEv }
 
 func (rec *refRecorder) Print(c rune)      { rec.evs = append(rec.evs, refEv{kind: "print", r: c}) }
 func (rec *refRecorder) PrintStr(s string) { rec.evs = append(rec.evs, refEv{kind: "printstr", s: s}) }
-func (rec *refRecorder) PrintCodepoints(cps []rune) {
+func (rec *refRecorder) PrintSlice(cps []rune) {
 	rec.evs = append(rec.evs, refEv{kind: "printcps", cps: append([]rune(nil), cps...)})
 }
 func (rec *refRecorder) Execute(b byte) { rec.evs = append(rec.evs, refEv{kind: "exec", b: b}) }
@@ -359,7 +359,7 @@ func fmtEv(e refEv) string {
 	case "printstr":
 		return fmt.Sprintf("PrintStr(%q)", e.s)
 	case "printcps":
-		return fmt.Sprintf("PrintCodepoints(%q)", string(e.cps))
+		return fmt.Sprintf("PrintSlice(%q)", string(e.cps))
 	case "print":
 		return fmt.Sprintf("Print(%q)", e.r)
 	case "exec":

@@ -4,7 +4,7 @@ package crosswords
 import (
 	"strconv"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
@@ -80,7 +80,7 @@ func (t *Crosswords) Put(b byte) {
 		return
 	}
 	if t.sixel != nil {
-		_ = t.sixel.put(b)
+		_ = t.sixel.put(b) // malformed sixel bytes drop; Unhook discards the raster
 	}
 }
 
@@ -98,7 +98,7 @@ func (t *Crosswords) PutSlice(b []byte) {
 		return
 	}
 	for i := range b {
-		_ = t.sixel.put(b[i])
+		_ = t.sixel.put(b[i]) // malformed sixel bytes drop; Unhook discards the raster
 	}
 }
 
@@ -182,6 +182,9 @@ func (t *Crosswords) replyDECRQSS(setting []byte) {
 		} else {
 			t.writeTTYf("\x1bP1$r%d*|\x1b\\", int(t.grid.ScreenLines()))
 		}
+	case ">4m": // XTQMODKEYS DECRQSS form — the payload `CSI ? 4 m` echoes: the tracked modifyOtherKeys level.
+		lv, _ := t.ModifyOtherKeys()
+		t.writeTTYf("\x1bP1$r>4;%dm\x1b\\", lv)
 	case "t": // DECSLPP — lines per page (tracked value, else the screen height).
 		if t.linesPerPage != 0 {
 			t.writeTTYf("\x1bP1$r%dt\x1b\\", t.linesPerPage)

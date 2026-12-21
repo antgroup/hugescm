@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
 var (
-	colorCursorA = ui.RGBA(0, 0, 0, 0.45).A
-	colorSelA    = ui.RGBA(0, 0, 0, 0.35).A
+	colorCursorA = s.RGBA(0, 0, 0, 0.45).A
+	colorSelA    = s.RGBA(0, 0, 0, 0.35).A
 )
 
 // TestTerminalThemeAssets walks the embedded catalog: every file parses
@@ -38,11 +38,11 @@ func TestTerminalThemeAssets(t *testing.T) {
 		if th.Name != name {
 			t.Errorf("theme %s carries name %q", name, th.Name)
 		}
-		if th.BG == (ui.Color{}) || th.FG == (ui.Color{}) || th.Cursor == (ui.Color{}) || th.Sel == (ui.Color{}) {
+		if th.BG == (s.Color{}) || th.FG == (s.Color{}) || th.Cursor == (s.Color{}) || th.Sel == (s.Color{}) {
 			t.Errorf("theme %s misses a base slot: %+v", name, th)
 		}
 		for i, c := range th.ANSI {
-			if c == (ui.Color{}) {
+			if c == (s.Color{}) {
 				t.Errorf("theme %s: ansi slot %d is zero", name, i)
 			}
 		}
@@ -82,7 +82,7 @@ func rawAccent(t *testing.T, name string) string {
 // bases and all 16 ansi stops — the colors.go→TOML move must be
 // value-for-value, the accent's own slot included.
 func TestTerminalThemePortAudit(t *testing.T) {
-	hex := func(c ui.Color) string { return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B) }
+	hex := func(c s.Color) string { return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B) }
 	stops := func(th Theme) string {
 		parts := make([]string, 16)
 		for i, c := range th.ANSI {
@@ -239,7 +239,7 @@ func TestLightOptBake(t *testing.T) {
 	}
 	// one-light's ink is near-black: it must fold to soft black
 	// (#1f2328), not stay #000.
-	if light.FG == ui.RGB(0, 0, 0) {
+	if light.FG == s.RGB(0, 0, 0) {
 		t.Errorf("the pure-black ink did not fold to soft black")
 	}
 
@@ -263,23 +263,23 @@ func TestLightOptBake(t *testing.T) {
 	if !light.TrueOptActive() {
 		t.Fatal("the truecolor pass never armed on a light theme")
 	}
-	keepers := ui.RGB(0x40, 0x40, 0x40) // comfortably dark on fafafa
+	keepers := s.RGB(0x40, 0x40, 0x40) // comfortably dark on fafafa
 	if _, ok := light.AdaptTruecolorFg(keepers, light.BG, false); ok {
 		t.Errorf("a ≥4.5 fg was rewritten")
 	}
-	faint := ui.RGB(0xdd, 0xdd, 0xcc) // ~1.2:1 — under the 2.5 keep-exact floor
+	faint := s.RGB(0xdd, 0xdd, 0xcc) // ~1.2:1 — under the 2.5 keep-exact floor
 	if nudged, ok := light.AdaptTruecolorFg(faint, light.BG, false); !ok || nudged == faint {
 		t.Errorf("a sub-floor fg was left alone (%v — %v)", nudged, ok)
 	}
 	// A middling 4.13 fg rides the keep-exact escape (>= 2.5 is kept).
-	middling := ui.RGB(0x77, 0x77, 0x66)
+	middling := s.RGB(0x77, 0x77, 0x66)
 	if nudged, ok := light.AdaptTruecolorFg(middling, light.BG, false); ok {
 		t.Errorf("a keep-exact middle fg was rewritten (%v)", nudged)
 	}
-	if nudged, ok := light.AdaptTruecolorFg(ui.RGB(0, 0, 0), light.BG, false); !ok || nudged == ui.RGB(0, 0, 0) {
+	if nudged, ok := light.AdaptTruecolorFg(s.RGB(0, 0, 0), light.BG, false); !ok || nudged == s.RGB(0, 0, 0) {
 		t.Errorf("pure black did not fold to soft black (%v)", nudged)
 	}
-	if _, ok := light.AdaptTruecolorFg(ui.RGB(0xff, 0xff, 0xff), light.BG, false); !ok {
+	if _, ok := light.AdaptTruecolorFg(s.RGB(0xff, 0xff, 0xff), light.BG, false); !ok {
 		t.Errorf("a pure-white fg got no verdict at all")
 	}
 }

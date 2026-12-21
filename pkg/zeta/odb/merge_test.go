@@ -168,10 +168,10 @@ wine
 `
 
 	const textB = `celery
-garlic
 salmon
-tomatoes
+garlic
 onions
+tomatoes
 wine
 `
 	s, conflict, err := diferenco.DefaultMerge(t.Context(), textO, textA, textB, "a.txt", "a.txt", "b.txt")
@@ -211,10 +211,10 @@ wine
 `
 
 	const textB = `celery
-garlic
 salmon
-tomatoes
+garlic
 onions
+tomatoes
 wine
 `
 	d := &ODB{root: "/tmp/git-merge-file"}
@@ -251,6 +251,43 @@ wine
 `
 	d := &ODB{root: "/tmp/diff3-merge"}
 	s, conflict, err := d.Diff3Merge(t.Context(), textO, textA, textB, "a.txt", "a.txt", "b.txt")
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "conflict: %v\n\n\n%s\n", conflict, s)
+}
+
+func TestMerge4(t *testing.T) {
+	const textO = `celery
+garlic
+onions
+salmon
+tomatoes
+wine
+`
+
+	const textA = `celery
+garlic
+onions
+salmon
+tomatoes
+wine
+0000
+00000
+`
+
+	const textB = `celery
+garlic
+onions
+salmon
+tomatoes
+wine
+0000
+00000
+77777
+`
+	d := &ODB{root: "/tmp/git-merge-file"}
+	s, conflict, err := d.ExternalMerge(t.Context(), textO, textA, textB, "a.txt", "a.txt", "b.txt")
 	if err != nil {
 		return
 	}

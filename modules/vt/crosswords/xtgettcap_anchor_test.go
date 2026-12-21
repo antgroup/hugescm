@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
-// xtgettcap_anchor_test.go — the behavioral half of the XTGETTCAP audit: every high-frequency capability in xtgettcapTable is pinned by exercising the REAL sequence and asserting the terminal's REAL behavior. If a capability is ever removed or regresses, these fail BEFORE the table starts advertising something crane no longer does (the table alone cannot know). Entries not pinned here fall under either the xtgettcap wire tests (xtgettcap_test.go) or existing behavior tests elsewhere (underlines: sgr_test.go; alt screen / line wrap: modes tests; the table's own ordering: TestXTGETTCAPTableInvariant).
+// xtgettcap_anchor_test.go — the behavioral half of the XTGETTCAP audit: every high-frequency capability in xtgettcapTable is pinned by exercising the REAL sequence and asserting the terminal's REAL behavior. If a capability is ever removed or regresses, these fail BEFORE the table starts advertising something serow no longer does (the table alone cannot know). Entries not pinned here fall under either the xtgettcap wire tests (xtgettcap_test.go) or existing behavior tests elsewhere (underlines: sgr_test.go; alt screen / line wrap: modes tests; the table's own ordering: TestXTGETTCAPTableInvariant).
 
 func TestCapAnchorSync2026(t *testing.T) {
 	// Sync's DECSET ?2026 arm/ESU really gates presentation (terminal_sync.go).
@@ -118,7 +118,7 @@ func TestCapAnchorXT_DA1_XTVERSION(t *testing.T) {
 	}
 	pty.Reset()
 	feed(term, "\x1b[>0q")
-	if got, want := pty.String(), "\x1bP>|crane "+CrosswordsVersion+"\x1b\\"; got != want {
+	if got, want := pty.String(), "\x1bP>|serow "+CrosswordsVersion+"\x1b\\"; got != want {
 		t.Fatalf("XTVERSION = %q, want %q", got, want)
 	}
 }

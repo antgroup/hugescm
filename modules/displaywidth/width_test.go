@@ -1018,6 +1018,11 @@ func TestTR51Conformance(t *testing.T) {
 			{"👋🏻", 2, "waving hand + light skin tone"},
 			{"🧑🏽", 2, "person + medium skin tone"},
 			{"👶🏿", 2, "baby + dark skin tone"},
+			{"☝🏻", 2, "index pointing up + light skin tone (text-default base)"},
+			{"✌🏽", 2, "victory hand + medium skin tone"},
+			{"✍🏿", 2, "writing hand + dark skin tone"},
+			{"⛹🏻", 2, "person bouncing ball + light skin tone"},
+			{"🕵🏿", 2, "detective + dark skin tone"},
 			{"👩🏼", 2, "woman + medium-light skin tone"},
 		}
 
@@ -1176,6 +1181,26 @@ func TestGraphemesControlSequences(t *testing.T) {
 					b, gotBytes, expectedBytes)
 			}
 		})
+	}
+}
+
+func TestEmojiModifierWidensTextDefaultBase(t *testing.T) {
+	tests := []struct {
+		s    string
+		want int
+	}{
+		{"☝", 1},           // bare text-default base stays narrow
+		{"☝️", 2},          // VS16 requests the emoji form
+		{"☝\U0001F3FB", 2}, // a skin tone modifier does the same
+		{"✌\U0001F3FD", 2},
+		{"✍\U0001F3FF", 2},
+		// An orphan modifier attached to a non-base must not widen that cell.
+		{"\"\U0001F3FF\"", 2},
+	}
+	for _, tt := range tests {
+		if got := String(tt.s); got != tt.want {
+			t.Errorf("String(%q) = %d, want %d", tt.s, got, tt.want)
+		}
 	}
 }
 

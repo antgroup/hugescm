@@ -95,7 +95,7 @@ func openKittyShm(name string) (f *os.File, size int, unlink func(), failMsg str
 		if err != nil {
 			return nil, 0, nil, "ENOENT: file not found"
 		}
-		unlink = func() { _ = os.Remove("/dev/shm/" + trimmed) }
+		unlink = func() { _ = os.Remove("/dev/shm/" + trimmed) } // best-effort cleanup
 	}
 	st, err := f.Stat()
 	if err != nil {

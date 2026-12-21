@@ -86,6 +86,28 @@ func (p *Params) Groups() [][]uint16 {
 	}
 }
 
+// appendTo renders the parameter list as CSI parameter bytes.
+func (p *Params) appendTo(dst []byte) []byte {
+	it := p.Iter()
+	firstGroup := true
+	for {
+		g, ok := it.Next()
+		if !ok {
+			return dst
+		}
+		if !firstGroup {
+			dst = append(dst, ';')
+		}
+		firstGroup = false
+		for i, v := range g {
+			if i != 0 {
+				dst = append(dst, ':')
+			}
+			dst = strconv.AppendUint(dst, uint64(v), 10)
+		}
+	}
+}
+
 // String formats as "[p1;p2:3]" — params separated by ";" and subparams by ":"; used by tests + diagnostics (the differential harness compares screen bytes, not Params shape).
 func (p *Params) String() string {
 	var b []byte

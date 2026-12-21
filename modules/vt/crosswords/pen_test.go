@@ -5,7 +5,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // TestPrintStrBulkMarksStyled pins the may-reference bit: the PrintStr bulk fast path writes styled cells through Row.MutRange, which the style sweep gates on Row.Styled — an unmarked row would let the sweep free live ids under the lazy pen (the sweep-side machinery itself is pinned at grid/style_test.go).
@@ -63,7 +63,7 @@ func TestSwapAltCopyCursorRestylesIntoDestination(t *testing.T) {
 	}
 }
 
-// TestSwapAlt1049PenZeroed documents the ?1049 contract (red line: crane does NOT carry the pen into the alt screen — upstream does; recorded so a future convergence is a deliberate act against this test + oracle-full, not drift).
+// TestSwapAlt1049PenZeroed documents the ?1049 contract (red line: serow does NOT carry the pen into the alt screen — upstream does; recorded so a future convergence is a deliberate act against this test + oracle-full, not drift).
 func TestSwapAlt1049PenZeroed(t *testing.T) {
 	term := newTerm(4, 40, 0)
 	feed(term, "\x1b[31m")

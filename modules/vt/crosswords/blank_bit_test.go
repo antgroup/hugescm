@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // The row blank memo (grid.Row.Blank) must never lie about content: true means every cell is the zero Cell, so an erase that consults the memo may skip the write and the dirty mark. The invariant sweep rides the same randomized operation menu as the damage soundness differential, adding the bg-colored erase arms (an erase carrying a background writes non-zero cells and is NOT blank — the ghostty 2178e635d rule).
@@ -35,6 +35,27 @@ func TestBlankBitNeverCoversContent(t *testing.T) {
 					t.Fatalf("iter %d chunk %q: row %d col %d holds %#x but the row claims blank", i, chunk, r, c, uint64(cell))
 				}
 			}
+		}
+	}
+}
+
+// ED 1 on the second row must erase row 0; the cursor row is erased only through the cursor column.
+func TestED1ErasesRowAboveCursorOnSecondLine(t *testing.T) {
+	term := newTerm(10, 10, 0)
+	feed(term, "AAAAAAAAAA\r\nBBBBBBBBBB\x1b[2;6H\x1b[1J")
+	for c := range 10 {
+		if got := cellAt(term, 0, grid.Column(c)).Char(); got != 0 {
+			t.Fatalf("row 0 col %d survived ED 1: %q", c, got)
+		}
+	}
+	for c := range 10 {
+		got := cellAt(term, 1, grid.Column(c)).Char()
+		want := rune(0)
+		if c >= 6 {
+			want = 'B'
+		}
+		if got != want {
+			t.Fatalf("row 1 col %d = %q want %q", c, got, want)
 		}
 	}
 }

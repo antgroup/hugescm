@@ -1,4 +1,4 @@
-// scanners.go — the parser's shared scan-and-decode helpers: the byte-class RUN SCANNERS live behind find* entry points provided by scanners_std.go (SWAR, the default) or scanners_simd.go (the cranesimd-gated vector path over the always-compiled swar baseline in scanners_swar.go); this file keeps the UTF-8 machinery both builds share.
+// scanners.go — the parser's shared scan-and-decode helpers: the byte-class RUN SCANNERS live behind find* entry points provided by scanners_std.go (SWAR, the default) or scanners_simd.go (the serowsimd-gated vector path over the always-compiled swar baseline in scanners_swar.go); this file keeps the UTF-8 machinery both builds share.
 package parser
 
 // maximalSubpart returns the length of the maximal valid subpart of a UTF-8 sequence starting at p[0] (Unicode Table 3-7 / W3C "U+FFFD Substitution of Maximal Subparts"); each maximal subpart maps to exactly one U+FFFD when reporting invalid input.

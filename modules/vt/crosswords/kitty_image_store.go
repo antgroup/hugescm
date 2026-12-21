@@ -2,6 +2,7 @@
 package crosswords
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -31,6 +32,12 @@ func (t *Crosswords) ensureKittyStores() {
 // uncharges for the swap (reseatGraphicsLedger).
 const kittyStoreCapBytes = 256 << 20
 
+// kittyVirtualPlacementBytes charges one virtual placement's map/struct overhead against the pool.
+const kittyVirtualPlacementBytes = 64
+
+// kittyVirtualPlacementMaxEntries bounds the U+10EEEE registry under a placement flood.
+const kittyVirtualPlacementMaxEntries = 4096
+
 // storeKittyImage stores (or replaces) a transmit-only kitty image at imageID — pixels wait for a placement before the GPU; imageNumber rides for d=n deletion, newest-wins. TransmitTime doubles as the texture generation: a re-store of the SAME id must advance strictly past the prior store and recorded upload time or the new pixels never re-upload. The ledger adjusts on replace; the pool evicts oldest-first.
 func (t *Crosswords) storeKittyImage(imageID uint32, imageNumber uint32, gd graphics.GraphicData) {
 	t.ensureKittyStores()
@@ -52,6 +59,7 @@ func (t *Crosswords) storeKittyImage(imageID uint32, imageNumber uint32, gd grap
 	// Byte-ledger: charge the new payload (an old charge for the same id is unloaded inside), then evict oldest-charged entries over cap (each eviction sweeps placements via deleteKittyImages).
 	t.dropKittyPendingImage(imageID)
 	t.kittyImages[imageID] = gd
+	t.kittyImageVersion++
 	t.chargeKittyImage(imageID)
 	if imageNumber > 0 {
 		t.kittyImageNumbers[imageNumber] = imageID
@@ -81,13 +89,24 @@ func (t *Crosswords) dropKittyPendingImage(imageID uint32) {
 	t.kittyPendingImages = out
 }
 
-// ReadKittyVirtualPlacements copies the virtual-placement registry into the renderer-facing read model for the renderer's U+10EEEE placeholder scan; the map never leaves the core. Call under the Surface lock (RenderState snapshot); nil when nothing is registered.
+// ReadKittyVirtualPlacements copies the virtual-placement registry into the renderer-facing read model for the renderer's U+10EEEE placeholder scan; the map never leaves the core, and entries ascend by (imageID, placementID). Call under the Surface lock (RenderState snapshot); nil when nothing is registered.
 func (t *Crosswords) ReadKittyVirtualPlacements() []graphics.VirtualPlacement {
 	if len(t.kittyVirtualPlacements) == 0 {
 		return nil
 	}
-	gs := make([]graphics.VirtualPlacement, 0, len(t.kittyVirtualPlacements))
-	for _, p := range t.kittyVirtualPlacements {
+	keys := make([]kittyVPKey, 0, len(t.kittyVirtualPlacements))
+	for k := range t.kittyVirtualPlacements {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b kittyVPKey) int {
+		if c := cmp.Compare(a.imageID, b.imageID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.placementID, b.placementID)
+	})
+	gs := make([]graphics.VirtualPlacement, 0, len(keys))
+	for _, k := range keys {
+		p := t.kittyVirtualPlacements[k]
 		gs = append(gs, graphics.VirtualPlacement{
 			ImageID:     p.imageID,
 			PlacementID: p.placementID,
@@ -159,9 +178,36 @@ func (t *Crosswords) ensureKittyUpload(imageID uint32) bool {
 // placeVirtualGraphic registers a metadata-only virtual placement; the renderer scans the U+10EEEE placeholder cells and resolves each via resolveVirtualPlacement. Idempotent in the placement_id.
 func (t *Crosswords) placeVirtualGraphic(p kittyVirtualPlacement) {
 	t.ensureKittyStores()
-	t.kittyVirtualPlacements[kittyVPKey{p.imageID, p.placementID}] = p
+	key := kittyVPKey{p.imageID, p.placementID}
+	if _, ok := t.kittyVirtualPlacements[key]; !ok && len(t.kittyVirtualPlacements) >= kittyVirtualPlacementMaxEntries {
+		for victim := range t.kittyVirtualPlacements {
+			t.dropKittyVirtualPlacement(uint64(victim.imageID)<<32 | uint64(victim.placementID))
+			break
+		}
+	}
+	t.kittyVirtualPlacements[key] = p
+	t.gfxLedger.charge(kittyVirtualPlacementKey(p.imageID, p.placementID), kittyVirtualPlacementBytes)
+	t.kittyVirtualVersion++
 	t.markFullyDamaged()
 }
+
+// dropKittyVirtualPlacement removes one registry entry by (imageID<<32 | placementID).
+func (t *Crosswords) dropKittyVirtualPlacement(packed uint64) {
+	key := kittyVPKey{imageID: uint32(packed >> 32), placementID: uint32(packed)}
+	if _, ok := t.kittyVirtualPlacements[key]; !ok {
+		return
+	}
+	delete(t.kittyVirtualPlacements, key)
+	t.gfxLedger.drop(kittyVirtualPlacementKey(key.imageID, key.placementID))
+	t.kittyVirtualVersion++
+	t.markFullyDamaged()
+}
+
+// KittyVirtualVersion advances on every virtual-placement mutation.
+func (t *Crosswords) KittyVirtualVersion() uint64 { return t.kittyVirtualVersion }
+
+// KittyImageVersion advances on every transmit-store mutation.
+func (t *Crosswords) KittyImageVersion() uint64 { return t.kittyImageVersion }
 
 // placeKitty dispatches a=p: fresh pixels are stored first; the virtual path (U=1) runs ensureKittyUpload + placeVirtualGraphic, the direct path inline-places at the cursor. A payload-less re-place uses whatever pixels are CURRENTLY stored, so re-placing after a frame switch re-renders the new frame.
 func (t *Crosswords) placeKitty(rsp kittyResponse) {
@@ -175,12 +221,12 @@ func (t *Crosswords) placeKitty(rsp kittyResponse) {
 	}
 	// Direct placement at the cursor: fresh pixels were stored above; without payload re-place the previously-stored image. The z= rides the same layer table the virtual path renders from.
 	if rsp.graphicData != nil {
-		t.placeInlineImageLayer(t.placementGD(*rsp.graphicData, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
+		t.placeInlineImageLayerOffset(t.placementGD(*rsp.graphicData, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex), rsp.cellXOffset, rsp.cellYOffset)
 		return
 	}
 	t.ensureKittyStores()
 	if gd, ok := t.kittyImages[rsp.imageID]; ok {
-		t.placeInlineImageLayer(t.placementGD(gd, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex))
+		t.placeInlineImageLayerOffset(t.placementGD(gd, rsp.columns, rsp.rows), rsp.cursorMove, rsp.zIndex, graphics.ImageLayerFromZ(rsp.zIndex), rsp.cellXOffset, rsp.cellYOffset)
 	}
 }
 

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // renderstate_extras_test.go pins the snapExtras intern-map bound: OSC 8 constructs a fresh *Hyperlink per emission (ExtrasKey.HL rides by pointer), so the map grows PER-EMISSION and must be rebuilt from the snapshot's own rows once snapExtrasCap NEW interning accumulate. Invariant checked after every Update: every Extra pointer reachable from rs.rows is still present in the map under its content key with pointer identity — no entry a row references was dropped by a rebuild (the renderer's Hyperlink identity compare depends on one content = one pointer). The map SIZE is phase-dependent (bounded between rebuilds by referenced set + cap new entries) — size assertions live in the individual tests.
@@ -434,6 +434,23 @@ func TestRenderState_IncrementalTracksScrollbackAndSelection(t *testing.T) {
 		{label: "scroll back to live", apply: func(*testing.T, *Surface) { s.Scroll(-7) }},
 		nopStep("steady again after returning to the live screen"),
 	})
+}
+
+// TestRenderState_SteadyStateUpdateDoesNotAllocate pins the retired-row free list: a scrolling frame recycles the replaced snapshot rows instead of dropping one per frame.
+func TestRenderState_SteadyStateUpdateDoesNotAllocate(t *testing.T) {
+	s := newTestSurface(t, 12, 4)
+	rs := s.NewRenderState()
+	line := []byte("serow frame\r\n")
+	for range 8 {
+		s.Inject(line)
+		rs.Update()
+	}
+	if got := testing.AllocsPerRun(16, func() {
+		s.Inject(line)
+		rs.Update()
+	}); got != 0 {
+		t.Fatalf("steady-state scroll frame allocates %v times, want 0", got)
+	}
 }
 
 func TestRenderState_IncrementalFullDamageForcesAllDirtyRows(t *testing.T) {

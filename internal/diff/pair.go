@@ -26,18 +26,28 @@ func (p *Pair) NoDifferences() bool {
 	return !p.Binary && !p.Truncated && !p.OldMissing && !p.NewMissing && p.Old == p.New
 }
 
-// NewPair folds one ReadBlobAt pair into a Pair.
-func NewPair(oldContent, newContent []byte, oldMiss, oldBin, oldTr, newMiss, newBin, newTr bool, oldSize, newSize int64) *Pair {
+// Side is one revision's read: the bytes and the flags the backend
+// reported.
+type Side struct {
+	Content   []byte
+	Missing   bool
+	Binary    bool
+	Truncated bool
+	Size      int64
+}
+
+// NewPair folds one revision pair into a Pair.
+func NewPair(oldSide, newSide Side) *Pair {
 	p := &Pair{
-		OldMissing: oldMiss,
-		NewMissing: newMiss,
-		Binary:     oldBin || newBin,
-		Truncated:  oldTr || newTr,
+		OldMissing: oldSide.Missing,
+		NewMissing: newSide.Missing,
+		Binary:     oldSide.Binary || newSide.Binary,
+		Truncated:  oldSide.Truncated || newSide.Truncated,
 	}
 	if !p.Binary && !p.Truncated {
-		p.Old, p.New = string(oldContent), string(newContent)
+		p.Old, p.New = string(oldSide.Content), string(newSide.Content)
 	}
-	if !p.Binary && !p.Truncated && oldSize <= MaxStatBytes && newSize <= MaxStatBytes {
+	if !p.Binary && !p.Truncated && oldSide.Size <= MaxStatBytes && newSide.Size <= MaxStatBytes {
 		// missing sides pass as empty strings, as git's numstat does
 		if st, err := diferenco.Stat(context.Background(), &diferenco.Options{S1: p.Old, S2: p.New}); err == nil {
 			p.Adds, p.Dels = st.Addition, st.Deletion

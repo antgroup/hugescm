@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // assertNoBlockAt fails when any cell of the w×h footprint at pos carries block state.

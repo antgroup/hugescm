@@ -5,15 +5,27 @@ package command
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/antgroup/hugescm/pkg/zeta"
 )
 
 type Rebase struct {
-	Args     []string `arg:"" help:"Upstream and branch to rebase (upstream branch to compare against and branch to rebase)"`
-	Onto     string   `name:"onto" help:"Rebase onto given branch" placeholder:"<revision>"`
+	Args     []string `arg:"" optional:"" help:"Upstream and branch to rebase (upstream branch to compare against and branch to rebase)"`
+	Onto     string   `name:"onto" help:"Rebase onto given branch" placeholder:"<newbase>"`
 	Abort    bool     `name:"abort" help:"Abort and checkout the original branch"`
 	Continue bool     `name:"continue" help:"Continue"`
+}
+
+const (
+	rebaseSummaryFormat = `%szeta rebase [--onto <newbase>] <<upstream> [<branch>]>
+%szeta rebase --abort
+%szeta rebase --continue`
+)
+
+func (c *Rebase) Summary() string {
+	or := W("   or: ")
+	return fmt.Sprintf(rebaseSummaryFormat, W("Usage: "), or, or)
 }
 
 func (c *Rebase) Run(ctx context.Context, g *Globals) error {

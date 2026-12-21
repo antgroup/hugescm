@@ -36,7 +36,7 @@ func newReadbackSurface(t *testing.T) (*Surface, *readbackRecorder) {
 	return s, r
 }
 
-// A BG color lifted from the crane default Nord theme (#2e3440), so the reply looks like a real default-theme readback.
+// A BG color lifted from the serow default Nord theme (#2e3440), so the reply looks like a real default-theme readback.
 var nordBG = ColorRGB{R: 0x2e, G: 0x34, B: 0x40}
 
 // dupHex is the 16-bit XParseColor doubling the OSC reply emits (byte→"ww"), reimplemented here so the test asserts the exact reply string without reaching into crosswords.
@@ -141,7 +141,7 @@ type colorReadbackDelegate struct {
 	mu      sync.Mutex
 	buf     bytes.Buffer
 	actions []SpecialColorAction
-	// theme answers a `?` for the highlight kinds (as crane's App does); nil entries = visitor silence for that kind.
+	// theme answers a `?` for the highlight kinds (as serow's App does); nil entries = visitor silence for that kind.
 	theme map[crosswords.SpecialColor]ColorRGB
 }
 
@@ -214,7 +214,7 @@ func TestOSCColorResolverAnswersHighlight(t *testing.T) {
 	s := newColorSurface(t, d)
 	s.Inject([]byte("\x1b]17;?\x07"))
 	s.Inject([]byte("\x1b]19;?\x07"))
-	s.Inject([]byte("\x1b]13;?\x1b\\"))  // mouse fg: crane has no source — silence
+	s.Inject([]byte("\x1b]13;?\x1b\\"))  // mouse fg: serow has no source — silence
 	s.Inject([]byte("\x1b]5;0;?\x1b\\")) // bold special: ditto
 	want := "\x1b]17;rgb:3333/3333/4444\x07" +
 		"\x1b]19;rgb:eeee/eeee/ffff\x07"

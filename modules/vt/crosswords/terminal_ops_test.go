@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Tests for the formerly-silent query/report families that terminal_ops.go now answers: XTWINOPS (14/16/18/21/22/23t), DECSTR (!p), DA3 (=c), DECXCPR (?6n) — and the XTGETTCAP table-reply side of the DCS seam (dcs_sixel.go → xtgettcap.go; the full contract is xtgettcap_test.go). Guard mode: every reply stops the moment the pty writer is dropped (nil writer), so headless construction stays silent.

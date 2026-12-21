@@ -6,12 +6,12 @@ import (
 	"testing"
 	utf8enc "unicode/utf8"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // search_reference_test.go pins [SearchGrid] against the pre-pooling algorithm it replaced (per-row string(runes) + strings.ToLower + strings.Index/regexp over strings): the rewrite folds per rune into a reused buffer and scans with bytes.Index/regexp over bytes, so the cheapest proof of behavior-identical output is to run both here over the same grid — ASCII, CJK, mixed-script rows, spacer neighborhoods, case folded and not, literal and regex.
 
-// referenceSearchGrid is the historical row-textform scan, verbatim.
+// referenceSearchGrid scans joined logical lines; a match reports its start row and the row holding its last cell.
 func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMatch {
 	if query == "" {
 		return nil
@@ -31,22 +31,41 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 	bot := int32(g.BottommostLine())
 	var hits []GridMatch
 	var runes []rune
+	var lineOf []int32
 	var colOf []int
 	var byteOffs []int
-	for line := top; line <= bot; line++ {
-		row := g.Row(grid.Line(line))
-		if row == nil {
-			continue
+	for line := top; line <= bot; {
+		endLine := line
+		for endLine < bot {
+			row := g.Row(grid.Line(endLine))
+			if row == nil || row.Len() == 0 || !row.At(grid.Column(row.Len()-1)).WrapLine() {
+				break
+			}
+			endLine++
 		}
 		runes = runes[:0]
+		lineOf = lineOf[:0]
 		colOf = colOf[:0]
-		for c := 0; c < len(row.Inner); c++ {
-			cell := row.At(grid.Column(c))
-			if cell.IsSpacer() || cell.IsLeadingSpacer() {
+		for l := line; l <= endLine; l++ {
+			row := g.Row(grid.Line(l))
+			if row == nil {
 				continue
 			}
-			runes = append(runes, cell.Char())
-			colOf = append(colOf, c)
+			hi := len(row.Inner) - 1
+			if l < endLine {
+				for hi >= 0 && row.At(grid.Column(hi)).Char() == 0 {
+					hi--
+				}
+			}
+			for c := 0; c <= hi; c++ {
+				cell := row.At(grid.Column(c))
+				if cell.IsSpacer() || cell.IsLeadingSpacer() {
+					continue
+				}
+				runes = append(runes, cell.Char())
+				lineOf = append(lineOf, l)
+				colOf = append(colOf, c)
+			}
 		}
 		text := string(runes)
 		if caseFold {
@@ -83,12 +102,19 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 				continue
 			}
 			end := colOf[lastR]
-			// The wide-lead tail now reports through the spacer (the glyph-atom END — the tint counts (End−Start+1) cells), so the reference carries the same lift or the A/B drifts by one column.
-			if end+1 < len(row.Inner) && row.At(grid.Column(end)).IsWide() {
+			// The wide-lead tail reports through the spacer (the glyph-atom END), so the reference carries the same lift.
+			if row := g.Row(grid.Line(lineOf[lastR])); row != nil && end+1 < len(row.Inner) && row.At(grid.Column(end)).IsWide() {
 				end++
 			}
-			hits = append(hits, GridMatch{Line: line, StartCol: uint16(colOf[startR]), EndCol: uint16(end)})
+			hits = append(hits, GridMatch{
+				Line:     int32(lineOf[startR]),
+				StartCol: uint16(colOf[startR]),
+				EndLine:  int32(lineOf[lastR]),
+				EndCol:   uint16(end),
+				endSet:   true,
+			})
 		}
+		line = endLine + 1
 	}
 	return hits
 }
@@ -105,26 +131,29 @@ func TestSearchGridMatchesReferenceScan(t *testing.T) {
 		name string
 		body string
 	}{
-		{"ascii", strings.Repeat("crane: line numbers 0012 and more crane text\r\n", 80)},
-		{"mixed", strings.Repeat("ascii 世 prefix crane A テスト middle crane B suffix\r\n", 80)},
-		{"cjk-dense", strings.Repeat("世テスト世crane世テスト\tyamada\r\n", 80)},
-		{"wide-tails", strings.Repeat("世crane\r\nx\r\n", 60)},
+		{"ascii", strings.Repeat("serow: line numbers 0012 and more serow text\r\n", 80)},
+		{"mixed", strings.Repeat("ascii 世 prefix serow A テスト middle serow B suffix\r\n", 80)},
+		{"cjk-dense", strings.Repeat("世テスト世serow世テスト\tyamada\r\n", 80)},
+		{"wide-tails", strings.Repeat("世serow\r\nx\r\n", 60)},
 		{"exact-tail", strings.Repeat("exactly  ' 十 six bytes here\r\n", 40)},
+		{"wrap-span", strings.Repeat("012345678901234567890123456789\r\n", 40)},
 	}
 	queries := []struct {
 		q    string
 		opts SearchOptions
 	}{
-		{"crane", SearchOptions{}},
-		{"CRANE", SearchOptions{}},
-		{"crane", SearchOptions{CaseSensitive: true}},
+		{"serow", SearchOptions{}},
+		{"SEROW", SearchOptions{}},
+		{"serow", SearchOptions{CaseSensitive: true}},
 		{"世", SearchOptions{}},
 		{"テスト", SearchOptions{}},
 		{"a世b", SearchOptions{}},
 		{"世世世", SearchOptions{}},
 		{"text  ", SearchOptions{}},
+		{"23456789", SearchOptions{}},
+		{"89012345", SearchOptions{}},
 		{`\d+`, SearchOptions{Regex: true}},
-		{`(crane|テ)\d*`, SearchOptions{Regex: true}},
+		{`(serow|テ)\d*`, SearchOptions{Regex: true}},
 	}
 
 	for _, b := range bodies {
@@ -139,10 +168,34 @@ func TestSearchGridMatchesReferenceScan(t *testing.T) {
 	}
 }
 
+// TestSearchGridFindsAcrossSoftWrap pins one hit across the wrap with StartCol on Line and EndCol on EndLine.
+func TestSearchGridFindsAcrossSoftWrap(t *testing.T) {
+	s := searchSurface(t, 24, 4, 20, "012345678901234567890123456789\r\n")
+	hits := s.SearchGrid("23456789", SearchOptions{})
+	var span *GridMatch
+	for i := range hits {
+		if hits[i].EndLine > hits[i].Line {
+			span = &hits[i]
+			break
+		}
+	}
+	if span == nil {
+		t.Fatalf("no wrapped hit in %+v", hits)
+	}
+	if span.StartCol != 22 || span.EndLine != span.Line+1 || span.EndCol != 5 {
+		t.Fatalf("wrapped hit=%+v, want start 22 on line n and end col 5 on line n+1", *span)
+	}
+	for _, m := range hits {
+		if m.EndLine < m.Line {
+			t.Fatalf("hit ends before it starts: %+v", m)
+		}
+	}
+}
+
 // TestSearchGridMatchesReferenceScanSpacers asserts the spacer-skip landmarks: a wide pair's spacer never owns a hit START, and a match ending on the lead reports through the lead's spacer (a cell-counting tint would otherwise fall one cell short of the glyph).
 func TestSearchGridMatchesReferenceScanSpacers(t *testing.T) {
-	s := searchSurface(t, 20, 4, 50, "世界漢字 crane テスト善\r\nsecond crane line\r\n")
-	for _, q := range []string{"crane", "世", "テ", "second"} {
+	s := searchSurface(t, 20, 4, 50, "世界漢字 serow テスト善\r\nsecond serow line\r\n")
+	for _, q := range []string{"serow", "世", "テ", "second"} {
 		got := s.SearchGrid(q, SearchOptions{})
 		want := referenceSearchGrid(s, q, SearchOptions{})
 		if !sameMatches(got, want) {

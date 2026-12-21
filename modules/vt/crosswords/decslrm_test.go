@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // decslrm_test.go — the ghostty DECSLRM/DECLRMM families (Terminal.zig setLeftAndRightMargin + the margin arms of the region-op matrix, the ghostty "0df4d5c5a terminal: margins" era). The margins arm only behind DECLRMM (?69), and the transport sequences a program must send (CSI Pl;Pr s / the ambiguous zero-param `CSI s`) are opt-in, so the margin-less oracle baseline is untouched — every family below feeds the arming bytes explicitly.  Naming refs: each test carries the ghostty source test it ports (the "Terminal.zig NNNN" markers are line numbers in the ~/oss/ghostty checkout's Terminal.zig).
@@ -18,7 +18,7 @@ func slrm(left, right int) string {
 	return fmt.Sprintf("\x1b[?69h\x1b[%d;%ds", left, right)
 }
 
-// TestDecslrmSavesCursorWhenUnarmed: with DECLRMM OFF the whole no-intermediate `s` family is SCOSC save-cursor for ANY param count (NB: current ghostty no-ops the 1/2-param forms without 69; crane keeps SCOSC, arming 69 recovers the ghostty shapes).
+// TestDecslrmSavesCursorWhenUnarmed: with DECLRMM OFF the whole no-intermediate `s` family is SCOSC save-cursor for ANY param count (NB: current ghostty no-ops the 1/2-param forms without 69; serow keeps SCOSC, arming 69 recovers the ghostty shapes).
 func TestDecslrmSavesCursorWhenUnarmed(t *testing.T) {
 	term := newTerm(5, 5, 0)
 	feed(term, cup(1, 1)) // (1,1)

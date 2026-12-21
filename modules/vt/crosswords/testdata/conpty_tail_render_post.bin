@@ -14,7 +14,7 @@ ComSpec                        C:\WINDOWS\system32\cmd.exe[61X
 DriverData                     C:\Windows\System32\Drivers\DriverData[50X
 HOMEDRIVE                      C:[86X
 HOMEPATH                       \Users\charlieio[72X
-CRANE_PTY_TRACE                stdout[82X
+SEROW_PTY_TRACE                stdout[82X
 LOCALAPPDATA                   C:\Users\charlieio\AppData\Local[56X
 LOGONSERVER                    \\WINDOWS-11[76X
 NUMBER_OF_PROCESSORS           4[87X
@@ -39,7 +39,7 @@ SystemDrive                    C:
 SystemRoot                     C:\WINDOWS
 TEMP                           C:\Users\CHARLI~1\AppData\Local\Temp
 TERM                           xterm-256color
-TERM_PROGRAM                   crane
+TERM_PROGRAM                   serow
 TERM_PROGRAM_VERSION           0.1.0
 TMP                            C:\Users\CHARLI~1\AppData\Local\Temp
 USERDOMAIN                     WINDOWS-11

@@ -234,3 +234,69 @@ func TestClampTermPanes(t *testing.T) {
 		t.Fatalf("collapsed leaves = %d, want 1", got)
 	}
 }
+
+// TestClampTermRepos bounds the per-repository trees and repairs their
+// focus without touching the reserved empty (welcome) key.
+func TestClampTermRepos(t *testing.T) {
+	d := Clamp(Data{TermRepos: map[string]TermTree{
+		"/a": {Panes: &TermPane{Axis: "columns", First: &TermPane{}, Second: &TermPane{}}, Focus: 99},
+		"/b": {Panes: nil, Focus: 2},
+		"/c": {Panes: &TermPane{Axis: "bogus", First: &TermPane{}}, Focus: 5},
+		"":   {Panes: &TermPane{}},
+	}}, testOptions())
+	if got := len(d.TermRepos); got != 3 {
+		t.Fatalf("kept repos = %d, want 3: %+v", got, d.TermRepos)
+	}
+	if got := d.TermRepos["/a"].Focus; got != 1 {
+		t.Errorf("focus = %d, want the last leaf", got)
+	}
+	if got := d.TermRepos["/c"].Focus; got != 0 {
+		t.Errorf("collapsed focus = %d, want 0", got)
+	}
+	if _, ok := d.TermRepos[""]; !ok {
+		t.Error("the welcome tree was dropped")
+	}
+
+	many := make(map[string]TermTree, MaxTermRepos+4)
+	for i := range MaxTermRepos + 4 {
+		many[fmt.Sprintf("/r%02d", i)] = TermTree{Panes: &TermPane{}}
+	}
+	d = Clamp(Data{TermRepos: many}, testOptions())
+	if got := len(d.TermRepos); got != MaxTermRepos {
+		t.Fatalf("kept repos = %d, want %d", got, MaxTermRepos)
+	}
+	if _, ok := d.TermRepos["/r00"]; !ok {
+		t.Error("the cap did not keep the deterministic first roots")
+	}
+	d = Clamp(Data{Tabs: []TabRecord{{Path: "/r19"}}, TermRepos: many}, testOptions())
+	if _, ok := d.TermRepos["/r19"]; !ok {
+		t.Error("the cap dropped the window's own repository")
+	}
+}
+
+// TestClampCompareRefs keeps a compare tab's revisions and labels and
+// drops one without a base revision.
+func TestClampCompareRefs(t *testing.T) {
+	if !KnownKind("compare") {
+		t.Fatal("compare is not a known tab kind")
+	}
+	d := Clamp(Data{Tabs: []TabRecord{{
+		Path: "/repo",
+		OpenFiles: []OpenFile{
+			{Kind: "compare", Path: "main..feature", Compare: &CompareRefs{
+				Base: "main", Head: "feature", BaseLabel: "main", HeadLabel: "feature", Selected: "a.go",
+			}},
+			{Kind: "compare", Path: "broken", Compare: &CompareRefs{}},
+			{Kind: "compare", Path: "norefs"},
+		},
+	}}}, testOptions())
+	opens := d.Tabs[0].OpenFiles
+	if len(opens) != 1 {
+		t.Fatalf("kept opens = %+v, want the one valid compare tab", opens)
+	}
+	got := opens[0].Compare
+	if got == nil || got.Base != "main" || got.Head != "feature" ||
+		got.BaseLabel != "main" || got.HeadLabel != "feature" || got.Selected != "a.go" {
+		t.Errorf("compare refs = %+v", got)
+	}
+}

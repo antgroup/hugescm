@@ -237,6 +237,19 @@ func TestKittyPoolReseatSwapConservation(t *testing.T) {
 	}
 }
 
+// TestKittyPoolReseatOrderDeterministic — the reseat charges unseen ids in ascending order, so the eviction order is identical in every process.
+func TestKittyPoolReseatOrderDeterministic(t *testing.T) {
+	term := orderTerm()
+	term.gfxLedger.reseat(kindStore, map[uint64]int{7: 10, 2: 10, 5: 10})
+	got := make([]uint64, 0, len(term.gfxLedger.order))
+	for _, k := range term.gfxLedger.order {
+		got = append(got, k.id)
+	}
+	if !slices.Equal(got, []uint64{2, 5, 7}) {
+		t.Fatalf("reseat order = %v, want ascending [2 5 7]", got)
+	}
+}
+
 // TestKittyPlacementPoolEvictsOldest — when a placement tips the pool over the cap, the OLDEST one — even on-screen — disappears with a full damage mark.
 func TestKittyPlacementPoolEvictsOldest(t *testing.T) {
 	term := newTerm(4, 8, 10)

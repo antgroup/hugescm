@@ -1,6 +1,6 @@
 package vt
 
-// api_surface_pin_test.go — exported-API golden pin over the pkg/vt family; any exported decl/method/field change lands here loud, regen: CRANE_VT_API_WRITE_GOLDEN=1 go test ./pkg/vt -run TestAPISurfacePin.
+// api_surface_pin_test.go — exported-API golden pin over the pkg/vt family; any exported decl/method/field change lands here loud, regen: SEROW_VT_API_WRITE_GOLDEN=1 go test ./modules/vt -run TestAPISurfacePin.
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 )
 
 // surfacePkgs are the delivery-facing pkg/vt packages, walked by relative dir.
-var surfacePkgs = []string{".", "parser", "crosswords", "crosswords/grid"}
+var surfacePkgs = []string{".", "parser", "crosswords", "grid", "console", "console/vtparse"}
 
 func TestAPISurfacePin(t *testing.T) {
 	var lines []string
@@ -38,7 +38,7 @@ func TestAPISurfacePin(t *testing.T) {
 	slices.Sort(lines)
 
 	golden := filepath.Join("testdata", "api_surface.txt")
-	if _, ok := os.LookupEnv("CRANE_VT_API_WRITE_GOLDEN"); ok {
+	if _, ok := os.LookupEnv("SEROW_VT_API_WRITE_GOLDEN"); ok {
 		f, err := os.Create(golden)
 		if err != nil {
 			t.Fatalf("write golden: %v", err)
@@ -52,9 +52,10 @@ func TestAPISurfacePin(t *testing.T) {
 
 	data, err := os.ReadFile(golden)
 	if err != nil {
-		t.Fatalf("read %s: %v (refresh: CRANE_VT_API_WRITE_GOLDEN=1)", golden, err)
+		t.Fatalf("read %s: %v (refresh: SEROW_VT_API_WRITE_GOLDEN=1)", golden, err)
 	}
-	want := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	// A Windows checkout may hand back CRLF; compare logical lines.
+	want := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n"), "\n")
 	got := sortedLines(lines)
 
 	if len(want) != len(got) || !slices.Equal(want, got) {

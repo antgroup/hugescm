@@ -1,4 +1,4 @@
-// lock_trace.go — the CRANE_IMAGE_LOCK_TRACE observer gauge over pkg/vt's Surface critical sections: every lock hold longer than the threshold logs one line, with a 30-second aggregate from the same sampler. Also the CRANE_VT_LOCK_DEBUG re-entrancy witness: the advance path records its holder goroutine so Surface entry points can log a delegate re-entrant call before it deadlocks at Lock. Gate reads once at init; with a gate off every hook is a branch-never-taken.
+// lock_trace.go — the SEROW_IMAGE_LOCK_TRACE observer gauge over pkg/vt's Surface critical sections: every lock hold longer than the threshold logs one line, with a 30-second aggregate from the same sampler. Also the SEROW_VT_LOCK_DEBUG re-entrancy witness: the advance path records its holder goroutine so Surface entry points can log a delegate re-entrant call before it deadlocks at Lock. Gate reads once at init; with a gate off every hook is a branch-never-taken.
 package vt
 
 import (
@@ -18,9 +18,16 @@ const lockTraceOver = 5 * time.Millisecond
 
 // imageLockTraceEnabled latches the env once (LookupEnv presence, never re-read per byte).
 var imageLockTraceEnabled = sync.OnceValue(func() bool {
-	_, ok := os.LookupEnv("CRANE_IMAGE_LOCK_TRACE")
+	_, ok := lookupEnvCompat("SEROW_IMAGE_LOCK_TRACE", "CRANE_IMAGE_LOCK_TRACE")
 	return ok
 })
+
+func lookupEnvCompat(name, legacy string) (string, bool) {
+	if v, ok := os.LookupEnv(name); ok {
+		return v, true
+	}
+	return os.LookupEnv(legacy)
+}
 
 // lockTraceEpoch is the gauge's monotonic zero (process start): every window stamp reads time.Since off it, so NTP steps can't skew the 30-second windows the way a wall-clock stamp would.
 var lockTraceEpoch = time.Now()
@@ -97,11 +104,11 @@ func (s *lockTrace) maybeReport(now time.Time, kind string) {
 	)
 }
 
-// lockDebugEnabled latches CRANE_VT_LOCK_DEBUG once at init; tests flip the var directly.
+// lockDebugEnabled latches SEROW_VT_LOCK_DEBUG once at init; tests flip the var directly.
 var lockDebugEnabled = lookupLockDebugEnabled()
 
 func lookupLockDebugEnabled() bool {
-	_, ok := os.LookupEnv("CRANE_VT_LOCK_DEBUG")
+	_, ok := lookupEnvCompat("SEROW_VT_LOCK_DEBUG", "CRANE_VT_LOCK_DEBUG")
 	return ok
 }
 

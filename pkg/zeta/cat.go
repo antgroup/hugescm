@@ -269,6 +269,7 @@ func (r *Repository) catObject(ctx context.Context, opts *CatOptions, o *promise
 	}
 	a, err := r.odb.Object(ctx, o.oid)
 	if plumbing.IsNoSuchObject(err) {
+		// try fetch blob
 		return catShowError(o.oid.String(), r.catBlob(ctx, opts, o))
 	}
 	if err != nil {

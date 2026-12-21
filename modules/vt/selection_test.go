@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // selection_text_test.go — Surface.SelectionText: copy payload, soft-wrap rejoin, block semantics.
@@ -34,6 +34,17 @@ func TestSelectionText_NoSelectionIsEmpty(t *testing.T) {
 	s.Inject([]byte("hello"))
 	if got := s.SelectionText(); got != "" {
 		t.Fatalf("SelectionText with no selection = %q, want \"\"", got)
+	}
+}
+
+// TestSelectionText_LineKeepsIndentation: triple-click line selection copies the whole line's
+// leading indentation and interior blank rows; trailing blanks still trim.
+func TestSelectionText_LineKeepsIndentation(t *testing.T) {
+	s := selTextSurface(t, SurfaceDesc{Cols: 20, Rows: 4})
+	s.Inject([]byte("    let x = 1;   \r\n\r\n        y();"))
+	drag(s, 0, 6, 2, 3, SelectionLine)
+	if got, want := s.SelectionText(), "    let x = 1;\n\n        y();"; got != want {
+		t.Fatalf("line copy = %q, want %q", got, want)
 	}
 }
 

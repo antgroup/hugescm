@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // no-PTY pull-model suite: Inject drives a fresh Surface;
@@ -212,6 +212,36 @@ func TestClicksReportWhenAsked(t *testing.T) {
 	s.Inject([]byte("\x1b[?1002h"))
 	if !s.MouseMotion(5, 2, 0, ModEmpty) {
 		t.Errorf("motion should report under 1002 (button held)")
+	}
+}
+
+// TestMouseMotionDedupesSameCell pins xterm's last-cell rule: motion repeats in one cell are
+// dropped, while press/release and cell changes always report.
+func TestMouseMotionDedupesSameCell(t *testing.T) {
+	s := newTestSurface(t, 80, 24)
+	s.Inject([]byte("\x1b[?1003h\x1b[?1006h"))
+	if !s.MouseMotion(5, 2, 0, ModEmpty) {
+		t.Fatal("first motion must report")
+	}
+	if s.MouseMotion(5, 2, 0, ModEmpty) {
+		t.Fatal("same-cell motion must be dropped")
+	}
+	if !s.MouseMotion(6, 2, 0, ModEmpty) {
+		t.Fatal("a new cell must report")
+	}
+	if !s.MouseButton(6, 2, 0, true, ModEmpty) {
+		t.Fatal("press must report")
+	}
+	if s.MouseMotion(6, 2, 0, ModEmpty) {
+		t.Fatal("motion after press in the same cell must be dropped")
+	}
+	if !s.MouseMotion(7, 2, 0, ModEmpty) {
+		t.Fatal("motion to another cell must report")
+	}
+	// A format change is a real resync: it forgets the last cell.
+	s.Inject([]byte("\x1b[?1006l"))
+	if !s.MouseMotion(7, 2, 0, ModEmpty) {
+		t.Fatal("a format resync must forget the last cell")
 	}
 }
 

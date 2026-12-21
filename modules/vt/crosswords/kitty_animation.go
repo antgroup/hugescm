@@ -137,6 +137,7 @@ func (t *Crosswords) landKittyDisplayPixels(imageID uint32, data []byte) {
 	gd.Pixels = append([]byte(nil), data...)
 	gd.TransmitTime = now
 	t.kittyImages[imageID] = gd
+	t.kittyImageVersion++
 	// The landing re-charges (fresher age: the fresh frame sheds last) and MUST then evict, or the pool could park above the cap forever.
 	t.chargeKittyImage(imageID)
 	t.evictKittyPool(kittyStoreKey(imageID), kittyStoreCapBytes)

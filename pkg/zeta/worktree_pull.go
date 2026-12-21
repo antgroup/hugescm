@@ -15,6 +15,10 @@ import (
 type PullOptions struct {
 	FF, FFOnly, Rebase, Squash, Unshallow, One bool
 	Limit                                      int64
+	// Message is the merge message a divergent pull uses. An empty
+	// value falls back to the interactive editor, which a GUI cannot
+	// open; callers without a terminal pass one explicitly.
+	Message string
 }
 
 func (w *Worktree) Pull(ctx context.Context, opts *PullOptions) error {
@@ -105,6 +109,9 @@ func (w *Worktree) Pull(ctx context.Context, opts *PullOptions) error {
 	}
 	messagePrefix := fmt.Sprintf("Merge branch '%s of %s' into %s", branchName, w.cleanedRemote(), branchName)
 	newRev, err := w.mergeInternal(ctx, current.Hash(), fo.FETCH_HEAD, branchName, string(remoteRefName), opts.Squash, false, false, false, func() string {
+		if opts.Message != "" {
+			return genMessage([]string{opts.Message})
+		}
 		message, _ := w.mergeMessageFromPrompt(ctx, messagePrefix)
 		return message
 	})
@@ -153,10 +160,16 @@ func (w *Worktree) prepareFastForwardPullRevision(ctx context.Context, currentHa
 	}
 
 	messagePrefix := fmt.Sprintf("Merge branch '%s of %s' into %s", branchName, w.cleanedRemote(), branchName)
-	message, err := w.mergeMessageFromPrompt(ctx, messagePrefix)
-	if err != nil {
-		die_error("unable resolve merge message")
-		return plumbing.ZeroHash, err
+	var message string
+	if opts.Message != "" {
+		message = genMessage([]string{opts.Message})
+	} else {
+		var err error
+		message, err = w.mergeMessageFromPrompt(ctx, messagePrefix)
+		if err != nil {
+			die_error("unable resolve merge message")
+			return plumbing.ZeroHash, err
+		}
 	}
 
 	if len(message) == 0 {

@@ -9,20 +9,26 @@ import (
 // kittyChunkStaleTimeout evicts an in-progress upload that sat idle (an abandoned client's stash would otherwise sit in memory unbounded); scanned lazily on every chunk.
 const kittyChunkStaleTimeout = 10 * time.Second
 
+// kittyChunkEntryBytes charges one stash entry's own map/struct overhead against the pool.
+const kittyChunkEntryBytes = 64
+
+// kittyChunkedMaxEntries bounds concurrent in-flight transmissions, including zero-byte chunks.
+const kittyChunkedMaxEntries = 4096
+
 // kittyChunkedTransmission is one stashed m=1 transmission: the first chunk's parsed command (the transmission's metadata the final chunk sews onto) + the accumulated payload + the idle clock.
 type kittyChunkedTransmission struct {
 	cmd         kittyCommand
 	lastTouched time.Time
 }
 
-// kittyAccumulateChunk runs before the action dispatch on every APC G command: m=1 stashes, the m=0 final stitches a stashed transmission's payload onto *cmd (first-chunk metadata wins) or — when the block is an ORPHAN continuation (no id, no pin, no stash, no metadata of its own) — is dropped outright; handled=true means the caller must stop dispatching (stash, oversize drop, stale eviction, orphan).
-func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) bool {
+// kittyAccumulateChunk runs before the action dispatch on every APC G command: m=1 stashes, the m=0 final stitches a stashed transmission's payload onto *cmd (first-chunk metadata wins) or — when the block is an ORPHAN continuation (no id, no pin, no stash, no metadata of its own) — is dropped outright; handled=true means the caller must stop dispatching (stash, oversize drop, stale eviction, orphan), and a non-empty response is the reply the handled chunk sends (ghostty 1.1: a chunk pushing the load past the storage limit drops it with an ENOMEM reply instead of accepting silently).
+func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) (bool, string) {
 	// Only transmit-family actions join a chunked transmission (kitty dispatches on action before the continuation logic) — a=d/a=p/a=q fall through untouched, so a mid-chunk a=d reaches the delete arm and abandons the load instead of being swallowed as its terminus.
 	switch cmd.action {
 	case kittyTransmit, kittyTransmitAndDisplay, kittyFrame:
 	default:
 		t.evictStaleKittyChunks()
-		return false
+		return false, ""
 	}
 	// The chunk's key: explicit image id/number, else the pinned in-progress transmission; NO implicit allocation for the no-key case — the key is only needed to stash or stitch, and the non-chunked arms allocate their own implicit ids (an unconditional allocation scribbled a fresh id onto id-less a=d commands, misfiring the d-less demote).
 	var key uint32
@@ -52,52 +58,63 @@ func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) bool {
 		t.kittyCurrentChunkKey = key
 		if stored, ok := t.kittyChunked[key]; ok {
 			if len(stored.cmd.payload)+len(cmd.payload) > kittyMaxGraphicBytes {
+				// The chunk crosses the transmission cap mid-flight: the load dies with an ENOMEM reply (ghostty 1.1
+				// abandonLoad+checkLoadLimit does the same on every arrival; both delete the replaced image). The cap
+				// here is basco's per-transmission decode limit where upstream probes its per-screen store total, and
+				// basco's concurrent-stash coexistence (their single loading slot) stays the divergence it always was.
 				t.abandonKittyChunked(key)
-				return true // oversize: drop the transmission, it cannot resume — basco kills the whole stash where upstream keeps the load awaiting more chunks (it cannot finish within the cap); deliberate
+				return true, encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, "ENOMEM: chunked transmission exceeds the graphics storage limit", cmd.quiet, true)
 			}
 			stored.cmd.payload = append(stored.cmd.payload, cmd.payload...)
 			stored.lastTouched = time.Now()
 			t.chargeKittyStash(key, len(stored.cmd.payload))
 			t.evictKittyPool(kittyStashKey(key), kittyStoreCapBytes)
-			return true
+			return true, ""
 		}
 		if len(cmd.payload) > kittyMaxGraphicBytes {
-			// A first chunk past the cap is a transmission that never started — an explicit i= reuse still asked for the replaced image's pixels to go away.
+			// A first chunk past the cap is a transmission that never started — an explicit i= reuse still asked for the replaced image's pixels to go away; the first chunk reports the same ENOMEM as a mid-flight one (ghostty 1.1 checks the limit at load start too).
 			if id := kittyReplacedImageID(cmd); id != 0 {
 				t.deleteKittyImages(id)
 			}
 			t.kittyCurrentChunkKey = 0
-			return true
+			return true, encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, "ENOMEM: chunked transmission exceeds the graphics storage limit", cmd.quiet, true)
 		}
 		stash := *cmd // decoded payload is a fresh slice; the first chunk owns it
 		if t.kittyChunked == nil {
 			t.kittyChunked = make(map[uint32]*kittyChunkedTransmission)
 		}
+		if len(t.kittyChunked) >= kittyChunkedMaxEntries {
+			for victim := range t.kittyChunked {
+				t.abandonKittyChunked(victim)
+				break
+			}
+		}
 		t.kittyChunked[key] = &kittyChunkedTransmission{cmd: stash, lastTouched: time.Now()}
 		t.chargeKittyStash(key, len(cmd.payload))
 		t.evictKittyPool(kittyStashKey(key), kittyStoreCapBytes)
-		return true
+		return true, ""
 	}
 
 	// The stash held the transmission this final chunk belongs to: stitch — first-chunk metadata wins, the final bytes append.
 	if stored, ok := t.kittyChunked[key]; ok {
 		if len(stored.cmd.payload)+len(cmd.payload) > kittyMaxGraphicBytes {
+			// Same crossing on the final stitch: drop with the ENOMEM reply (ghostty 1.1).
 			t.abandonKittyChunked(key)
-			return true
+			return true, encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, "ENOMEM: chunked transmission exceeds the graphics storage limit", cmd.quiet, true)
 		}
 		stored.cmd.payload = append(stored.cmd.payload, cmd.payload...)
 		*cmd = stored.cmd
 		t.dropKittyChunk(key)
-		return false
+		return false, ""
 	}
 	// Orphan continuation (kitty: a missing middle chunk kills the whole image) — a drop, never a fresh id-less transmission.
 	if key == 0 && cmd.chunkOnly {
 		t.kittyCurrentChunkKey = 0
 		slog.Debug("kitty: dropping orphan final chunk", "bytes", len(cmd.payload))
-		return true
+		return true, ""
 	}
 	t.kittyCurrentChunkKey = 0
-	return false
+	return false, ""
 }
 
 // dropKittyChunk discards a stashed transmission (the success stitch and the pool's pressure eviction; the client-visible abandons route through abandonKittyChunked); the pin only unsets when it pointed here, so a live transmission never loses its key to an unrelated drop.
@@ -144,9 +161,9 @@ func (t *Crosswords) abandonAllKittyChunked() {
 	}
 }
 
-// chargeKittyStash re-charges one stashed transmission's payload (the stash half of the pool).
+// chargeKittyStash re-charges one stashed transmission's payload plus its entry overhead (the stash half of the pool).
 func (t *Crosswords) chargeKittyStash(key uint32, n int) {
-	t.gfxLedger.charge(kittyStashKey(key), n)
+	t.gfxLedger.charge(kittyStashKey(key), n+kittyChunkEntryBytes)
 }
 
 // evictStaleKittyChunks drops transmissions idle past the timeout (an abandoned client); O(n) per chunk event, bounded by pool pressure + the timeout.

@@ -11,30 +11,25 @@ bin/*
 *.a
 *.tar.gz
 *.zip
-*.rej
-
-# stray editor/sync artifacts: a tracked filename whose suffix gained a trailing "p1"
 *.gop1
-*.modp1
-*.sump1
-# fuzz corpus entries that arrived as empty <hash>p1 files instead of <hash>
-**/testdata/fuzz/*/*p1
-
+*.rej
 /*.sh
 local/*
 .DS_Store
 utils/viewport/viewport
 /out/
 /.vscode/
-.codefuse/crane
+*.modp1
+*.sump1
+.codefuse/serow
 
-/crane
-/crane.exe
+/serow
+/serow.exe
 /zeta-mc
 /zeta-serve
 
 # stray build outputs (the exe catches *.exe, the ELF binary needs its own line)
-cmd/crane/crane
+cmd/serow/serow
 
 # skills the assistant uses are machine-local, not project files
 .claude/skills/

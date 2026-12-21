@@ -251,7 +251,7 @@ type GlyphRegistration struct {
 // GlossaryVersion: the mutation count; renderer refreshes on change.
 func (t *Crosswords) GlossaryVersion() uint64 { return t.glossary.version }
 
-// ReadGlossary copies the registrations out in FIFO order (oldest first).
+// ReadGlossary copies the slice out; Record/Colrv0 alias immutable vt storage.
 func (t *Crosswords) ReadGlossary() []GlyphRegistration {
 	if len(t.glossary.order) == 0 {
 		return nil

@@ -50,7 +50,7 @@
 
 | 文档 | 描述 |
 |------|------|
-| [desktop/README.md](desktop/README.md) | Crane 概览（实验性） - 能力、构建、启动形态、快捷键 |
+| [desktop/README.md](desktop/README.md) | Serow 概览（实验性） - 能力、构建、启动形态、快捷键 |
 | [desktop/architecture.md](desktop/architecture.md) | 架构 - 进程与包结构、窗口与状态模型、后端抽象、数据流 |
 | [desktop/modules.md](desktop/modules.md) | 代码结构 - 分层、模块归属与依赖门禁 |
 | [desktop/session.md](desktop/session.md) | 会话恢复 - 保存内容、schema、恢复时序、失败策略 |

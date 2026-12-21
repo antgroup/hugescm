@@ -1,7 +1,9 @@
 package command
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +22,9 @@ type ExpireRefs struct {
 	Merged  bool          `short:"M" name:"merged" help:"Only clean up merged branches, ignoring expiration times"`
 	Tag     bool          `short:"T" name:"tag" help:"Clean up expired Tags, off by default"`
 	Expires time.Duration `short:"E" name:"expires" help:"Reference expiration time, support: m, h, d, w" type:"expire" default:"90d"`
+	DryRun  bool          `short:"n" name:"dry-run" help:"Print expired references without deleting them"`
+	JSON    bool          `name:"json" help:"Print expired references as JSON (implies --dry-run)"`
+	Raw     bool          `name:"raw" help:"Print expired reference names line by line (implies --dry-run)"`
 }
 
 func (c *ExpireRefs) fixup() {
@@ -68,6 +73,58 @@ func (c *ExpireRefs) Run(ctx context.Context, g *Globals) error {
 	if len(references.Items) == 0 {
 		return nil
 	}
+
+	// --json / --raw imply --dry-run: callers use the output to drive remote
+	// API deletion, so we must not touch the local repository.
+	dryRun := c.DryRun || c.JSON || c.Raw
+
+	candidates := make([]*refs.Reference, 0, len(references.Items))
+	for _, ref := range references.Items {
+		if ref.Name == references.Current {
+			continue
+		}
+		if ref.Broken {
+			if dryRun {
+				candidates = append(candidates, ref)
+				continue
+			}
+			_ = refs.RemoveBrokenRef(repoPath, ref.Name)
+			continue
+		}
+		if !c.Expire(ref) {
+			continue
+		}
+		candidates = append(candidates, ref)
+	}
+
+	if dryRun {
+		return c.emit(candidates)
+	}
+	return c.deleteRefs(ctx, repoPath, candidates)
+}
+
+func (c *ExpireRefs) emit(candidates []*refs.Reference) error {
+	if c.JSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(candidates); err != nil {
+			fmt.Fprintf(os.Stderr, "encode expired references error: %v\n", err)
+			return err
+		}
+		return nil
+	}
+	// Default dry-run / --raw: one reference name per line for pipelines.
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush() // nolint
+	for _, ref := range candidates {
+		if _, err := fmt.Fprintln(w, ref.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *ExpireRefs) deleteRefs(ctx context.Context, repoPath string, candidates []*refs.Reference) error {
 	target := filepath.Join(repoPath, "logs/expire-refs.log")
 	_ = os.MkdirAll(filepath.Dir(target), 0755)
 	fd, err := os.OpenFile(target, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0644)
@@ -89,15 +146,9 @@ func (c *ExpireRefs) Run(ctx context.Context, g *Globals) error {
 		return err
 	}
 	var total int
-	for _, ref := range references.Items {
-		if ref.Name == references.Current {
-			continue
-		}
+	for _, ref := range candidates {
 		if ref.Broken {
-			_ = refs.RemoveBrokenRef(repoPath, ref.Name)
-			continue
-		}
-		if !c.Expire(ref) {
+			// Already removed in the candidate-collection loop.
 			continue
 		}
 		if err := u.Delete(git.ReferenceName(ref.Name)); err != nil {

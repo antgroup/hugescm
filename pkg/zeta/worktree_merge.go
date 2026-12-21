@@ -111,7 +111,7 @@ func (w *Worktree) Merge(ctx context.Context, opts *MergeOptions) error {
 		return w.mergeAbort(ctx)
 	}
 	if opts.Continue {
-		return w.mergeContinue(ctx)
+		return w.mergeContinue(ctx, opts.Message)
 	}
 	if len(opts.From) == 0 {
 		die_error("zeta merge require revision argument")
@@ -433,7 +433,7 @@ func (w *Worktree) mergeAbort(ctx context.Context) error {
 	return nil
 }
 
-func (w *Worktree) mergeContinue(ctx context.Context) error {
+func (w *Worktree) mergeContinue(ctx context.Context, message []string) error {
 	mergeHEAD, err := w.odb.ResolveSpecReference(odb.MERGE_HEAD)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -460,11 +460,19 @@ func (w *Worktree) mergeContinue(ctx context.Context) error {
 		return err
 	}
 	messagePrefix := fmt.Sprintf("Merge branch '%s' into %s", mergeHEAD, current.Name().Short())
-	message, err := w.mergeMessageFromPrompt(ctx, messagePrefix)
-	if err != nil {
-		return err
+	// A caller without a terminal (a GUI) passes the message; the
+	// interactive editor is the fallback for the CLI.
+	messageText := ""
+	if len(message) != 0 {
+		messageText = genMessage(message)
+	} else {
+		var err error
+		messageText, err = w.mergeMessageFromPrompt(ctx, messagePrefix)
+		if err != nil {
+			return err
+		}
 	}
-	if len(message) == 0 {
+	if len(messageText) == 0 {
 		return ErrAborting
 	}
 	committer := w.NewCommitter()
@@ -473,7 +481,7 @@ func (w *Worktree) mergeContinue(ctx context.Context) error {
 		Author:    *committer,
 		Committer: *committer,
 		Parents:   []plumbing.Hash{cc.Hash, mergeHEAD},
-		Message:   message,
+		Message:   messageText,
 	})
 	if err != nil {
 		die_error("zeta commit-tree error: %v", err)

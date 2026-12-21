@@ -231,6 +231,13 @@ func graphemeWidth[T ~string | ~[]byte](s T, options Options) int {
 		return 2
 	}
 
+	// A skin tone modifier asks for its base's emoji form (UTS #51 §2.4), so it widens
+	// text-default emoji bases exactly like VS16 does. An orphan modifier attached to a
+	// non-base (basco keeps it as a zero-width tail) must not widen that cell.
+	if prop.is(_Emoji_Modifier_Base) && hasEmojiModifier(s) {
+		return 2
+	}
+
 	return 1
 }
 
@@ -267,6 +274,16 @@ func printableASCIILength[T ~string | ~[]byte](s T) int {
 // (EF B8 8F). It assumes len(s) >= 3.
 func isVS16[T ~string | ~[]byte](s T) bool {
 	return s[0] == 0xEF && s[1] == 0xB8 && s[2] == 0x8F
+}
+
+// hasEmojiModifier reports a skin tone modifier (U+1F3FB–U+1F3FF) in s.
+func hasEmojiModifier[T ~string | ~[]byte](s T) bool {
+	for i := 0; i+3 < len(s); i++ {
+		if s[i] == 0xF0 && s[i+1] == 0x9F && s[i+2] == 0x8F && s[i+3] >= 0xBB && s[i+3] <= 0xBF {
+			return true
+		}
+	}
+	return false
 }
 
 // hasEligibleVS16Pair returns true if the byte range starting at start

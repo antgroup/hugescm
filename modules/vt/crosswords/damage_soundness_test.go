@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // The suite's single highest-value test, a randomized soundness differential for the damage model: every row whose VISIBLE content changed since the last reset must be covered by the reported damage (per-row Row.Dirty, coalesced by fullDamage for full-screen ops). basco model = fullDamage (bool) + Row.Dirty; adaptation snapshots each row's (C, Wide, zerowidth, grapheme-flag) content and any snapshot-changed row after a chunk must have Row.Dirty OR fullDamage set — the converse is NOT required (over-reporting allowed), this targets under-reporting (the "stale glyphs until you scroll" class). Bare-continuation codepoints (lone U+0301) are their own chunk so the cross-frame attach lands in its own damage window (the exact class the randomized harness targets).

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Typed OSC parsing helpers over ';'-split OSC parameter slices.
@@ -101,7 +101,7 @@ func parseBareCwd(param []byte) (string, bool) {
 	if s == "" {
 		return "", true // empty clears, matching OSC 7's empty-payload door
 	}
-	// IsAbs runs on the host the shell reports from (crane shares it).
+	// IsAbs runs on the host the shell reports from (serow shares it).
 	if !filepath.IsAbs(s) {
 		return "", false
 	}
@@ -269,29 +269,6 @@ func parseProgressReport(params [][]byte) (ProgressReport, bool) {
 		}
 	}
 	return r, true
-}
-
-// parseSemanticPrompt parses OSC 133: A/P mark a prompt row; rest ignored.
-func parseSemanticPrompt(params [][]byte) (grid.SemanticPrompt, bool) {
-	if len(params) < 2 || len(params[1]) == 0 {
-		return grid.SemanticPromptNone, false
-	}
-	switch params[1][0] {
-	case 'A':
-		return grid.SemanticPromptPrompt, true
-	case 'P':
-		for _, opt := range params[2:] {
-			kind, ok := bytes.CutPrefix(opt, []byte("k="))
-			if !ok {
-				continue
-			}
-			if bytes.Equal(kind, []byte("c")) || bytes.Equal(kind, []byte("s")) {
-				return grid.SemanticPromptContinuation, true
-			}
-		}
-		return grid.SemanticPromptPrompt, true
-	}
-	return grid.SemanticPromptNone, false
 }
 
 // decodeBase64 accepts padded or unpadded base64; missing '=' never drops.

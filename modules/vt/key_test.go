@@ -409,3 +409,12 @@ func TestFunctionKeysKeepTheirShapeUnderAlternateFlags(t *testing.T) {
 	// Report-all alone is unchanged: no flags 4/16, no new fields.
 	assertEq(t, "all-only a", enc(typed(CharKey('a'), 0, "a"), kitty(KittyReportAllAsEsc)), []byte("\x1b[97u"))
 }
+
+func TestNumpadLegacyAndKitty(t *testing.T) {
+	assertEq(t, "numpad5 numlock text", enc(KeyEvent{Key: NumpadKey(Numpad5), Mods: ModNumLock, Text: "5"}, legacy()), []byte("5"))
+	assertEq(t, "numpad5 numlock synth", enc(KeyEvent{Key: NumpadKey(Numpad5), Mods: ModNumLock}, legacy()), []byte("5"))
+	assertEq(t, "numpad enter", enc(KeyEvent{Key: NumpadKey(NumpadEnter)}, legacy()), []byte{'\r'})
+	assertEq(t, "numpad add", enc(KeyEvent{Key: NumpadKey(NumpadAdd)}, legacy()), []byte("+"))
+	assertEq(t, "numpad5 numlock off", enc(KeyEvent{Key: NumpadKey(Numpad5)}, legacy()), nil)
+	assertEq(t, "numpad5 kitty", enc(KeyEvent{Key: NumpadKey(Numpad5), Mods: ModCtrl}, kitty(KittyDisambiguate)), []byte("\x1b[57404;5u"))
+}

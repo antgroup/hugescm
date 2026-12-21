@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // The scroll/erase/resize/clear/swapAlt content hooks must stay nil-safe (selection unset = no-op): a session that never calls SetSelection behaves identically to the no-hook model — the oracle-gate no-regression guarantee.

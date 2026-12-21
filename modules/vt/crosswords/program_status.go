@@ -68,9 +68,9 @@ const programStatusQueryReply = "?:states=idle,working,done,blocked,error:kinds=
 // Program-status limits (spec "Limits"; byte counts).
 
 const (
-	// Whole OSC to ST; capped at parser-visible body; BEL is 1 byte tighter.
+	// Whole OSC to ST; the frame and the terminator are judged with the body.
 	maxProgramStatusSequence = 4096
-	maxProgramStatusBody     = maxProgramStatusSequence - 7 - 2 // prefix+ST = 9
+	programStatusFrame       = len("\x1b]7501;")
 
 	maxProgramStatusKey = 16
 	maxProgramStatusApp = 32
@@ -127,9 +127,9 @@ type programStatusReport struct {
 // programStatusTrim: names [A-Za-z0-9_.+-], values add ',', '/', '='.
 const programStatusTrim = " \t\n\r\v\f"
 
-// parseProgramStatus validates OSC 7501 body: pairs lax, report strict.
-func parseProgramStatus(body []byte) (programStatusReport, bool) {
-	if len(body) == 0 || len(body) > maxProgramStatusBody {
+// parseProgramStatus validates one report; termLen is the terminator's wire length (1 BEL, 2 ST).
+func parseProgramStatus(body []byte, termLen int) (programStatusReport, bool) {
+	if len(body) == 0 || len(body)+programStatusFrame+termLen > maxProgramStatusSequence {
 		return programStatusReport{}, false
 	}
 
@@ -192,6 +192,7 @@ func parseProgramStatus(body []byte) (programStatusReport, bool) {
 		case "kind":
 			kind = value
 		case "progress":
+			progress = -1 // last value wins: an unusable repeat reads absent, not the earlier value
 			if p, ok := parseProgramStatusProgress(value); ok {
 				progress = int(p)
 			}

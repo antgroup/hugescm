@@ -1,17 +1,16 @@
 package patchview
 
 import (
-	"fmt"
-	"io"
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"ekesti.dev/limn"
+	"ekesti.dev/limn/theme"
 	"github.com/charmbracelet/x/exp/charmtone"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/zeebo/xxh3"
+
+	"github.com/antgroup/hugescm/modules/syntax"
 )
 
 const (
@@ -23,18 +22,25 @@ const (
 	tabSpaces = "    " // 4 spaces
 )
 
-// SyntaxHighlighter is a syntax highlighter.
-type SyntaxHighlighter struct {
-	style *chroma.Style
+// tokenStyle is the resolved lipgloss styling for one limn token kind.
+type tokenStyle struct {
+	color     string
+	bold      bool
+	italic    bool
+	underline bool
+}
 
-	cachedLexer    chroma.Lexer
-	cachedFilename string
+// SyntaxHighlighter is a syntax highlighter backed by limn.
+type SyntaxHighlighter struct {
+	lang   string
+	styles [limn.KindCount]tokenStyle
 
 	// cache is nil only when lru.New fails, which can only happen for
 	// non-positive sizes. Since defaultCacheSize is a positive constant,
 	// this is effectively never nil; callers still nil-check for safety
 	// so Highlight can transparently fall back to the uncached path.
-	cache *lru.Cache[uint64, string]
+	cache    *lru.Cache[uint64, string]
+	filename string
 }
 
 // NewSyntaxHighlighter creates a syntax highlighter.
@@ -43,19 +49,15 @@ type SyntaxHighlighter struct {
 func NewSyntaxHighlighter(filename string, isDark bool) *SyntaxHighlighter {
 	cache, _ := lru.New[uint64, string](defaultCacheSize)
 	h := &SyntaxHighlighter{
-		style: getDefaultChromaStyle(isDark),
-		cache: cache,
+		lang:     syntax.ByFilename(filename),
+		cache:    cache,
+		filename: filename,
 	}
-
-	// Warm up lexer
-	if filename != "" {
-		h.cachedLexer = lexers.Match(filename)
-		if h.cachedLexer != nil {
-			h.cachedLexer = chroma.Coalesce(h.cachedLexer)
-			h.cachedFilename = filename
-		}
+	if isDark {
+		h.styles = darkTokenStyles()
+	} else {
+		h.styles = themeTokenStyles(&theme.CatppuccinLatte)
 	}
-
 	return h
 }
 
@@ -63,16 +65,12 @@ func NewSyntaxHighlighter(filename string, isDark bool) *SyntaxHighlighter {
 // source: original code
 // bgColor: background color (hex format, e.g. "#303a30")
 func (h *SyntaxHighlighter) Highlight(source, bgColor string) string {
-	if h.style == nil {
-		return source
-	}
-
 	// Preprocess: sanitize line (replace tabs, escape control chars)
 	source = sanitizeLine(source)
 
 	// Check cache. Skip caching for very long sources to bound memory.
 	if h.cache != nil && len(source) <= maxSourceLenForCache {
-		cacheKey := h.createCacheKey(source, h.cachedFilename, bgColor)
+		cacheKey := h.createCacheKey(source, h.filename, bgColor)
 		if cached, ok := h.cache.Get(cacheKey); ok {
 			return cached
 		}
@@ -96,7 +94,7 @@ func sanitizeLine(s string) string {
 		case r == '\t':
 			result.WriteString(tabSpaces)
 		case r == 0x7F:
-			result.WriteRune('\u2421') // DEL -> ␡
+			result.WriteRune('\u2421') // DEL -> \u2421
 		case r >= 0x00 && r <= 0x1F:
 			result.WriteRune('\u2400' + r) // Control chars -> Unicode Control Picture
 		default:
@@ -109,20 +107,39 @@ func sanitizeLine(s string) string {
 
 // doHighlight performs actual highlighting.
 func (h *SyntaxHighlighter) doHighlight(source, bgColor string) string {
-	lexer := h.cachedLexer
-	if lexer == nil {
+	reg := syntax.Registry()
+	grammar := reg.Lookup(h.lang)
+	if grammar == nil {
 		return source
 	}
 
-	it, err := lexer.Tokenise(nil, source)
-	if err != nil {
-		return source
-	}
+	tokens := limn.Tokenize(source, grammar, reg)
 
 	var b strings.Builder
-	formatter := newDiffFormatter(bgColor)
-	if err := formatter.Format(&b, h.style, it); err != nil {
-		return source
+	for _, token := range tokens {
+		value := strings.TrimRight(source[token.Start:token.End], "\n")
+		if value == "" {
+			continue
+		}
+
+		st := h.styles[token.Kind]
+		s := lipgloss.NewStyle()
+		if bgColor != "" {
+			s = s.Background(lipgloss.Color(bgColor))
+		}
+		if st.bold {
+			s = s.Bold(true)
+		}
+		if st.italic {
+			s = s.Italic(true)
+		}
+		if st.underline {
+			s = s.Underline(true)
+		}
+		if st.color != "" {
+			s = s.Foreground(lipgloss.Color(st.color))
+		}
+		b.WriteString(s.Render(value))
 	}
 
 	return b.String()
@@ -146,101 +163,53 @@ func (h *SyntaxHighlighter) ClearCache() {
 	}
 }
 
-// Enabled returns whether the highlighter is enabled.
+// Enabled returns whether a grammar was resolved for the filename.
 func (h *SyntaxHighlighter) Enabled() bool {
-	return h.style != nil
+	return h.lang != ""
 }
 
-// diffFormatter is a Chroma formatter that forces background color.
-type diffFormatter struct {
-	bgColor string
+// darkTokenStyles maps limn token kinds onto the charmtone palette.
+//
+// limn exposes a compact 17-kind taxonomy rather than a per-language token
+// type enum, so a few fine-grained distinctions (reserved/namespace keywords,
+// preprocessor comments, decorators) collapse into their nearest kind. The
+// prominent categories keep their original colors.
+func darkTokenStyles() [limn.KindCount]tokenStyle {
+	var s [limn.KindCount]tokenStyle
+	set := func(k limn.TokenKind, col string) { s[k].color = col }
+
+	set(limn.Plain, charmtone.Smoke.Hex())
+	set(limn.Keyword, charmtone.Malibu.Hex())
+	set(limn.Type, charmtone.Guppy.Hex())
+	set(limn.Constant, charmtone.Salt.Hex())
+	set(limn.Number, charmtone.Julep.Hex())
+	set(limn.String, charmtone.Cumin.Hex())
+	set(limn.Escape, charmtone.Bok.Hex())
+	set(limn.Comment, charmtone.Oyster.Hex())
+	set(limn.Func, charmtone.Guac.Hex())
+	set(limn.Variable, charmtone.Smoke.Hex())
+	set(limn.Property, charmtone.Hazy.Hex())
+	set(limn.Operator, charmtone.Salmon.Hex())
+	set(limn.Punctuation, charmtone.Zest.Hex())
+	set(limn.Section, charmtone.Squid.Hex())
+	set(limn.Inserted, charmtone.Guac.Hex())
+	set(limn.Deleted, charmtone.Coral.Hex())
+	set(limn.Error, charmtone.Butter.Hex())
+	return s
 }
 
-func newDiffFormatter(bgColor string) *diffFormatter {
-	return &diffFormatter{
-		bgColor: bgColor,
+// themeTokenStyles converts a limn theme into per-kind lipgloss styling.
+func themeTokenStyles(th *theme.Theme) [limn.KindCount]tokenStyle {
+	var s [limn.KindCount]tokenStyle
+	for k := range limn.KindCount {
+		s[k].color = th.Tokens[k]
+		style := th.Styles[k]
+		s[k].bold = style&theme.StyleBold != 0
+		s[k].italic = style&theme.StyleItalic != 0
+		s[k].underline = style&theme.StyleUnderline != 0
 	}
-}
-
-func (f *diffFormatter) Format(w io.Writer, style *chroma.Style, it chroma.Iterator) error {
-	for token := it(); token != chroma.EOF; token = it() {
-		value := strings.TrimRight(token.Value, "\n")
-		if value == "" {
-			continue
-		}
-
-		entry := style.Get(token.Type)
-		if entry.IsZero() {
-			// Still apply the diff background so the token does not
-			// fall back to the terminal default background.
-			if f.bgColor != "" {
-				s := lipgloss.NewStyle().Background(lipgloss.Color(f.bgColor))
-				_, _ = fmt.Fprint(w, s.Render(value))
-			} else {
-				_, _ = fmt.Fprint(w, value)
-			}
-			continue
-		}
-
-		s := lipgloss.NewStyle().Background(lipgloss.Color(f.bgColor))
-		if entry.Bold == chroma.Yes {
-			s = s.Bold(true)
-		}
-		if entry.Underline == chroma.Yes {
-			s = s.Underline(true)
-		}
-		if entry.Italic == chroma.Yes {
-			s = s.Italic(true)
-		}
-		if entry.Colour.IsSet() {
-			s = s.Foreground(lipgloss.Color(entry.Colour.String()))
-		}
-
-		_, _ = fmt.Fprint(w, s.Render(value))
+	if s[limn.Plain].color == "" {
+		s[limn.Plain].color = th.Fg
 	}
-	return nil
-}
-
-// getDefaultChromaStyle returns a theme suitable for terminal background.
-// Dark theme uses charmtone palette.
-// Light theme uses catppuccin-latte.
-func getDefaultChromaStyle(isDark bool) *chroma.Style {
-	if isDark {
-		// Dark theme: charmtone palette
-		return chroma.MustNewStyle("zeta-charmtone-dark", chroma.StyleEntries{
-			chroma.Text:                charmtone.Smoke.Hex() + " bg:" + charmtone.Char.Hex(),
-			chroma.Error:               charmtone.Butter.Hex() + " bg:" + charmtone.Sriracha.Hex(),
-			chroma.Comment:             charmtone.Oyster.Hex(),
-			chroma.CommentPreproc:      charmtone.Bengal.Hex(),
-			chroma.Keyword:             charmtone.Malibu.Hex(),
-			chroma.KeywordReserved:     charmtone.Pony.Hex(),
-			chroma.KeywordNamespace:    charmtone.Pony.Hex(),
-			chroma.KeywordType:         charmtone.Guppy.Hex(),
-			chroma.Operator:            charmtone.Salmon.Hex(),
-			chroma.Punctuation:         charmtone.Zest.Hex(),
-			chroma.Name:                charmtone.Smoke.Hex(),
-			chroma.NameBuiltin:         charmtone.Cheeky.Hex(),
-			chroma.NameTag:             charmtone.Mauve.Hex(),
-			chroma.NameAttribute:       charmtone.Hazy.Hex(),
-			chroma.NameClass:           "underline bold " + charmtone.Salt.Hex(),
-			chroma.NameConstant:        charmtone.Salt.Hex(),
-			chroma.NameDecorator:       charmtone.Citron.Hex(),
-			chroma.NameException:       charmtone.Coral.Hex(),
-			chroma.NameFunction:        charmtone.Guac.Hex(),
-			chroma.NameOther:           charmtone.Smoke.Hex(),
-			chroma.Literal:             charmtone.Smoke.Hex(),
-			chroma.LiteralNumber:       charmtone.Julep.Hex(),
-			chroma.LiteralDate:         charmtone.Salt.Hex(),
-			chroma.LiteralString:       charmtone.Cumin.Hex(),
-			chroma.LiteralStringEscape: charmtone.Bok.Hex(),
-			chroma.GenericDeleted:      charmtone.Coral.Hex(),
-			chroma.GenericEmph:         "italic",
-			chroma.GenericInserted:     charmtone.Guac.Hex(),
-			chroma.GenericStrong:       "bold",
-			chroma.GenericSubheading:   charmtone.Squid.Hex(),
-			chroma.Background:          "bg:" + charmtone.Char.Hex(),
-		})
-	}
-	// Light theme: catppuccin-latte
-	return styles.Get("catppuccin-latte")
+	return s
 }

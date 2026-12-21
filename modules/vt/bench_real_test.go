@@ -11,7 +11,7 @@ import (
 func benchPayloadColoredGrep() []byte {
 	var b strings.Builder
 	for b.Len() < benchPayloadBytes {
-		fmt.Fprintf(&b, "pkg/vt/parser/advance_states.go:%d:func (pr *Parser) ", 100+b.Len()%900)
+		fmt.Fprintf(&b, "modules/vt/parser/advance_states.go:%d:func (pr *Parser) ", 100+b.Len()%900)
 		b.WriteString("\x1b[01;31m\x1b[KadvanceCsi\x1b[m\x1b[K(ctx context.Context) \x1b[01;31m\x1b[Kerror\x1b[m\x1b[K { // tail text here\r\n")
 	}
 	return []byte(b.String())

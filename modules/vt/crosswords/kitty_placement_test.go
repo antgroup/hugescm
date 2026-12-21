@@ -9,6 +9,20 @@ import (
 	"github.com/antgroup/hugescm/modules/graphics"
 )
 
+// A placement flood stays bounded and every registered placement is ledgered.
+func TestKittyVirtualPlacementsBoundedAndLedgered(t *testing.T) {
+	term := New(4, 40, 0, CursorShapeBlock)
+	for i := 1; i <= kittyVirtualPlacementMaxEntries+80; i++ {
+		sendKittyAPC(term, "a=p,U=1,i=1,p="+u32(uint32(i)))
+	}
+	if got := len(term.kittyVirtualPlacements); got > kittyVirtualPlacementMaxEntries {
+		t.Fatalf("virtual placements=%d want <= %d", got, kittyVirtualPlacementMaxEntries)
+	}
+	if got, want := term.gfxLedgerTotal(), len(term.kittyVirtualPlacements)*kittyVirtualPlacementBytes; got != want {
+		t.Fatalf("ledger=%d want %d (placements=%d)", got, want, len(term.kittyVirtualPlacements))
+	}
+}
+
 // sendKittyAPC drives one APC sequence via Apc* calls, prepends 'G'.
 func sendKittyAPC(t *Crosswords, rest string) {
 	t.ApcStart()
@@ -323,6 +337,61 @@ func TestKittyDirectPlacementLayers(t *testing.T) {
 	}
 }
 
+// TestKittyVirtualPlacementSnapshotAscending pins the snapshot order: ReadKittyVirtualPlacements ascends by (imageID, placementID).
+func TestKittyVirtualPlacementSnapshotAscending(t *testing.T) {
+	term := newTerm(4, 40, 0)
+	for _, id := range []uint32{9, 3, 7} {
+		ctrl, b64 := makeKittyRGBA(id, 1, 1)
+		sendKittyAPC(term, ctrl+";"+b64)
+		for _, p := range []uint32{2, 1} {
+			sendKittyAPC(term, "a=p,i="+u32(id)+",p="+u32(p)+",U=1")
+		}
+	}
+	places := term.ReadKittyVirtualPlacements()
+	want := []kittyVPKey{{3, 1}, {3, 2}, {7, 1}, {7, 2}, {9, 1}, {9, 2}}
+	if len(places) != len(want) {
+		t.Fatalf("placements=%d, want %d", len(places), len(want))
+	}
+	for i, k := range want {
+		if places[i].ImageID != k.imageID || places[i].PlacementID != k.placementID {
+			t.Fatalf("placements[%d]=(%d,%d), want (%d,%d)", i, places[i].ImageID, places[i].PlacementID, k.imageID, k.placementID)
+		}
+	}
+}
+
+// TestKittyDirectPlacementCarriesXYOffsets pins the direct paths' X=/Y= sub-cell offsets (a=T and a=p).
+func TestKittyDirectPlacementCarriesXYOffsets(t *testing.T) {
+	term := newTerm(4, 20, 10)
+	ctrl, b64 := makeKittyRGBA(5, 2, 1)
+	sendKittyAPC(term, replaceAction(ctrl, "a=t", "a=T")+",X=3,Y=2;"+b64)
+	placed := func(id uint32) *graphics.PlacedImage {
+		for i := range term.graphics {
+			if term.graphics[i].ID == graphics.NewGraphicID(graphics.KittyImageKey(id)) {
+				return &term.graphics[i]
+			}
+		}
+		return nil
+	}
+	p := placed(5)
+	if p == nil {
+		t.Fatal("a=T did not place image 5")
+	}
+	if p.CellXOffset != 3 || p.CellYOffset != 2 {
+		t.Fatalf("a=T offsets = (%d,%d), want (3,2)", p.CellXOffset, p.CellYOffset)
+	}
+
+	// a=p with fresh pixels and explicit offsets.
+	ctrl7, b647 := makeKittyRGBA(7, 1, 1)
+	sendKittyAPC(term, replaceAction(ctrl7, "a=t", "a=p")+",X=4,Y=1;"+b647)
+	p = placed(7)
+	if p == nil {
+		t.Fatal("a=p did not place image 7")
+	}
+	if p.CellXOffset != 4 || p.CellYOffset != 1 {
+		t.Fatalf("a=p offsets = (%d,%d), want (4,1)", p.CellXOffset, p.CellYOffset)
+	}
+}
+
 // replaceAction swaps the a= action in a control string.
 func replaceAction(s, from, to string) string {
 	for i := 0; i+len(from) <= len(s); i++ {
@@ -331,4 +400,24 @@ func replaceAction(s, from, to string) string {
 		}
 	}
 	return s
+}
+
+// TestImpliedKittyFractionalCellHeightBooksTrueRows: a 17.5px cell must not be truncated to 17 when the kitty advance is booked, or the extra rows scroll the image clear of its own prompt.
+func TestImpliedKittyFractionalCellHeightBooksTrueRows(t *testing.T) {
+	payload := stateNGraphicPNG(t, 1500, 1400)
+	term := New(40, 160, 1000, CursorShapeBlock)
+	term.SetCellSize(8, 17.5, 1280, 700, 1)
+	feed(term, "\r\n$ ")
+	feed(term, "\x1b_Ga=T,f=100,i=7301;"+base64.StdEncoding.EncodeToString(payload)+"\x1b\\")
+	if len(term.graphics) != 1 {
+		t.Fatalf("placements=%d want 1", len(term.graphics))
+	}
+	p := term.graphics[0]
+	// 700px / 17.5px = 40 rows; a truncated 17px cell books 42 and scrolls the anchor to -2.
+	if got := term.placedFootprintRows(p); got != 40 {
+		t.Fatalf("footprint rows=%d want 40", got)
+	}
+	if p.AnchorRow != 0 || term.grid.CursorPos().Row != 39 {
+		t.Fatalf("anchor=%d cursor=%v want anchor 0 / cursor row 39", p.AnchorRow, term.grid.CursorPos())
+	}
 }

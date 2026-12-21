@@ -11,17 +11,20 @@ const (
 	swarHI uint64 = 0x8080_8080_8080_8080
 )
 
+// swarNonPrintableMask marks each byte outside printable ASCII.
+func swarNonPrintableMask(w uint64) uint64 {
+	lt20 := (w - swarLO*0x20) & ^w & swarHI
+	x := w ^ (swarLO * 0x7F)
+	eq7f := (x - swarLO) & ^x & swarHI
+	return lt20 | (w & swarHI) | eq7f
+}
+
 // swarFindNonPrintable: first byte outside printable ASCII; exact pos.
 func swarFindNonPrintable(bytes []byte) int {
 	i := 0
 	n := len(bytes)
 	for i+8 <= n {
-		w := binary.LittleEndian.Uint64(bytes[i : i+8])
-		lt20 := (w - swarLO*0x20) & ^w & swarHI
-		ge80 := w & swarHI
-		x := w ^ (swarLO * 0x7F)
-		eq7f := (x - swarLO) & ^x & swarHI
-		stop := lt20 | ge80 | eq7f
+		stop := swarNonPrintableMask(binary.LittleEndian.Uint64(bytes[i:]))
 		if stop != 0 {
 			return i + bits.TrailingZeros64(stop)/8
 		}

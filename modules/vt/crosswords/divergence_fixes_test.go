@@ -3,7 +3,7 @@ package crosswords
 import (
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // Locks the malformed-CSI/SGR divergences the oracle gate (byte-diff over ghostty's fuzz corpus) pinned as reproducible — not corpus-file-dependent.

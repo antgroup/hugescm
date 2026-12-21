@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // stress_bytes_test.go: byte-stream stress; invariants:
@@ -70,7 +70,7 @@ func stressCorpusSeeds(t *testing.T) [][]byte {
 }
 
 func stressSteps() int {
-	if v, ok := os.LookupEnv("CRANE_VT_STRESS_STEPS"); ok {
+	if v, ok := os.LookupEnv("SEROW_VT_STRESS_STEPS"); ok {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			return n
 		}
@@ -94,7 +94,7 @@ func stressStep(t *testing.T, s *Surface, inc *RenderState, frag string) {
 		t.Fatalf("scrollback %d exceeds cap %d after %q", hist, stressScrollcap, frag)
 	}
 
-	if _, set := os.LookupEnv("CRANE_STRESS_NO_RS"); !set {
+	if _, set := os.LookupEnv("SEROW_STRESS_NO_RS"); !set {
 		inc.Update()
 		full := s.NewRenderState()
 		full.Update()
@@ -107,7 +107,7 @@ func TestStressRandomStreams(t *testing.T) {
 		t.Skip("stress tier: skipped in -short")
 	}
 	seed := uint64(stressSeed)
-	if v, ok := os.LookupEnv("CRANE_VT_STRESS_SEED"); ok {
+	if v, ok := os.LookupEnv("SEROW_VT_STRESS_SEED"); ok {
 		if n, err := strconv.ParseUint(v, 0, 64); err == nil {
 			seed = n
 		}

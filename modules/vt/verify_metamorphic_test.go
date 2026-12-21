@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
 // verify_metamorphic_test.go — Layer 4: metamorphic screen properties over the FULL 2-byte input space (256 singles + 65,536 pairs = 65,792 streams) through the REAL ingress (Surface.Inject). The fingerprint is FNV-1a 64 over the RENDERED snapshot rows + the cheap cursor/mode words — a rehydrated-screen identity, not a parser trace, so the copyRow/snapshot layer the trace oracle cannot see is covered. Properties: P1 devour (every stream through a FRESH 10×8 surface without panic/hang); P2 chunk invariance (whole == per-byte fingerprint); P3 damage agreement (sampled ~4k: an INCREMENTAL RenderState pulled from before the write fingerprint-equals a from-scratch full snapshot), fanned across a bounded worker pool so the -race multiplier stays bounded.
@@ -326,7 +326,7 @@ func hexStream(b []byte) string {
 	return out
 }
 
-// TestVerifyMetamorphic is the full ≤2-byte space (65,792 streams); included by `make vt-verify` and the default `go test ./pkg/vt/...` tier.
+// TestVerifyMetamorphic is the full ≤2-byte space (65,792 streams); included by `make vt-verify` and the default `go test ./modules/vt/...` tier.
 func TestVerifyMetamorphic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("full 2-byte metamorphic space is the vt-verify tier; -short runs TestVerifyMetamorphicShort")

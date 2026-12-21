@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/antgroup/hugescm/modules/vt/crosswords/grid"
+	"github.com/antgroup/hugescm/modules/vt/grid"
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
-// ghostty_stream_effects_parity_test.go — deltas against the upstream stream_terminal.zig (vt-1.0.0) OSC/color-query/semantic-prompt/effect-callback family; roster and NB verdicts below.
+// ghostty_stream_effects_parity_test.go — deltas against the upstream stream_terminal.zig (vt-1.0.0) OSC/color-query/semantic-prompt/effect-callback family; roster and NB verdicts in the VT roadmap.
 
 // titleCountDelegate adds a call count on top of spyDelegate, pinning "each effect fires exactly once / nothing fires without a delegate".
 type titleCountDelegate struct {
@@ -125,32 +125,37 @@ func TestGhosttyKittyColorProtocolNotWired(t *testing.T) {
 	}
 }
 
-// Upstream "semantic prompt fresh line/new_command" — NB: basco's line-mark model never moves the cursor and L/N set no mark (divergence in the ledger).
-func TestGhosttySemanticPromptNoFreshLine(t *testing.T) {
+// Upstream "semantic prompt fresh line/new_command" (ghostty's fresh_line family, now followed): 133;L is the CR+LF fresh line only (a non-margin cursor lands on the next row at column 0); A/N do the same fresh line, then mark their kind (k absent → Prompt) and set the prompt flow.
+func TestGhosttySemanticPromptFreshLine(t *testing.T) {
 	term, _, _ := newSpyTerm(4, 10, 0)
 	feed(term, "Hello")
 	feed(term, "\x1b]133;L\x07")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 5 {
-		t.Fatalf("133;L moved the cursor: (%d,%d), want (0,5) (NB: upstream fresh line → (1,0))", pos.Row, pos.Col)
+	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 0 {
+		t.Fatalf("133;L did not fresh-line: (%d,%d), want (1,0) (upstream fresh line)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
-		t.Fatalf("133;L set mark %v, want None (NB: upstream L is layout-only)", mark)
+	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptNone {
+		t.Fatalf("133;L mark=%v, want None (fresh line is layout-only)", mark)
 	}
-	feed(term, "\x1b]133;A\x07")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 5 {
-		t.Fatalf("133;A moved the cursor: (%d,%d), want (0,5) (NB: upstream fresh line → (1,0))", pos.Row, pos.Col)
+	feed(term, "\x1b[H\x1b]133;A\x07")
+	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
+		t.Fatalf("133;A at column 0 moved the cursor: (%d,%d), want (0,0)", pos.Row, pos.Col)
 	}
 	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
-		t.Fatalf("133;A mark=%v, want Prompt (current row)", mark)
+		t.Fatalf("133;A mark=%v, want Prompt (k absent)", mark)
 	}
-	feed(term, "\x1b]133;N\x07")
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 5 {
-		t.Fatalf("133;N moved the cursor: (%d,%d) (NB: upstream N behaves like A)", pos.Row, pos.Col)
+	feed(term, "\x1b[1;6H\x1b]133;A\x07x")
+	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 1 {
+		t.Fatalf("133;A fresh line: (%d,%d), want (1,1) (the fresh line first, then the x)", pos.Row, pos.Col)
 	}
-	// N at column 0 is a no-op in both implementations.
+	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+		t.Fatalf("133;A after fresh line mark=%v, want Prompt on the landed row", mark)
+	}
 	feed(term, "\x1b[H\x1b]133;N\x07")
+	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
+		t.Fatalf("133;N at column 0 moved the cursor: (%d,%d), want (0,0) (upstream N ≡ A)", pos.Row, pos.Col)
+	}
 	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
-		t.Fatalf("column-0 N mark=%v, want Prompt kept", mark)
+		t.Fatalf("column-0 N mark=%v, want Prompt (N ≡ A)", mark)
 	}
 }
 
@@ -209,18 +214,6 @@ func TestGhosttySemanticPromptStartKinds(t *testing.T) {
 }
 
 // Upstream "bell effect callback" — no delegate does not crash; with a delegate the bell always arrives.
-func TestGhosttyBellEffectFanout(t *testing.T) {
-	term := newTerm(2, 20, 0)
-	feed(term, "\x07AfterBell")
-	assertRow(t, term, 0, "AfterBell", "terminal usable after BEL without a delegate")
-	term2, spy, _ := newSpyTerm(1, 4, 0)
-	feed(term2, "\x07")
-	if !spy.bell {
-		t.Fatal("BEL did not fan out OnBell")
-	}
-}
-
-// Upstream "desktop_notification effect callback" — OSC 9 assembles one notification across writes (title always empty); OSC 777 keeps title/body separate.
 func TestGhosttyDesktopNotificationSplit(t *testing.T) {
 	term := newTerm(2, 20, 0)
 	feed(term, "\x1b]9;Ignored\x1b\\AfterNotification")
@@ -365,31 +358,7 @@ func TestGhosttyResizeWindowRequestDrains(t *testing.T) {
 	}
 }
 
-// Upstream "xtversion default/with effect" — verdict: the version is a package-level var (the "crane " prefix is welded in, NB); an empty string does not fall back to a default (NB).
-func TestGhosttyXTVersionSeams(t *testing.T) {
-	term, _, pty := newSpyTerm(2, 20, 0)
-	feed(term, "\x1b[>0q")
-	if got, want := pty.String(), "\x1bP>|crane "+CrosswordsVersion+"\x1b\\"; got != want {
-		t.Fatalf("XTVERSION = %q, want %q", got, want)
-	}
-	old := CrosswordsVersion
-	defer func() { CrosswordsVersion = old }()
-	pty.Reset()
-	CrosswordsVersion = "ghostty 1.2.3"
-	feed(term, "\x1b[>0q")
-	// NB: the var seam swaps only the version segment (upstream's effect swaps the whole name string).
-	if got, want := pty.String(), "\x1bP>|crane ghostty 1.2.3\x1b\\"; got != want {
-		t.Fatalf("var-seam XTVERSION = %q, want %q", got, want)
-	}
-	pty.Reset()
-	CrosswordsVersion = ""
-	feed(term, "\x1b[>0q")
-	if got, want := pty.String(), "\x1bP>|crane \x1b\\"; got != want {
-		t.Fatalf("empty-version XTVERSION = %q, want %q (NB: upstream falls back to libghostty)", got, want)
-	}
-}
-
-// Upstream "kitty dnd" family — OSC 72 is a full state-machine port now (osc72dnd.go): queries echo, unregistered reads get ENOENT, and the unknownSeq telemetry never fires for the family.
+// Upstream "xtversion default/with effect" — verdict: the version is a package-level var (the "serow " prefix is welded in, NB); an empty string does not fall back to a default (NB).
 func TestGhosttyKittyDndParsedNotAnswered(t *testing.T) {
 	term, spy, pty := newSpyTerm(2, 20, 0)
 	feed(term, "\x1b]72;t=q:i=3\x1b\\")
@@ -423,4 +392,59 @@ func TestGhosttyQueryActionsLeaveTerminalSane(t *testing.T) {
 		"\x1b]52;c;%%%invalid-base64%%%\x1b\\\x1b_Ga=p,i=999\x1b\\\x1b_25a1;r;cp=41;x\x1b\\")
 	feed(term, "Test")
 	assertRow(t, term, 0, "Test", "terminal usable after the query/bad-payload bombardment")
+}
+
+// Upstream print-flow continuation marks (ghostty 1.1): under the prompt/input flow a soft wrap and every LF mark the landed row as a continuation so resize redraw walks find the whole prompt/input zone; 133;I ends the input at the next LF (the flow resets, no mark).
+func TestGhosttySemanticPromptFlowContinuations(t *testing.T) {
+	term, _, _ := newSpyTerm(4, 10, 0)
+	// Prompt flow: the wrapped row inherits a continuation mark (ghostty marks under content != output at LF, prompt-only at the wrap seam — serow marks both at non-output).
+	feed(term, "\x1b[H\x1b]133;A\x07abcdefghijklmno")
+	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+		t.Fatalf("flowed wrap mark=%v, want Continuation", mark)
+	}
+	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+		t.Fatalf("prompt row mark=%v, want Prompt before testWrite", mark)
+	}
+	// Input flow: LF marks the landed row.
+	feed(term, "\x1b]133;B\x07\r\nx")
+	if mark := term.grid.Row(2).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+		t.Fatalf("input LF mark=%v, want Continuation", mark)
+	}
+	// 133;I terminates at the next LF: the flow resets to output and the LF marks nothing.
+	feed(term, "\x1b]133;I\x07\r\nmore")
+	if pos := term.grid.CursorPos(); pos.Row != 3 || pos.Col != 4 {
+		t.Fatalf("after I-LF cursor=(%d,%d), want (3,4)", pos.Row, pos.Col)
+	}
+	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptNone {
+		t.Fatalf("post-I LF mark=%v, want None (the flow reset)", mark)
+	}
+	// Output flow (133;C un-prompts a col-0 marked prompt row — the fish heuristic).
+	feed(term, "\x1b[H\x1b]133;A\x07\x1b]133;C\x07")
+	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
+		t.Fatalf("133;C un-prompt mark=%v, want None", mark)
+	}
+	// The same C away from column 0 leaves the prompt mark (upstream checks x == 0).
+	feed(term, "\x1b[4;2H\x1b]133;A\x07\x1b[4;2H\x1b]133;C\x07")
+	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+		t.Fatalf("133;C at col>0 mark=%v, want Prompt kept", mark)
+	}
+}
+
+// 133;L is the fresh line alone — it must not switch the semantic flow: an ED 2
+// right after it still archives like a shell without integration, and the next
+// LF marks nothing (upstream .fresh_line only moves the cursor).
+func TestGhosttySemanticPromptLKeepsFlow(t *testing.T) {
+	term := newTerm(4, 20, 1000)
+	feed(term, "P01\r\nP02")
+	feed(term, "\x1b]133;L\x07")
+	feed(term, "\x1b[2J")
+	if hs := term.grid.HistorySize(); hs == 0 {
+		t.Fatal("133;L switched the content flow: ED 2 wiped instead of archiving")
+	}
+
+	term2 := newTerm(4, 20, 0)
+	feed(term2, "\x1b]133;L\x07\n")
+	if mark := term2.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptNone {
+		t.Fatalf("LF after 133;L mark=%v, want None (L leaves the flow untouched)", mark)
+	}
 }

@@ -90,9 +90,29 @@ func Main() {
 		return // the running instance took the command line
 	}
 	mygo.App.OnSecondInstance(func(args []string, wd string) { app.secondInstance(args, wd) })
+	// macOS: a folder dropped on the Dock icon or opened from Finder, and
+	// the Dock click that re-activates the app with no window left.
+	mygo.App.OnOpenFile(func(path string) {
+		mygo.App.WhenReady(func() { app.openExternalPath(path) })
+	})
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if hasVisibleWindows {
+			return
+		}
+		mygo.App.WhenReady(func() { app.activateWindow() })
+	})
+	if runtime.GOOS == "darwin" {
+		// macOS apps stay alive without windows and reopen one from the
+		// Dock (VS Code behaves the same); other platforms quit.
+		mygo.App.OnWindowAllClosed(func() {})
+	}
 	// As the first window this process owns the session, even when launched
 	// with --new-window (there is nothing to sit beside yet).
 	plan.newWindow = false
+
+	// A GUI launch inherits the launcher's minimal environment; adopt the
+	// login shell's PATH and exported variables (VS Code does the same).
+	applyShellEnv()
 
 	// Preferences come from the TOML config; a broken file only logs.
 	if err := app.loadConfig(); err != nil {

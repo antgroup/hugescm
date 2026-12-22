@@ -1,6 +1,7 @@
 package serow
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,6 +65,55 @@ func TestWindowFormArgsRoundTrip(t *testing.T) {
 	if err != nil || !term.Terminal || term.Profile != "Work" {
 		t.Errorf("terminal CLI = %+v err %v", term, err)
 	}
+}
+
+// TestBootWithoutPath pins the GUI launch: no explicit path opens no
+// workspace of its own; it restores the session's repository or lands on
+// the welcome state.
+func TestBootWithoutPath(t *testing.T) {
+	resetAppState()
+	t.Cleanup(resetAppState)
+	withConfigFile(t, t.TempDir())
+
+	// No session: welcome, no tab, no error.
+	sessDir := t.TempDir()
+	oldSession := sessionFile
+	sessionFile = func() (string, error) {
+		return filepath.Join(sessDir, "session.json"), nil
+	}
+	t.Cleanup(func() { sessionFile = oldSession })
+	if err := app.boot(bootPlan{form: surfaceFull}); err != nil {
+		t.Fatalf("boot without a path: %v", err)
+	}
+	if app.tab() != nil {
+		t.Fatalf("boot without a path opened %q", app.tab().root)
+	}
+
+	// A saved session restores its repository.
+	repo := newTestRepo(t)
+	body := `{"version":2,"tabs":[{"path":` + quoteJSON(repo) + `}]}`
+	if err := os.WriteFile(filepath.Join(sessDir, "session.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resetAppState()
+	if err := app.boot(bootPlan{form: surfaceFull}); err != nil {
+		t.Fatalf("boot with session: %v", err)
+	}
+	if got := app.repoRoot(); got != repo {
+		t.Fatalf("restored repo = %q, want %q", got, repo)
+	}
+
+	// An explicit path that is not a repository still fails loudly.
+	plain := t.TempDir()
+	if err := app.boot(bootPlan{form: surfaceFull, path: plain, explicit: true}); err == nil {
+		t.Fatal("explicit non-repository path booted without an error")
+	}
+}
+
+// quoteJSON quotes s for a hand-built session fixture.
+func quoteJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 // TestNewWindowIsolation pins the fresh secondary workbench: no session

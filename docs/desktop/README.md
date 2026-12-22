@@ -39,18 +39,23 @@ bali 的 crate 配置在 `cmd/serow/{bali,crate,winres}.toml`。Windows 目标�
 
 | 命令 | 形态 |
 |---|---|
-| `serow [<仓库>]` | 完整工作台；省略路径时打开当前目录 |
+| `serow [<仓库>]` | 完整工作台；省略路径时恢复上次会话（无会话则欢迎页），`serow .` 打开当前目录 |
 | `serow <文件>` / `serow --editor [<文件>]` | 编辑器；仓库内保留 LSP / diff / blame，仓库外为简单编辑器 |
 | `serow --diagnostics <仓库>` | 仓库诊断窗口 |
 | `serow --diagnostics --json <仓库>` | 不开窗口，向 stdout 输出报告 |
 | `serow --terminal [<目录>]` | 终端窗口；`--shell`、`--profile`、`--cwd` 覆盖启动参数 |
 | `serow --new-window [<仓库>]` | 新开工作台窗口（同进程；不恢复/写入主窗口 session） |
+| `serow --reuse-window <仓库>` | 交给已有工作台窗口打开（默认带路径的后续启动新开窗口） |
 
 所有形态共用一个 Serow 进程：首个启动创建一个进程，后续启动把命令行交给
 运行中的实例，并在同一进程内开新窗口（共享配置、外观、键位与 LSP 服务）。
-`serow <仓库>` / `--diagnostics <仓库>` 默认交接到已有工作台窗口（切仓库 /
-切诊断视图）；加 `--new-window` 则新开窗口。`serow <文件>` / `--editor` /
-`--terminal` 总是新开窗口；冷启动时 `--new-window` 仍由首窗持有会话。
+`serow <仓库>` 默认在新的工作台窗口打开（与 VS Code 一致）；`--reuse-window`
+交接到已有工作台窗口（切仓库），`--diagnostics <仓库>` 默认交接到已有工作台
+窗口（切诊断视图）；加 `--new-window` 则强制新窗。`serow <文件>` / `--editor`
+/ `--terminal` 总是新开窗口；冷启动时 `--new-window` 仍由首窗持有会话。
+macOS 上 Finder / Dock 的 `open-file`（拖入目录或文件）与无窗口时的 Dock
+激活会打开或补齐工作台窗口；非终端启动会解析登录 shell 的环境变量（PATH
+等），供 git、LSP、搜索与终端使用。
 
 常规工作台内也能开窗口：终端菜单 → New terminal window；Diagnostics
 面板右上角 → Open diagnostics in new window；文件 tab 右键 → Open in new

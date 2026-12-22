@@ -45,6 +45,7 @@ type CLI struct {
 	Diagnostics bool             `xor:"form" help:"Open the repository diagnostics only"`
 	Editor      bool             `xor:"form" help:"Open the editor form only"`
 	NewWindow   bool             `name:"new-window" help:"Open a new in-process window instead of replacing the active window"`
+	ReuseWindow bool             `name:"reuse-window" help:"Open the path in the active workbench window instead of a new window"`
 	Shell       string           `help:"Shell executable for the terminal form"`
 	Profile     string           `help:"Terminal profile for the terminal form"`
 	CWD         string           `help:"Working directory for the terminal form"`
@@ -70,16 +71,22 @@ func parseCLI(args []string) (*CLI, error) {
 }
 
 // legacyArgs maps renamed flags from the pre-serow CLI so existing
-// scripts keep working: --doctor was renamed to --diagnostics.
+// scripts keep working: --doctor was renamed to --diagnostics. It also
+// drops the macOS process serial number LaunchServices passes when an
+// app bundle is opened from Finder.
 func legacyArgs(args []string) []string {
-	out := make([]string, len(args))
-	copy(out, args)
-	for i, a := range out {
-		if a == "--doctor" {
-			out[i] = "--diagnostics"
-		} else if strings.HasPrefix(a, "--doctor=") {
-			out[i] = "--diagnostics" + a[len("--doctor"):]
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if strings.HasPrefix(a, "-psn_") {
+			continue
 		}
+		switch {
+		case a == "--doctor":
+			a = "--diagnostics"
+		case strings.HasPrefix(a, "--doctor="):
+			a = "--diagnostics" + a[len("--doctor"):]
+		}
+		out = append(out, a)
 	}
 	return out
 }

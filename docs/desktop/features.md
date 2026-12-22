@@ -5,9 +5,13 @@
 
 ## 1. 启动与工作区
 
-- 打开命令行路径或当前目录；无仓库时进入欢迎页：`Open repository…` 目录
-  选择器、`Initialize repository…` 与 `Clone repository…`，以及最近仓库列表。
-  四种窗口形态见 [README](README.md#启动形态)。
+- 打开命令行路径；省略路径时恢复上次会话的仓库（无会话则进入欢迎页），
+  不把当前目录隐式当作仓库（`serow .` 显式打开当前目录）。无仓库时欢迎页：
+  `Open repository…` 目录选择器、`Initialize repository…` 与 `Clone
+  repository…`，以及最近仓库列表。四种窗口形态见
+  [README](README.md#启动形态)。非终端启动（Finder / Dock）解析登录 shell
+  环境变量；macOS 的 `open-file`（拖入目录或文件）与无窗口 Dock 激活会打开
+  或补齐窗口。
 - 仓库菜单（状态栏仓库名）页脚同样提供 Choose directory… / Initialize
   repository… / Clone repository…。Initialize 对话框选择文件夹与仓库类型
   （Git / zeta，按能力位显示），空目录进入 `unborn HEAD`；Clone 对话框输入
@@ -20,8 +24,10 @@
   tab 右键开编辑器窗口、仓库菜单或 `Ctrl/Cmd+Shift+N` 开工作台窗口。
 - 多窗口共享进程级配置、外观、键位、设置窗与按仓库的 LSP server；首窗持有
   会话，后续工作台窗口不读写主窗口 session/草稿/终端 history。设置窗绑定到
-  打开它的窗口，关闭该窗口时一并关闭。CLI 后续启动交给运行中实例；`--new-window`
-  强制新窗，`serow <文件>` / `--terminal` 始终新窗。
+  打开它的窗口，关闭该窗口时一并关闭。CLI 后续启动交给运行中实例：带路径的
+  `serow <仓库>` 默认新开工作台窗口（`--reuse-window` 交给已有窗口切仓库）；
+  `--new-window` 强制新窗，`serow <文件>` / `--terminal` 始终新窗；无路径的
+  重复启动只聚焦已有工作台。
 - 关闭窗口或换仓前，有未保存缓冲区时询问 Save / Discard / Cancel。
 - 会话恢复仓库、视图、选中项、文件 tab、提交草稿、终端布局、列表滚动与
   侧栏宽度。详见 [会话恢复](session.md)。

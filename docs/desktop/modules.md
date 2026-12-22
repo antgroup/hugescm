@@ -23,7 +23,7 @@ L0  contract    internal/serow/{tokens,i18n,keymap}
 
 | 模块 | 职责 |
 |---|---|
-| `shell` | 入口、共享 Host / 每窗 App、单实例与多窗口交接、启动形态、外链 |
+| `shell` | 入口、共享 Host / 每窗 App、单实例与多窗口交接、启动形态、登录 shell 环境、外链 |
 | `state` | `App` / `workspaceTab` 状态、快照、会话 |
 | `vcs` | 后端接线、status / diff / 历史 / stash 加载器、提交与提交选项（模板 / 签名 / 跳过 hooks）、stash 选项与 drop all、分支与 tag 管理、提交上 ref 动作、fetch / pull / push / push tags、远端列表与增删、仓库初始化 / 克隆、引用对比、merge / rebase / replay 状态与冲突动作、blame |
 | `editor` | 文件 tab、保存、冲突、草稿、LSP、导航、Merge Editor 双栏对照 + 可编辑结果 |

@@ -40,6 +40,16 @@ func TestParseCLI(t *testing.T) {
 				t.Errorf("legacy doctor parsed as %+v", cli)
 			}
 		}},
+		{"macOS process serial", []string{"-psn_0_12345"}, func(t *testing.T, cli *CLI) {
+			if cli.Path != "" || cli.Diagnostics || cli.Terminal || cli.Editor {
+				t.Errorf("process serial leaked into CLI: %+v", cli)
+			}
+		}},
+		{"reuse window", []string{"--reuse-window", "/repo"}, func(t *testing.T, cli *CLI) {
+			if !cli.ReuseWindow || cli.Path != "/repo" {
+				t.Errorf("reuse = %v path = %q", cli.ReuseWindow, cli.Path)
+			}
+		}},
 		{"diagnostics json", []string{"--diagnostics", "--json", "."}, func(t *testing.T, cli *CLI) {
 			if !cli.Diagnostics || !cli.JSON {
 				t.Errorf("flags = %+v", cli)
@@ -117,12 +127,32 @@ func TestResolveBoot(t *testing.T) {
 		})
 	}
 
-	t.Run("empty path uses the base", func(t *testing.T) {
+	t.Run("empty path opens no implicit workspace", func(t *testing.T) {
 		plan, err := resolveBoot(&CLI{}, repo)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
-		if plan.form != surfaceFull || plan.path != repo || plan.explicit {
+		if plan.form != surfaceFull || plan.path != "" || plan.explicit {
+			t.Errorf("plan = %+v", plan)
+		}
+	})
+	t.Run("terminal and diagnostics keep the base directory", func(t *testing.T) {
+		for _, cli := range []CLI{{Terminal: true}, {Diagnostics: true}} {
+			plan, err := resolveBoot(&cli, repo)
+			if err != nil {
+				t.Fatalf("resolve %+v: %v", cli, err)
+			}
+			if plan.path != repo {
+				t.Errorf("path = %q, want base %q", plan.path, repo)
+			}
+		}
+	})
+	t.Run("reuse window flag", func(t *testing.T) {
+		plan, err := resolveBoot(&CLI{Path: repo, ReuseWindow: true}, "/")
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		if !plan.reuse || !plan.explicit {
 			t.Errorf("plan = %+v", plan)
 		}
 	})
@@ -143,6 +173,7 @@ func TestResolveBootRejects(t *testing.T) {
 		{"terminal wants a directory", CLI{Terminal: true, Path: file}},
 		{"json needs diagnostics", CLI{JSON: true, Path: repo}},
 		{"terminal knobs need terminal", CLI{Shell: "/bin/sh", Path: repo}},
+		{"new and reuse window conflict", CLI{NewWindow: true, ReuseWindow: true, Path: repo}},
 		{"missing path", CLI{Path: filepath.Join(repo, "nope")}},
 	}
 	for _, tc := range cases {

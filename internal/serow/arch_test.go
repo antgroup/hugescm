@@ -72,7 +72,7 @@ var packageEdges = map[string][]string{
 var appModules = map[string][]string{
 	"shell": {
 		"bindsignal.go", "boot.go", "cli.go", "debuglog.go",
-		"doc.go", "host.go", "launch.go", "main.go", "openurl.go", "shell.go", "surface.go", "workbench.go",
+		"doc.go", "host.go", "launch.go", "main.go", "openurl.go", "shell.go", "shellenv.go", "surface.go", "workbench.go",
 	},
 	"state": {
 		"overlaystate.go", "session.go", "state.go", "unsavedstate.go",

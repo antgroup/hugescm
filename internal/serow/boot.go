@@ -22,23 +22,34 @@ type bootPlan struct {
 	profile   string
 	cwd       string
 	newWindow bool
+	reuse     bool
 	task      *tasks.Spec // task terminal window (internal launch)
 }
 
 // resolveBoot maps flags and the positional path to a form. base is the
 // working directory relative paths resolve against (the second-instance
 // handler passes the sender's directory).
+//
+// Only an explicit path is a workspace: the full workbench never opens
+// the working directory implicitly (a GUI launch has the launcher's cwd,
+// not a repository), it restores the last session or shows the welcome
+// state instead. The terminal and diagnostics forms keep the cwd as
+// their default directory because they are CLI surfaces.
 func resolveBoot(cli *CLI, base string) (bootPlan, error) {
 	if err := validateBootFlags(cli); err != nil {
 		return bootPlan{}, err
 	}
 	raw := cli.Path
-	if raw == "" {
+	if raw == "" && (cli.Terminal || cli.Diagnostics) {
 		raw = base
 	}
-	abs, err := filepath.Abs(joinBase(base, raw))
-	if err != nil {
-		return bootPlan{}, err
+	abs := ""
+	if raw != "" {
+		var err error
+		abs, err = filepath.Abs(joinBase(base, raw))
+		if err != nil {
+			return bootPlan{}, err
+		}
 	}
 	form, err := resolveBootForm(cli, abs)
 	if err != nil {
@@ -55,6 +66,7 @@ func resolveBoot(cli *CLI, base string) (bootPlan, error) {
 		shell:     cli.Shell,
 		profile:   cli.Profile,
 		newWindow: cli.NewWindow,
+		reuse:     cli.ReuseWindow,
 	}
 	if cli.CWD != "" {
 		plan.cwd, err = filepath.Abs(joinBase(base, cli.CWD))
@@ -73,6 +85,9 @@ func validateBootFlags(cli *CLI) error {
 	if cli.JSON && !cli.Diagnostics {
 		return errors.New("--json requires --diagnostics")
 	}
+	if cli.NewWindow && cli.ReuseWindow {
+		return errors.New("--new-window and --reuse-window conflict")
+	}
 	return nil
 }
 
@@ -86,6 +101,9 @@ func resolveBootForm(cli *CLI, abs string) (surfaceForm, error) {
 		return surfaceDiagnostics, nil
 	case cli.Editor:
 		return surfaceEditor, nil
+	}
+	if abs == "" {
+		return surfaceFull, nil
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
@@ -154,8 +172,10 @@ func (a *App) boot(p bootPlan) error {
 	a.newWindow = p.newWindow
 	switch p.form {
 	case surfaceFull:
-		if err := a.openRepo(p.path); err != nil {
-			return err
+		if p.path != "" {
+			if err := a.openRepo(p.path); err != nil {
+				return err
+			}
 		}
 		if !p.newWindow {
 			// An explicit CLI repo keeps its own face; otherwise the session's wins.
@@ -363,11 +383,26 @@ func (a *App) secondInstance(args []string, wd string) {
 			target = w
 		}
 	}
-	// Editor and terminal launches always open their own window; a
-	// secondary full/diagnostics window opens when --new-window asks, or
-	// when no full workbench is live to receive the handoff.
 	hasWorkbench := target != nil && target.surface == surfaceFull
+	// A plain relaunch (Finder, Dock, Spotlight) carries no path: it only
+	// brings the running workbench forward; with none live it opens one
+	// (restoring the session like a first launch).
+	if plan.form == surfaceFull && plan.path == "" && !plan.newWindow && hasWorkbench {
+		if target.mainWin != nil {
+			target.mainWin.Focus()
+		}
+		return
+	}
+	// Editor and terminal launches always open their own window; a full
+	// workbench launched with a path opens a new window (VS Code's
+	// default for an explicit path) unless --reuse-window asks to replace
+	// the active one; diagnostics keeps its handoff; --new-window forces
+	// a new window.
 	openNew := plan.form == surfaceEditor || plan.form == surfaceTerminal || plan.newWindow || !hasWorkbench
+	if plan.form == surfaceFull && plan.path != "" && hasWorkbench && !plan.reuse {
+		openNew = true
+		plan.newWindow = true
+	}
 	if plan.form == surfaceFull && !hasWorkbench {
 		// The first workbench window owns the session even when the
 		// process was rooted in another single-face form.
@@ -388,6 +423,9 @@ func (a *App) secondInstance(args []string, wd string) {
 	}
 	if target.mainWin != nil {
 		target.mainWin.Focus()
+	}
+	if plan.path == "" {
+		return
 	}
 	view := viewChanges
 	switch plan.form {
@@ -411,4 +449,51 @@ func (a *App) secondInstance(args []string, wd string) {
 	// requestOpenTab keeps a repository replacement behind the unsaved
 	// dialog, so a hand-off cannot trade a dirty buffer for a diagnostics view.
 	target.requestOpenTab(plan.path)
+}
+
+// openExternalPath opens a path the OS handed the app (macOS open-file:
+// a folder dropped on the Dock icon, or Finder's Open With). A folder
+// fills a live workbench still showing the welcome state, else opens a
+// new workbench window; a file opens in its own editor window.
+func (a *App) openExternalPath(path string) {
+	if path == "" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if info.IsDir() {
+		target := a
+		if a.Host != nil {
+			if w := a.liveWorkbench(); w != nil {
+				target = w
+			}
+		}
+		if target != nil && target.surface == surfaceFull {
+			if target.repoRoot() == path {
+				if target.mainWin != nil {
+					target.mainWin.Focus()
+				}
+				return
+			}
+			if len(target.tabsSnapshot()) == 0 {
+				target.requestOpenTab(path)
+				return
+			}
+		}
+	}
+	a.secondInstance([]string{path}, filepath.Dir(path))
+}
+
+// activateWindow reopens a workbench window when the application is
+// re-activated with no window left (a macOS Dock click), mirroring
+// VS Code's empty window on activate.
+func (a *App) activateWindow() {
+	if a.Host != nil && len(a.Host.windowSnapshot()) > 0 {
+		return
+	}
+	if _, err := a.openWindow(bootPlan{form: surfaceFull, newWindow: true}); err != nil {
+		a.setErr("open window: %v", err)
+	}
 }

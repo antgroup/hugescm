@@ -72,6 +72,21 @@ func TestSecondInstanceNewWindowOpensInProcess(t *testing.T) {
 	if err := app.openTab(dirA); err != nil {
 		t.Fatalf("open primary: %v", err)
 	}
+	// A plain relaunch (Finder, Dock) carries no path and a non-repo cwd:
+	// it must only focus the running window, not try to open that dir.
+	app.secondInstance(nil, t.TempDir())
+	if len(*got) != 0 {
+		t.Fatalf("plain relaunch opened a window: %d", len(*got))
+	}
+	if app.repoRoot() != dirA {
+		t.Errorf("plain relaunch changed the primary repo to %q", app.repoRoot())
+	}
+	app.mu.Lock()
+	busy, landing := app.openBusy, app.openLanding
+	app.mu.Unlock()
+	if busy || landing != nil {
+		t.Errorf("plain relaunch started an open probe")
+	}
 	app.secondInstance([]string{"--new-window", dirB}, "/")
 	if len(*got) != 1 {
 		t.Fatalf("new-window launches = %d, want 1", len(*got))

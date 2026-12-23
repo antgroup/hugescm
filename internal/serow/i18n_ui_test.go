@@ -117,7 +117,7 @@ func TestChineseLocaleFrames(t *testing.T) {
 	str = ui.NewTester(app.settingsWindowView, float32(settingsWinW), float32(settingsWinH))
 	str.SetDark(true)
 	pump(str, 5)
-	clickText(t, str, "Ctrl+P")
+	clickText(t, str, app.keyLabel("command_center"))
 	pump(str, 3)
 	if !app.keyEditOpen.Peek() || !str.HasText("编辑快捷键") {
 		t.Fatalf("chord editor did not open: open=%v texts=%v", app.keyEditOpen.Peek(), str.Texts())

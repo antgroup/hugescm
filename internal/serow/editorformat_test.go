@@ -66,7 +66,10 @@ func TestFormatDocumentCommand(t *testing.T) {
 		StartLine: 2, StartChar: 0, EndLine: 2, EndChar: len(line), NewText: "// formatted line",
 	}}}
 	tr.Key(ui.Shift|ui.Alt, ui.KeyF)
-	pump(tr, 8)
+	deadline := time.Now().Add(slowWait(6 * time.Second))
+	for time.Now().Before(deadline) && !strings.Contains(ft.ed.Buffer.String(), "// formatted line") {
+		pump(tr, 2)
+	}
 	if got := ft.ed.Buffer.String(); !strings.Contains(got, "// formatted line") {
 		t.Fatalf("the format chord did not reach the buffer: %q", got)
 	}
@@ -81,6 +84,7 @@ func TestFormatDocumentCommand(t *testing.T) {
 // TestFormatDocumentWithGopls is the end-to-end check: the chord, the
 // manager and the real server, with the edits landing on the buffer.
 func TestFormatDocumentWithGopls(t *testing.T) {
+	isolateGoplsHome(t)
 	if _, _, ok := lsp.Ready("main.go"); !ok {
 		t.Skip("gopls unavailable")
 	}

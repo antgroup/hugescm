@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -521,6 +522,9 @@ func TestDiagnosticGitGC(t *testing.T) {
 // TestDiagnosticGitAbort plants real in-progress states and aborts them.
 func TestDiagnosticGitAbort(t *testing.T) {
 	diagnosticsHasGit(t)
+	refExists := func(dir, name string) bool {
+		return exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", name).Run() == nil
+	}
 
 	// No state, no abort — the honest error, never a fake success.
 	b := diagnosticsOpenGit(t, scratchGitRepo(t, diagnosticsSeed))
@@ -533,15 +537,14 @@ func TestDiagnosticGitAbort(t *testing.T) {
 	dir := diagnosticsInterrupted(t)
 	b = diagnosticsOpenGit(t, dir)
 	diagnosticsGitSoft(t, dir, "merge", "feat")
-	gitDir := gitRun(t, dir, "rev-parse", "--absolute-git-dir")
-	if _, err := os.Stat(filepath.Join(gitDir, "MERGE_HEAD")); err != nil {
-		t.Fatalf("fixture failed to plant MERGE_HEAD: %v", err)
+	if !refExists(dir, "MERGE_HEAD") {
+		t.Fatal("fixture failed to plant MERGE_HEAD")
 	}
 	if err := b.DiagnosticAbort(context.Background()); err != nil {
 		t.Fatalf("diagnostics abort merge: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(gitDir, "MERGE_HEAD")); !os.IsNotExist(err) {
-		t.Fatalf("MERGE_HEAD survived the abort: %v", err)
+	if refExists(dir, "MERGE_HEAD") {
+		t.Fatal("MERGE_HEAD survived the abort")
 	}
 	if c := diagnosticsCheckOf(t, diagnosticsRunGit(t, dir), git.DiagnosticResidue); c.Status != git.DiagnosticOK {
 		t.Fatalf("residue stayed dirty after abort: %+v", c)
@@ -553,7 +556,7 @@ func TestDiagnosticGitAbort(t *testing.T) {
 	b = diagnosticsOpenGit(t, dir)
 	gitRun(t, dir, "checkout", "-q", "feat")
 	diagnosticsGitSoft(t, dir, "rebase", "main")
-	gitDir = gitRun(t, dir, "rev-parse", "--absolute-git-dir")
+	gitDir := gitRun(t, dir, "rev-parse", "--absolute-git-dir")
 	_, mergeErr := os.Stat(filepath.Join(gitDir, "rebase-merge"))
 	_, applyErr := os.Stat(filepath.Join(gitDir, "rebase-apply"))
 	if mergeErr != nil && applyErr != nil {
@@ -571,9 +574,8 @@ func TestDiagnosticGitAbort(t *testing.T) {
 	dir = diagnosticsInterrupted(t)
 	b = diagnosticsOpenGit(t, dir)
 	diagnosticsGitSoft(t, dir, "cherry-pick", "feat")
-	gitDir = gitRun(t, dir, "rev-parse", "--absolute-git-dir")
-	if _, err := os.Stat(filepath.Join(gitDir, "CHERRY_PICK_HEAD")); err != nil {
-		t.Fatalf("fixture failed to plant CHERRY_PICK_HEAD: %v", err)
+	if !refExists(dir, "CHERRY_PICK_HEAD") {
+		t.Fatal("fixture failed to plant CHERRY_PICK_HEAD")
 	}
 	if err := b.DiagnosticAbort(context.Background()); err != nil {
 		t.Fatalf("diagnostics abort cherry-pick: %v", err)

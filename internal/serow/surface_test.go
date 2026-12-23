@@ -159,7 +159,7 @@ func TestBootDiagnosticsForm(t *testing.T) {
 	if title := app.windowOptions().Title; !strings.Contains(title, "Repository Diagnostics") || !strings.Contains(title, dir) {
 		t.Errorf("window title = %q, want diagnostics and repository path", title)
 	}
-	if wt := app.tab(); wt == nil || wt.root != dir {
+	if wt := app.tab(); wt == nil || !sameRepoPath(wt.root, dir) {
 		t.Fatalf("the diagnostics boot opened no repository tab")
 	} else if wt.viewSel != viewDiagnostics {
 		t.Errorf("viewSel = %v, want diagnostics", wt.viewSel)

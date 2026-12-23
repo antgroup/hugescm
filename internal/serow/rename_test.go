@@ -46,10 +46,10 @@ func renameFixture(t *testing.T, word string) (*ui.Tester, *workspaceTab, string
 
 func TestRenameSymbolWritesWorkspaceEdit(t *testing.T) {
 	const word = "otherHelper"
-	tr, wt, dir, off := renameFixture(t, word)
+	tr, wt, _, off := renameFixture(t, word)
 	ft := wt.activeFileTab()
 	pos := ft.ed.Buffer.Pos(off)
-	abs := filepath.Join(dir, "main.go")
+	abs := repoAbsPath(wt.root, "main.go")
 	fake := &fakeSymbolSource{ready: true, renames: map[string][]lsp.TextEdit{
 		abs: {{
 			StartLine: pos.Line, StartChar: pos.Col,
@@ -95,7 +95,7 @@ func TestRenameSymbolWritesWorkspaceEdit(t *testing.T) {
 
 func TestRenameSymbolRefusesDirtyTarget(t *testing.T) {
 	const word = "otherHelper"
-	tr, wt, dir, off := renameFixture(t, word)
+	tr, wt, _, off := renameFixture(t, word)
 	ft := wt.activeFileTab()
 	// Make the target dirty before the prompt: its version at open is
 	// current, so the dirty gate, not the version check, must refuse.
@@ -109,7 +109,7 @@ func TestRenameSymbolRefusesDirtyTarget(t *testing.T) {
 		t.Fatalf("the editor lost the keyboard after the edit")
 	}
 	pos := ft.ed.Buffer.Pos(off)
-	abs := filepath.Join(dir, "main.go")
+	abs := repoAbsPath(wt.root, "main.go")
 	fake := &fakeSymbolSource{ready: true, renames: map[string][]lsp.TextEdit{
 		abs: {{
 			StartLine: pos.Line, StartChar: pos.Col,

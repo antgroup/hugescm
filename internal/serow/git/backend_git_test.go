@@ -547,7 +547,7 @@ func TestOpenBackendDetection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pure git: %v", err)
 	}
-	if b.Kind() != "git" || filepath.Clean(b.Root()) != filepath.Clean(gitDir) {
+	if b.Kind() != "git" || !sameTestPath(b.Root(), gitDir) {
 		t.Fatalf("pure git = %s/%q", b.Kind(), b.Root())
 	}
 
@@ -574,7 +574,7 @@ func TestOpenBackendDetection(t *testing.T) {
 		t.Fatalf("write sub: %v", err)
 	}
 	b, err = OpenBackend(za + "/sub")
-	if err != nil || b.Kind() != "zeta" || filepath.Clean(b.Root()) != filepath.Clean(za) {
+	if err != nil || b.Kind() != "zeta" || !sameTestPath(b.Root(), za) {
 		t.Errorf("zeta subdirectory = %v/%s/%q", err, b.Kind(), b.Root())
 	}
 	ga := t.TempDir()
@@ -589,7 +589,7 @@ func TestOpenBackendDetection(t *testing.T) {
 		t.Fatalf("write deep: %v", err)
 	}
 	b, err = OpenBackend(ga + "/deep/er")
-	if err != nil || b.Kind() != "git" || filepath.Clean(b.Root()) != filepath.Clean(ga) {
+	if err != nil || b.Kind() != "git" || !sameTestPath(b.Root(), ga) {
 		t.Errorf("git subdirectory = %v/%s/%q", err, b.Kind(), b.Root())
 	}
 }
@@ -621,7 +621,7 @@ func TestOpenBackendNestedNearestWins(t *testing.T) {
 	if b.Kind() != "git" {
 		t.Errorf("nested open kind = %s, want git (nearest wins)", b.Kind())
 	}
-	if filepath.Clean(b.Root()) != filepath.Clean(nested) {
+	if !sameTestPath(b.Root(), nested) {
 		t.Errorf("nested open root = %q, want %q", b.Root(), nested)
 	}
 
@@ -631,7 +631,7 @@ func TestOpenBackendNestedNearestWins(t *testing.T) {
 		t.Fatalf("mkdir other: %v", err)
 	}
 	b, err = OpenBackend(outside)
-	if err != nil || b.Kind() != "zeta" || filepath.Clean(b.Root()) != filepath.Clean(zetaRoot) {
+	if err != nil || b.Kind() != "zeta" || !sameTestPath(b.Root(), zetaRoot) {
 		t.Errorf("zeta side of the nest = %v/%s/%q", err, b.Kind(), b.Root())
 	}
 }
@@ -672,7 +672,7 @@ func TestOpenBackendScenarios(t *testing.T) {
 	b, err := OpenBackend(za)
 	if err != nil {
 		t.Errorf(".zeta directory form failed to open: %v", err)
-	} else if b.Kind() != "zeta" || filepath.Clean(b.Root()) != filepath.Clean(za) {
+	} else if b.Kind() != "zeta" || !sameTestPath(b.Root(), za) {
 		t.Errorf(".zeta directory form = %s/%q", b.Kind(), b.Root())
 	}
 
@@ -702,13 +702,13 @@ func TestOpenBackendScenarios(t *testing.T) {
 	b, err = OpenBackend(child)
 	if err != nil {
 		t.Errorf("git sub-repo failed to open: %v", err)
-	} else if b.Kind() != "git" || filepath.Clean(b.Root()) != filepath.Clean(child) {
+	} else if b.Kind() != "git" || !sameTestPath(b.Root(), child) {
 		t.Errorf("git sub-repo = %s/%q", b.Kind(), b.Root())
 	}
 	b, err = OpenBackend(filepath.Join(parent, "modules"))
 	if err != nil {
 		t.Errorf("parent side failed to open: %v", err)
-	} else if b.Kind() != "git" || filepath.Clean(b.Root()) != filepath.Clean(parent) {
+	} else if b.Kind() != "git" || !sameTestPath(b.Root(), parent) {
 		t.Errorf("parent side of the sub-repo = %s/%q", b.Kind(), b.Root())
 	}
 
@@ -718,7 +718,7 @@ func TestOpenBackendScenarios(t *testing.T) {
 	b, err = OpenBackend(linked)
 	if err != nil {
 		t.Errorf("linked worktree failed to open: %v", err)
-	} else if b.Kind() != "git" || filepath.Clean(b.Root()) != filepath.Clean(linked) {
+	} else if b.Kind() != "git" || !sameTestPath(b.Root(), linked) {
 		t.Errorf("linked worktree = %s/%q", b.Kind(), b.Root())
 	}
 }

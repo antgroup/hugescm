@@ -8,7 +8,6 @@ import (
 	"math"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/antgroup/hugescm/internal/serow/git"
 	"github.com/antgroup/hugescm/modules/strengthen"
@@ -542,8 +541,9 @@ func TestBubbleFormatSize(t *testing.T) { // the ONE size voice: labels = the pa
 	}
 }
 
-func TestBubbleSceneBuilds300ChildrenInTime(t *testing.T) {
-	// A 300-directory repo exercises the condensation budget.
+// bubble300Children builds the 300-directory fixture that exercises the
+// condensation budget.
+func bubble300Children() *git.DiagnosticMapNode {
 	var kids []*git.DiagnosticMapNode
 	total := int64(0)
 	for i := range 300 {
@@ -560,9 +560,12 @@ func TestBubbleSceneBuilds300ChildrenInTime(t *testing.T) {
 	}
 	root := bubbleTestNode("root", total, kids, nil)
 	bubbleTestPaths("", root)
-	start := time.Now()
+	return root
+}
+
+func TestBubbleSceneBuilds300Children(t *testing.T) {
+	root := bubble300Children()
 	scene := BuildScene(root, "", Rect{0, 0, 900, 600})
-	elapsed := time.Since(start)
 	if len(scene.Top) < 20 {
 		t.Fatalf("only %d top cells for 300 children", len(scene.Top))
 	}
@@ -573,11 +576,15 @@ func TestBubbleSceneBuilds300ChildrenInTime(t *testing.T) {
 	if nested < 40 {
 		t.Fatalf("only %d nested cells for the 22 subdivided folders", nested)
 	}
-	// The build budget assert carries slack for slow machines. The race
-	// detector inflates wall time several-fold, so the budget is a normal
-	// build's check; the structural pins above still run under -race.
-	if !raceEnabled && elapsed > 150*time.Millisecond {
-		t.Fatalf("300-children scene took %v, 3× over the 50ms reference budget", elapsed)
+}
+
+// BenchmarkBubbleSceneBuilds300Children keeps the build cost visible
+// without making ordinary CI depend on a wall-clock threshold.
+func BenchmarkBubbleSceneBuilds300Children(b *testing.B) {
+	root := bubble300Children()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = BuildScene(root, "", Rect{0, 0, 900, 600})
 	}
 }
 

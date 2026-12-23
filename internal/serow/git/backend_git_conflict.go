@@ -24,8 +24,12 @@ func (b *GitBackend) gitPathExists(ctx context.Context, name string) bool {
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(b.root, out)
 	}
-	_, err = os.Stat(out)
-	return err == nil
+	if _, err = os.Stat(out); err == nil {
+		return true
+	}
+	// Reftable stores pseudo-refs such as CHERRY_PICK_HEAD in its ref
+	// database instead of writing a loose file under the git dir.
+	return b.revExists(ctx, name)
 }
 
 // MergeState reads the in-progress operation and the unmerged paths.

@@ -95,11 +95,11 @@ func TestChangesAddToGitignore(t *testing.T) {
 	pump(tr, 2)
 
 	// A multi-row choice ignores every untracked row in one verb.
-	if err := clickWith(tr, ui.Ctrl, "b.log"); err != nil {
+	if err := clickWith(tr, ui.Cmd, "b.log"); err != nil {
 		t.Fatalf("ctrl-click b.log: %v", err)
 	}
 	pump(tr, 2)
-	if err := clickWith(tr, ui.Ctrl, "c.log"); err != nil {
+	if err := clickWith(tr, ui.Cmd, "c.log"); err != nil {
 		t.Fatalf("ctrl-click c.log: %v", err)
 	}
 	pump(tr, 2)

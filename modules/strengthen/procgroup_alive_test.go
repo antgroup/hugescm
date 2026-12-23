@@ -19,7 +19,7 @@ func TestGroupMembersSkipsZombieLeader(t *testing.T) {
 	if _, err := exec.LookPath("sleep"); err != nil {
 		t.Skip("sleep not installed")
 	}
-	cmd := exec.Command("sh", "-c", "sleep 30 & exit 0")
+	cmd := exec.Command("sh", "-c", "/bin/sleep 30 & exit 0")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start sh: %v", err)

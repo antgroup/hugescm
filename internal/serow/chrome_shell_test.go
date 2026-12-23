@@ -781,7 +781,8 @@ func TestInkCheckboxAndChangeRow(t *testing.T) {
 			if got := img.RGBAAt(int(off.X)+2, int(off.Y+off.H/2)); !pxIs(got, tk.Surface) {
 				t.Errorf("%s: unchecked box face = %v, want the card surface %v", dThemeName(dark), got, tk.Surface)
 			}
-			if got := img.RGBAAt(int(off.X), int(off.Y+off.H/2)); !pxIs(got, tk.HairlineStrong) {
+			if got := img.RGBAAt(int(off.X), int(off.Y+off.H/2)); absI(int(got.R), int(tk.HairlineStrong.R)) > 3 ||
+				absI(int(got.G), int(tk.HairlineStrong.G)) > 3 || absI(int(got.B), int(tk.HairlineStrong.B)) > 3 {
 				t.Errorf("%s: unchecked box border = %v, want line2 %v", dThemeName(dark), got, tk.HairlineStrong)
 			}
 

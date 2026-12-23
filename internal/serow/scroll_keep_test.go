@@ -35,7 +35,7 @@ func TestCommandCenterArrowKeepsPickInView(t *testing.T) {
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	tr.SetDark(true)
 	pump(tr, 4)
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 4)
 	waitCCDone(t, tr, app.tab())
 	tr.Type("file")

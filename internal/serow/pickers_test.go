@@ -230,7 +230,7 @@ func f2Setup(t *testing.T, dark bool) (*ui.Tester, *workspaceTab, []string) {
 	var labels []string
 	for i := range 5 {
 		app.openCodeTab(wt, fBase(i))
-		pump(tr, 4)
+		fWantEditor(t, tr, wt, i)
 		labels = append(labels, fBase(i))
 	}
 	pump(tr, 4)

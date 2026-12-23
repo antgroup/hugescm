@@ -225,7 +225,7 @@ func TestFilesOpsDirtyBlocks(t *testing.T) {
 // TestFilesOpsDeleteConfirm deletes through the row menu and the
 // destructive alert.
 func TestFilesOpsDeleteConfirm(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir()) // keep the trash on the test volume
+	testTrashDir(t) // keep the trash on the test volume
 	tr, tab, _, dir := openFilesFlow(t)
 	waitTreeListing(t, tr, tab, "")
 

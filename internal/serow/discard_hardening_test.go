@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/antgroup/hugescm/internal/serow/files"
 	"github.com/antgroup/hugescm/internal/serow/git"
@@ -111,10 +110,7 @@ func discardFlow(t *testing.T, dir string) (*ui.Tester, *workspaceTab) {
 	tr := ui.NewTester(app.view, float32(1000), float32(720))
 	pump(tr, 10)
 	tab := app.tab()
-	deadline := time.Now().Add(slowWait(8 * time.Second))
-	for time.Now().Before(deadline) && !tab.statusLoadedNow() {
-		pump(tr, 2)
-	}
+	waitTabQuiesce(t, tab)
 	// The loader's landing invalidates the frame; render it so the list
 	// the test looks for is the loaded one.
 	pump(tr, 2)
@@ -126,8 +122,7 @@ func TestDiscardUntrackedMovesToTrash(t *testing.T) {
 	if err := writeWorktreeFile(dir+"/new.txt", "brand new\n"); err != nil {
 		t.Fatal(err)
 	}
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
+	trashDir := testTrashDir(t)
 	tr, tab := discardFlow(t, dir)
 	tr.RightClick("new.txt")
 	tr.Frame()
@@ -145,7 +140,7 @@ func TestDiscardUntrackedMovesToTrash(t *testing.T) {
 	if _, err := os.Stat(dir + "/new.txt"); !os.IsNotExist(err) {
 		t.Errorf("the untracked file survived the discard: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(data, "Trash", "files", "new.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(trashDir, "new.txt")); err != nil {
 		t.Errorf("the discarded file did not reach the Trash: %v", err)
 	}
 	if !tr.HasText("No changes") {
@@ -161,12 +156,7 @@ func TestDiscardUntrackedPermanent(t *testing.T) {
 	if err := writeWorktreeFile(dir+"/new.txt", "brand new\n"); err != nil {
 		t.Fatal(err)
 	}
-	// A file where the XDG root should be makes the trash unavailable.
-	blocked := filepath.Join(t.TempDir(), "blocked")
-	if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_DATA_HOME", filepath.Join(blocked, "data"))
+	blockTestTrash(t)
 	tr, _ := discardFlow(t, dir)
 	if !tr.HasText("new.txt") {
 		t.Fatalf("the untracked row never showed: %v", tr.Texts())
@@ -198,8 +188,7 @@ func TestDiscardStagedAdditionMovesToTrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRun(t, dir, "add", "new.txt")
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
+	trashDir := testTrashDir(t)
 	tr, tab := discardFlow(t, dir)
 	waitStatus(t, tr, tab, func() bool { return hasPath(tab.stagedSnapshot(), "new.txt") })
 	tr.RightClick("new.txt")
@@ -218,7 +207,7 @@ func TestDiscardStagedAdditionMovesToTrash(t *testing.T) {
 	if _, err := os.Stat(dir + "/new.txt"); !os.IsNotExist(err) {
 		t.Errorf("the staged file survived the discard: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(data, "Trash", "files", "new.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(trashDir, "new.txt")); err != nil {
 		t.Errorf("the staged file did not reach the Trash: %v", err)
 	}
 	if staged := tab.stagedSnapshot(); len(staged) != 0 {
@@ -237,11 +226,7 @@ func TestDiscardStagedAdditionPermanent(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRun(t, dir, "add", "new.txt")
-	blocked := filepath.Join(t.TempDir(), "blocked")
-	if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_DATA_HOME", filepath.Join(blocked, "data"))
+	blockTestTrash(t)
 	tr, tab := discardFlow(t, dir)
 	waitStatus(t, tr, tab, func() bool { return hasPath(tab.stagedSnapshot(), "new.txt") })
 	tr.RightClick("new.txt")
@@ -273,8 +258,7 @@ func TestDiscardStagedAdditionPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRun(t, dir, "add", "new.txt")
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
+	testTrashDir(t)
 	for _, dark := range []bool{false, true} {
 		name := "light"
 		if dark {

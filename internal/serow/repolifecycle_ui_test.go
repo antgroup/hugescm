@@ -21,7 +21,7 @@ func waitTabRoot(t *testing.T, tr *ui.Tester, root string) *workspaceTab {
 	deadline := time.Now().Add(slowWait(10 * time.Second))
 	for time.Now().Before(deadline) {
 		pump(tr, 1)
-		if wt := app.tab(); wt != nil && wt.root == root {
+		if wt := app.tab(); wt != nil && sameRepoPath(wt.root, root) {
 			pump(tr, 3)
 			return wt
 		}
@@ -269,15 +269,15 @@ func TestOpenSubdirectoryKeepsEnclosingRoot(t *testing.T) {
 		t.Fatalf("open subdir: %v", err)
 	}
 	wt := app.tab()
-	if wt == nil || wt.root != dir {
+	if wt == nil || !sameRepoPath(wt.root, dir) {
 		t.Fatalf("tab root = %+v, want %s", wt, dir)
 	}
 	found := false
 	for _, root := range app.recentsSnapshot() {
-		if root == dir {
+		if sameRepoPath(root, dir) {
 			found = true
 		}
-		if root == sub {
+		if sameRepoPath(root, sub) {
 			t.Errorf("recents stored the subdirectory %q", root)
 		}
 	}

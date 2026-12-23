@@ -465,7 +465,7 @@ func TestPersonaBeatTracksForeground(t *testing.T) {
 	if tv == nil || tv.Exited.Load() {
 		t.Skip("no shell on this machine")
 	}
-	tv.SendText("sleep 30\r")
+	tv.SendText("/bin/sleep 30\r")
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -474,7 +474,8 @@ func TestPersonaBeatTracksForeground(t *testing.T) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the pane header never adopted the foreground sleep: %q", app.paneName(tv))
+			t.Fatalf("the pane header never adopted the foreground sleep: %q (shell %q snap %+v inspect %+v)",
+				app.paneName(tv), tv.ShellName(), app.personaSnap(tv), tv.Inspect())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

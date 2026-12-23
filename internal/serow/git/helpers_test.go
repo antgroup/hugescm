@@ -14,6 +14,19 @@ import (
 	"github.com/antgroup/hugescm/pkg/zeta"
 )
 
+func sameTestPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = resolved
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
 func newTestRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

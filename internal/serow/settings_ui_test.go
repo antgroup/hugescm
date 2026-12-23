@@ -289,14 +289,14 @@ func TestSettingsStepperPill(t *testing.T) {
 	}
 	wt.ClickAt(ui.Point{X: val.X + val.W/2, Y: val.Y + val.H/2})
 	pump(wt, 2)
-	wt.Key(ui.Ctrl, ui.KeyA) // the pill's input starts selected-all
+	wt.Key(ui.Cmd, ui.KeyA) // the pill's input starts selected-all
 	wt.Type("20")
 	pump(wt, 3)
 	if app.termFontPt != 20 {
 		t.Errorf("the typed 20 left termFontPt = %d, want 20", app.termFontPt)
 	}
 	// An out-of-range type is refused: the value keeps the pill's number.
-	wt.Key(ui.Ctrl, ui.KeyA)
+	wt.Key(ui.Cmd, ui.KeyA)
 	wt.Type("300")
 	pump(wt, 3)
 	if app.termFontPt != 20 {
@@ -347,13 +347,13 @@ func TestSettingsSizePills(t *testing.T) {
 	}
 	wt.ClickAt(ui.Point{X: val.X + val.W/2, Y: val.Y + val.H/2})
 	pump(wt, 2)
-	wt.Key(ui.Ctrl, ui.KeyA)
+	wt.Key(ui.Cmd, ui.KeyA)
 	wt.Type("14")
 	pump(wt, 3)
 	if app.uiSize != 15 {
 		t.Errorf("typed 14 left uiSize = %v, want the snapped rung 15", app.uiSize)
 	}
-	wt.Key(ui.Ctrl, ui.KeyA)
+	wt.Key(ui.Cmd, ui.KeyA)
 	wt.Type("12")
 	pump(wt, 3)
 	if app.uiSize != 12 {
@@ -363,7 +363,7 @@ func TestSettingsSizePills(t *testing.T) {
 	codeVal := revealSettings(t, wt, "Code size value")
 	wt.ClickAt(ui.Point{X: codeVal.X + codeVal.W/2, Y: codeVal.Y + codeVal.H/2})
 	pump(wt, 2)
-	wt.Key(ui.Ctrl, ui.KeyA)
+	wt.Key(ui.Cmd, ui.KeyA)
 	wt.Type("14")
 	pump(wt, 3)
 	if app.codeSize != 14 {

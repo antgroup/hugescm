@@ -122,6 +122,7 @@ func (a *App) landOpenTab(b git.RepoBackend) {
 		sidebarW:    sizes().List,
 		activeFile:  -1, // no file tab holds the main area yet
 		changesTree: true,
+		openDone:    make(chan struct{}),
 		// -1 = unset: the diagnostics panel picks Largest for a map and Checks
 		// for a report without one.
 		diagnosticsUI: diagnostics.NewState(),
@@ -155,6 +156,7 @@ func (a *App) landOpenTab(b git.RepoBackend) {
 	}
 	a.invalidate()
 	go func() {
+		defer close(t.openDone)
 		// The opening reads are independent; run them together so a big
 		// repository's first frame waits for the slowest, not their sum.
 		var wg sync.WaitGroup

@@ -549,7 +549,7 @@ func TestEditorFormRepoFile(t *testing.T) {
 		t.Fatalf("boot: %v", err)
 	}
 	tab := app.tab()
-	if tab == nil || tab.root != dir || tab.backend == nil {
+	if tab == nil || !sameRepoPath(tab.root, dir) || tab.backend == nil {
 		t.Fatalf("the editor form opened no repository: %+v", tab)
 	}
 	ft := tab.activeFileTab()

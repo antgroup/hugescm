@@ -185,8 +185,12 @@ func TestReaderDraftSurvivesRestart(t *testing.T) {
 
 	stored := readSessionFile(t)
 	var rec *session.TabRecord
+	wantDir := dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		wantDir = resolved
+	}
 	for i := range stored.Tabs {
-		if stored.Tabs[i].Path == dir {
+		if stored.Tabs[i].Path == wantDir {
 			rec = &stored.Tabs[i]
 			break
 		}
@@ -269,7 +273,14 @@ func TestDraftRecreatesDeletedFile(t *testing.T) {
 	if tab == nil {
 		t.Fatal("no tab after the session load")
 	}
-	ft = tab.activeFileTab()
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) {
+		ft = tab.activeFileTab()
+		if ft != nil && ft.ed != nil {
+			break
+		}
+		pump(tr, 2)
+	}
 	if ft == nil || ft.ed == nil {
 		t.Fatalf("the deleted file's draft built no editor: %+v", ft)
 	}
@@ -280,7 +291,7 @@ func TestDraftRecreatesDeletedFile(t *testing.T) {
 		t.Fatal("the restored deleted file did not read dirty")
 	}
 	app.saveFace()
-	deadline := time.Now().Add(slowWait(6 * time.Second))
+	deadline = time.Now().Add(slowWait(6 * time.Second))
 	for time.Now().Before(deadline) {
 		if body, err := os.ReadFile(filepath.Join(dir, "new.txt")); err == nil && string(body) == want {
 			return

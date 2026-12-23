@@ -637,6 +637,9 @@ func OpenBackend(dir string) (RepoBackend, error) {
 // vcsDepth counts a root's path segments: the more segments, the closer
 // the root sits to the directory that opened it.
 func vcsDepth(root string) int {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	return len(strings.Split(filepath.Clean(root), string(os.PathSeparator)))
 }
 
@@ -671,6 +674,9 @@ func RepoPathEscapes(path string) bool {
 
 // withinRoot reports whether full stays under root.
 func withinRoot(root, full string) bool {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	rel, err := filepath.Rel(root, full)
 	if err != nil {
 		return false

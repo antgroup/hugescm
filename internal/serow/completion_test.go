@@ -174,6 +174,7 @@ func TestCompletionMissingServerIsExplicit(t *testing.T) {
 // the manager and the real server, with the answer landing on the frame.
 // It skips where gopls is not installed.
 func TestCompletionWithGopls(t *testing.T) {
+	isolateGoplsHome(t)
 	if _, _, ok := lsp.Ready("main.go"); !ok {
 		t.Skip("gopls unavailable")
 	}

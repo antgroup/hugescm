@@ -273,7 +273,8 @@ func openTwoHunkDiff(t *testing.T, dark bool) (*ui.Tester, *workspaceTab) {
 	wt.selFile, wt.pickedFile = "big.go", "big.go"
 	app.invalidate()
 	deadline := time.Now().Add(slowWait(6 * time.Second))
-	for time.Now().Before(deadline) && wt.diffSnapshot() == nil {
+	for time.Now().Before(deadline) &&
+		(wt.diffSnapshot() == nil || wt.diffSeat.State == nil) {
 		pump(tr, 3)
 	}
 	if wt.diffSeat.State == nil {

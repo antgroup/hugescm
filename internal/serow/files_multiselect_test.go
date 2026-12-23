@@ -31,7 +31,7 @@ func TestFilesMultiSelectOpensAndChooses(t *testing.T) {
 		t.Fatalf("click top.go: %v", err)
 	}
 	pump(tr, 6)
-	if err := clickWith(tr, ui.Ctrl, "notes.blueprint"); err != nil {
+	if err := clickWith(tr, ui.Cmd, "notes.blueprint"); err != nil {
 		t.Fatalf("ctrl-click notes.blueprint: %v", err)
 	}
 	pump(tr, 6)
@@ -61,7 +61,7 @@ func TestFilesMultiSelectBatchCut(t *testing.T) {
 	}
 
 	for _, name := range []string{"top.go", "notes.blueprint", "empty.txt"} {
-		if err := clickWith(tr, ui.Ctrl, name); err != nil {
+		if err := clickWith(tr, ui.Cmd, name); err != nil {
 			t.Fatalf("ctrl-click %s: %v", name, err)
 		}
 		pump(tr, 6)
@@ -72,6 +72,7 @@ func TestFilesMultiSelectBatchCut(t *testing.T) {
 	if got := tab.filesAnchor.Peek(); got != "empty.txt" {
 		t.Errorf("the anchor = %q, want the last toggled row", got)
 	}
+	waitReaderDoc(t, tr, tab, "empty.txt")
 	// A right-click on a chosen row keeps the set and offers batch verbs.
 	tr.RightClickAt(ui.Point{X: topRow.X + topRow.W/2, Y: topRow.Y + topRow.H/2})
 	tr.Frame()
@@ -128,22 +129,26 @@ func TestFilesMultiSelectShiftRange(t *testing.T) {
 
 // TestFilesMultiSelectDelete deletes a batch through the confirm.
 func TestFilesMultiSelectDelete(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir()) // keep the trash on the test volume
+	testTrashDir(t) // keep the trash on the test volume
 	tr, tab, _, dir := openFilesFlow(t)
 	waitTreeListing(t, tr, tab, "")
-	notesRow, ok := tr.Find("notes.blueprint")
-	if !ok {
+	if _, ok := tr.Find("notes.blueprint"); !ok {
 		t.Fatalf("notes row never showed: %v", tr.Texts())
 	}
 
 	for _, name := range []string{"notes.blueprint", "empty.txt"} {
-		if err := clickWith(tr, ui.Ctrl, name); err != nil {
+		if err := clickWith(tr, ui.Cmd, name); err != nil {
 			t.Fatalf("ctrl-click %s: %v", name, err)
 		}
 		pump(tr, 6)
 	}
+	waitReaderDoc(t, tr, tab, "empty.txt")
+	notesRow, ok := tr.Find("notes.blueprint")
+	if !ok {
+		t.Fatalf("notes row vanished after selection: %v", tr.Texts())
+	}
 	tr.RightClickAt(ui.Point{X: notesRow.X + notesRow.W/2, Y: notesRow.Y + notesRow.H/2})
-	pump(tr, 4)
+	tr.Frame()
 	if err := tr.Click("Delete 2 items…"); err != nil {
 		t.Fatalf("delete menu item: %v", err)
 	}
@@ -200,11 +205,12 @@ func TestFilesMultiSelectRightClickOutside(t *testing.T) {
 		t.Fatalf("notes row never showed: %v", tr.Texts())
 	}
 	for _, name := range []string{"top.go", "empty.txt"} {
-		if err := clickWith(tr, ui.Ctrl, name); err != nil {
+		if err := clickWith(tr, ui.Cmd, name); err != nil {
 			t.Fatalf("ctrl-click %s: %v", name, err)
 		}
 		pump(tr, 6)
 	}
+	waitReaderDoc(t, tr, tab, "empty.txt")
 	tr.RightClickAt(ui.Point{X: notesRow.X + notesRow.W/2, Y: notesRow.Y + notesRow.H/2})
 	pump(tr, 4)
 	if tab.filesSel.PeekLen() != 1 || !tab.filesSel.PeekHas("notes.blueprint") {
@@ -228,7 +234,7 @@ func TestFilesMultiSelectCursorFollows(t *testing.T) {
 		t.Fatalf("click notes.blueprint: %v", err)
 	}
 	pump(tr, 3)
-	if err := clickWith(tr, ui.Ctrl, "top.go"); err != nil {
+	if err := clickWith(tr, ui.Cmd, "top.go"); err != nil {
 		t.Fatalf("ctrl-click top.go: %v", err)
 	}
 	pump(tr, 2)
@@ -264,11 +270,12 @@ func TestFilesMultiSelectPNG(t *testing.T) {
 			t.Fatalf("top row never showed: %v", tr.Texts())
 		}
 		for _, name := range []string{"top.go", "notes.blueprint", "empty.txt"} {
-			if err := clickWith(tr, ui.Ctrl, name); err != nil {
+			if err := clickWith(tr, ui.Cmd, name); err != nil {
 				t.Fatalf("ctrl-click %s: %v", name, err)
 			}
 			pump(tr, 6)
 		}
+		waitReaderDoc(t, tr, tab, "empty.txt")
 		tr.RightClickAt(ui.Point{X: topRow.X + topRow.W/2, Y: topRow.Y + topRow.H/2})
 		tr.Frame()
 		name := "light"

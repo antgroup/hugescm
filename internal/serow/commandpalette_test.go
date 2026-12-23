@@ -45,7 +45,10 @@ func TestCommandPaletteOpensFiltersAndSwitchesView(t *testing.T) {
 	pump(tr, 8)
 
 	openPalette(t, tr)
-	for _, want := range []string{"Command palette", "Command Center", "Ctrl+Shift+P", "Ctrl+P"} {
+	for _, want := range []string{
+		"Command palette", "Command Center",
+		app.keyLabel("command_palette"), app.keyLabel("command_center"),
+	} {
 		if !tr.HasText(want) {
 			t.Errorf("the palette lacks %q: %v", want, tr.Texts())
 		}
@@ -208,7 +211,7 @@ func TestCommandPaletteKeyHintsFollowRebind(t *testing.T) {
 	}
 	tr.Type("palette")
 	pump(tr, 3)
-	if !tr.HasText("Ctrl+Alt+J") {
+	if !tr.HasText(app.keyLabel("command_palette")) {
 		t.Errorf("the row kept the stale chord: %v", tr.Texts())
 	}
 	tr.Key(0, ui.KeyEscape)

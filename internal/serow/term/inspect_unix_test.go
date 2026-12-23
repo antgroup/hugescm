@@ -23,7 +23,7 @@ func BenchmarkInspectForeground(b *testing.B) {
 		b.Skip("bash not installed")
 	}
 	tv := New(Options{
-		Spawn:      Spawn{Shell: bash, Dir: b.TempDir(), Args: []string{"-c", "set -m; sleep 30"}},
+		Spawn:      Spawn{Shell: bash, Dir: b.TempDir(), Args: []string{"-c", "set -m; /bin/sleep 30"}},
 		Look:       Look{Shape: vt.CursorShapeBeam, FontPt: 11},
 		Scrollback: 100,
 	})
@@ -55,7 +55,7 @@ func TestInspectForegroundSleep(t *testing.T) {
 		t.Skip("bash not installed")
 	}
 	tv := New(Options{
-		Spawn:      Spawn{Shell: bash, Dir: t.TempDir(), Args: []string{"-c", "set -m; sleep 30"}},
+		Spawn:      Spawn{Shell: bash, Dir: t.TempDir(), Args: []string{"-c", "set -m; /bin/sleep 30"}},
 		Look:       Look{Shape: vt.CursorShapeBeam, FontPt: 11},
 		Scrollback: 100,
 	})

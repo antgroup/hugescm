@@ -7,6 +7,7 @@ package serow
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -28,6 +29,29 @@ type formatLanding struct {
 	scroll  float64
 	edits   []lsp.TextEdit
 	err     error
+}
+
+// formatShortcutKey catches the format chord above the editor on macOS:
+// the UI leaves Option+letter chords to a focused text field before
+// window shortcuts, so the documented Shift+Option+F never reaches one.
+func (a *App) formatShortcutKey(ev ui.KeyEvent) bool {
+	if runtime.GOOS != "darwin" || a.overlayTakesKeyboard() {
+		return false
+	}
+	ch, ok := a.keyOf("format_document")
+	if !ok || ch.HasSecond() || ev.Key != ch.Key || ev.Mods != ch.Mods {
+		return false
+	}
+	t := a.tab()
+	if t == nil {
+		return false
+	}
+	ft := t.activeFileTab()
+	if ft == nil || ft.kind != fileCode || ft.ed == nil || ft.ed.ReadOnly || !ft.ed.Focused() {
+		return false
+	}
+	a.formatActiveCode()
+	return true
 }
 
 // formatActiveCode formats the active Go code tab through gopls. It runs

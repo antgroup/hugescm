@@ -270,6 +270,9 @@ type workspaceTab struct {
 	// a closed repository. Each call derives its own deadline.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// openDone closes when the opening reads have all returned; test
+	// helpers wait on it instead of guessing with fixed sleeps.
+	openDone chan struct{}
 
 	// mu guards every cross-goroutine record on the tab: the repository
 	// loaders' landed data, the Files caches, the diagnostics cache and the

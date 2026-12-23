@@ -639,7 +639,7 @@ func (a *App) windowPlate(tk theme, sz metrics, body func()) {
 			// A page rebuild waits for the press, as the frame after sees it.
 			a.pointerDown = p.Pressed()
 		})
-	plate.Children(body)
+	plate.OnKey(a.formatShortcutKey).Children(body)
 }
 
 // tabContentX returns the strip content origin: past the system controls

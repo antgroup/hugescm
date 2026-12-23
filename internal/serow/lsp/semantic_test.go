@@ -69,6 +69,7 @@ func TestInitializeResultLegend(t *testing.T) {
 }
 
 func TestGoplsSemanticTokens(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")

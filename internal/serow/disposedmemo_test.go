@@ -27,7 +27,7 @@ func TestSurfacesLeaveNoDisposedMemos(t *testing.T) {
 	// The command center makes its rows memo per open; closing it
 	// disposes that component. Two open/close cycles.
 	for range 2 {
-		tr.Key(ui.Ctrl, ui.KeyP)
+		tr.Key(ui.Cmd, ui.KeyP)
 		pump(tr, 4)
 		tr.Key(ui.Modifiers(0), ui.KeyEscape)
 		pump(tr, 4)

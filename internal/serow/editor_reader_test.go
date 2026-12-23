@@ -130,15 +130,9 @@ func TestReaderWorktreeFirst(t *testing.T) {
 	if err := os.WriteFile(dir+"/hero.go", []byte(doc.DiffBase+"\n// an external edit\n"), 0o644); err != nil {
 		t.Fatalf("write hero.go: %v", err)
 	}
-	go tab.loadStatus()
+	tab.loadStatus()
 	deadline := time.Now().Add(slowWait(8 * time.Second))
-	for time.Now().Before(deadline) {
-		tab.mu.Lock()
-		landed := tab.readerDoc == nil
-		tab.mu.Unlock()
-		if landed {
-			break
-		}
+	for time.Now().Before(deadline) && tab.readerStaleNow() {
 		pump(tr, 2)
 	}
 	doc = readerPick(t, tr, tab, "hero.go")
@@ -153,8 +147,11 @@ func TestReaderWorktreeFirst(t *testing.T) {
 	if err := os.Remove(dir + "/hero.go"); err != nil {
 		t.Fatalf("remove hero.go: %v", err)
 	}
-	go tab.loadStatus()
-	pump(tr, 6)
+	tab.loadStatus()
+	deadline = time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) && tab.readerStaleNow() {
+		pump(tr, 2)
+	}
 	doc = readerPick(t, tr, tab, "hero.go")
 	if doc.FromWorktree {
 		t.Errorf("a deleted worktree file still claims the worktree flag")

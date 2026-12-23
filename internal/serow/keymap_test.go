@@ -222,7 +222,7 @@ func TestSettingsKeyboardRowEditsChord(t *testing.T) {
 	tr := ui.NewTester(app.settingsWindowView, float32(settingsWinW), float32(settingsWinH))
 	tr.SetDark(true)
 	pump(tr, 5)
-	clickText(t, tr, "Ctrl+P")
+	clickText(t, tr, app.keyLabel("command_center"))
 	pump(tr, 3)
 	if !app.keyEditOpen.Peek() {
 		t.Fatalf("the chord editor did not open: %v", tr.Texts())
@@ -238,7 +238,7 @@ func TestSettingsKeyboardRowEditsChord(t *testing.T) {
 	if ch, ok := app.keyOf("command_center"); !ok || ch.Key != ui.KeyK || ch.Mods != ui.Ctrl|ui.Alt {
 		t.Fatalf("binding = %v %+v", ok, ch)
 	}
-	if !tr.HasText("Ctrl+Alt+K") {
+	if !tr.HasText(app.keyLabel("command_center")) {
 		t.Errorf("the row did not repaint: %v", tr.Texts())
 	}
 	path, _ := configFilePath()

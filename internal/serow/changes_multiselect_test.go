@@ -28,7 +28,7 @@ func TestChangesMultiSelectDoesNotRebuild(t *testing.T) {
 	tr.SetDark(true)
 	pump(tr, 4)
 	ver := app.ver.Peek()
-	if err := clickWith(tr, ui.Ctrl, "a.go"); err != nil {
+	if err := clickWith(tr, ui.Cmd, "a.go"); err != nil {
 		t.Fatalf("ctrl-click a.go: %v", err)
 	}
 	pump(tr, 2)
@@ -66,7 +66,7 @@ func TestChangesMultiSelectBatchStage(t *testing.T) {
 	}
 	tr, tab := discardFlow(t, dir)
 	for _, name := range []string{"a.go", "b.go"} {
-		if err := clickWith(tr, ui.Ctrl, name); err != nil {
+		if err := clickWith(tr, ui.Cmd, name); err != nil {
 			t.Fatalf("ctrl-click %s: %v", name, err)
 		}
 		pump(tr, 2)
@@ -174,7 +174,7 @@ func TestChangesMultiSelectPNG(t *testing.T) {
 		tr.SetDark(dark)
 		pump(tr, 4)
 		for _, row := range []string{"a.go", "b.go", "c.go"} {
-			if err := clickWith(tr, ui.Ctrl, row); err != nil {
+			if err := clickWith(tr, ui.Cmd, row); err != nil {
 				t.Fatalf("ctrl-click %s: %v", row, err)
 			}
 			pump(tr, 2)

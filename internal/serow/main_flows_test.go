@@ -329,7 +329,7 @@ func TestChangesFlow(t *testing.T) {
 		t.Fatalf("copy path: %v", err)
 	}
 	pump(tr, 2)
-	if got := tr.Clipboard(); got != dir+"/hello.txt" {
+	if got := tr.Clipboard(); !sameRepoPath(got, dir+"/hello.txt") {
 		t.Errorf("clipboard = %q", got)
 	}
 

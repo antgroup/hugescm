@@ -20,30 +20,21 @@ import (
 	"github.com/antgroup/hugescm/internal/session"
 )
 
-// waitTabQuiesce waits out the tab's own opening walk (openTab spawns
-// status → history → stashes, in that order, on its goroutine): the
-// walk's in-flight backend writes must land before the tab's TempDir is
-// removed, or the late writes re-populate .zeta mid-RemoveAll and the
-// cleanup reports "directory not empty" (the -count=N flake).
+// waitTabQuiesce waits for the tab's opening reads to return before a
+// test inspects the landed state or removes its temporary worktree.
 func waitTabQuiesce(t *testing.T, wt *workspaceTab) {
 	t.Helper()
 	if wt == nil {
 		t.Fatalf("no tab to wait on")
 	}
-	deadline := time.Now().Add(slowWait(8 * time.Second))
-	for time.Now().Before(deadline) {
-		wt.mu.Lock()
-		landed := wt.statusLoaded && wt.historyLoaded
-		wt.mu.Unlock()
-		if landed {
-			// the stashes call runs last in the walk; a beat of wall time
-			// closes it out (no flag follows its single pass)
-			time.Sleep(200 * time.Millisecond)
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	if wt.openDone == nil {
+		return // a test-constructed tab has no opening walk
 	}
-	t.Fatalf("the opening walk never landed within 8s")
+	select {
+	case <-wt.openDone:
+	case <-time.After(slowWait(8 * time.Second)):
+		t.Fatalf("the opening walk never landed within 8s")
+	}
 }
 
 func TestMain(m *testing.M) {
@@ -57,6 +48,10 @@ func TestMain(m *testing.M) {
 	// their own tests turn them back on for their repository.
 	watchEnabled = false
 	perfEnabled = false
+	// Terminal fixtures assert a plain shell prompt, not the host's theme.
+	if _, err := exec.LookPath("bash"); err == nil {
+		os.Setenv("SHELL", "bash")
+	}
 	installTestClipboard()
 	dir, err := os.MkdirTemp("", "serow-session")
 	if err != nil {
@@ -188,7 +183,7 @@ func TestSessionRoundTrip(t *testing.T) {
 	if err := app.openTab(dir); err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	waitTabQuiesce(t, app.tab()) // the opening walk's writes land before the TempDir removal
+	waitTabQuiesce(t, app.tab()) // the opening walks land before the TempDir removal
 
 	saved := session.Data{
 		Version:     session.Version,
@@ -711,7 +706,7 @@ func TestSessionLegacyFilesField(t *testing.T) {
 	if wt == nil {
 		t.Fatalf("no tab opened")
 	}
-	waitTabQuiesce(t, wt) // the opening walk's writes land before the TempDir removal
+	waitTabQuiesce(t, wt) // the opening walks land before the TempDir removal
 	// The restored record's unknown view clamps to Changes and the
 	// missing filesSel reads as no pick.
 	if wt.viewSel != viewChanges {

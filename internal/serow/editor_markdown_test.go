@@ -113,7 +113,8 @@ func TestMarkdownReaderRenders(t *testing.T) {
 		wt.selPath = "plain.txt"
 		wt.mu.Unlock()
 		app.invalidate()
-		pump(tr, 6)
+		waitReaderDoc(t, tr, wt, "plain.txt")
+		pump(tr, 2)
 		st := wt.readerEditor
 		if st == nil || !strings.Contains(st.Buffer.String(), "package plain") {
 			t.Errorf("the plain doc lost its editor face: %v", st != nil)

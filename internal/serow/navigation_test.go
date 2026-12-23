@@ -60,8 +60,7 @@ func TestNavBackForward(t *testing.T) {
 	})
 	tr, tab := discardFlow(t, dir)
 	app.openCodeTab(tab, "a.go")
-	pump(tr, 6)
-	ft := tab.activeFileTab()
+	ft := waitCodeEditor(t, tr, tab, "a.go")
 	if ft == nil || ft.path != "a.go" {
 		t.Fatalf("a.go never opened: %+v", ft)
 	}
@@ -69,7 +68,7 @@ func TestNavBackForward(t *testing.T) {
 	pump(tr, 2)
 
 	app.openCodeTab(tab, "b.go")
-	pump(tr, 6)
+	waitCodeEditor(t, tr, tab, "b.go")
 	if ft := tab.activeFileTab(); ft == nil || ft.path != "b.go" {
 		t.Fatalf("b.go never opened: %+v", ft)
 	}
@@ -79,7 +78,7 @@ func TestNavBackForward(t *testing.T) {
 	}
 	pumpUntil(t, tr, func() bool {
 		ft := tab.activeFileTab()
-		return ft != nil && ft.path == "a.go"
+		return ft != nil && ft.path == "a.go" && ft.ed != nil
 	}, "the back move")
 	pump(tr, 4)
 	ft = tab.activeFileTab()

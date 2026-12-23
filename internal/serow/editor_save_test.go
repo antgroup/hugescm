@@ -41,7 +41,6 @@ func TestEditorWriteBack(t *testing.T) {
 	}
 	// The save: the visible face's write-back (saveFace's own verb).
 	app.saveFace()
-	waitTabQuiesce(t, tab)
 	deadline := time.Now().Add(slowWait(8 * time.Second))
 	for time.Now().Before(deadline) {
 		if rb, rerr := os.ReadFile(filepath.Join(dir, "hero.go")); rerr == nil && string(rb) == want {
@@ -91,7 +90,6 @@ func TestSavePreservesLineEndings(t *testing.T) {
 		st.Run(editor.Paste)
 		pump(tr, 4)
 		app.saveFace()
-		waitTabQuiesce(t, tab)
 		deadline := time.Now().Add(slowWait(8 * time.Second))
 		for time.Now().Before(deadline) {
 			if rb, rerr := os.ReadFile(filepath.Join(dir, c.path)); rerr == nil && string(rb) == c.edit {

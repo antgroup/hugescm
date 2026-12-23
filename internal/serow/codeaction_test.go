@@ -7,6 +7,7 @@ package serow
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -61,14 +62,18 @@ func TestCodeActionsMenuApplies(t *testing.T) {
 	if tr.HasText("Add missing import") {
 		t.Fatalf("the menu stayed after picking: %v", tr.Texts())
 	}
+	deadline := time.Now().Add(slowWait(6 * time.Second))
+	for time.Now().Before(deadline) && !ft.ed.Focused() {
+		pump(tr, 1)
+	}
+	if !ft.ed.Focused() {
+		t.Fatal("the editor did not regain the keyboard after the menu")
+	}
 
 	// An empty answer says so instead of opening an empty menu.
 	fake.actions = nil
 	tr.Key(ui.Cmd, ui.KeyPeriod)
-	pump(tr, 8)
-	if !tr.HasText("No code actions here") {
-		t.Fatalf("an empty answer was not reported: %v", tr.Texts())
-	}
+	waitFrameText(t, tr, "No code actions here")
 
 	// The dark appearance gets its own plate.
 	fake.actions = []lsp.CodeAction{{

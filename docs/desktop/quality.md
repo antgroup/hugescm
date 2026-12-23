@@ -12,10 +12,10 @@
 |---|---|
 | checks | `gofmt -l .`、`go vet` 与 `go build ./...` |
 | test | 除 `internal/serow` 外的桌面与核心测试包 |
-| test-serow | `internal/serow` 的测试按名称哈希分成 4 个 shard，在独立 runner 上并行 |
+| test-serow | `internal/serow` 单独一个 job，避免这一个慢包拖住其他包的反馈 |
 
-`internal/serow` 是单包长尾（约 9 分钟），拆开后不再拖住其他包的反馈。
-`script/ci-test.sh` 动态从 `go test -list` 取测试名，新增测试无需维护清单。
+`internal/serow` 是单包长尾（约 9 分钟），单独跑即可；不按测试名切 shard。
+`script/ci-test.sh` 负责从完整测试包列表里排除慢包。
 
 推送 tag 时再运行 release 打包。竞态、lint 与跳过分类按需在本地运行：
 

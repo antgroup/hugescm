@@ -99,7 +99,7 @@ func TestCloneRepositoryGit(t *testing.T) {
 		t.Fatalf("open cloned: %v", err)
 	}
 	defer b.Close()
-	if b.Kind() != "git" || b.Root() != dest {
+	if b.Kind() != "git" || !sameTestPath(b.Root(), dest) {
 		t.Fatalf("cloned backend = %s %q", b.Kind(), b.Root())
 	}
 	if got := mustBranch(t, b); got != "main" {
@@ -156,7 +156,7 @@ func TestOpenBackendFindsEnclosingRoot(t *testing.T) {
 				t.Fatalf("open subdir: %v", err)
 			}
 			defer b.Close()
-			if b.Root() != root {
+			if !sameTestPath(b.Root(), root) {
 				t.Errorf("root = %q, want %q", b.Root(), root)
 			}
 		})

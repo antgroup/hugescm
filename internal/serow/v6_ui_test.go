@@ -319,6 +319,7 @@ func TestStashMenuOptionsAndDropAll(t *testing.T) {
 	for time.Now().Before(deadline) && len(wt.stashesSnapshot()) > 0 {
 		pump(tr, 2)
 	}
+	pump(tr, 2)
 	if len(wt.stashesSnapshot()) != 0 || !tr.HasText("No stashes") {
 		t.Errorf("stashes view after drop-all = %d texts=%v", len(wt.stashesSnapshot()), tr.Texts())
 	}
@@ -390,6 +391,7 @@ func TestFilesAddToGitignore(t *testing.T) {
 		!strings.Contains(string(body), "ignore.log\n") {
 		t.Fatalf(".gitignore after file ignore = %q (%v)", body, err)
 	}
+	waitStatus(t, tr, wt, func() bool { return !hasPath(wt.unstagedSnapshot(), "ignore.log") })
 
 	waitFind(t, tr, "build")
 	tr.RightClick("build")

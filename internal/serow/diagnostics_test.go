@@ -97,6 +97,7 @@ func diagRepo(t *testing.T, body string) string {
 // TestDiagnosticsPublishAndClear is the end-to-end check: gopls's error
 // reaches the editor and status bar, then a fix clears it.
 func TestDiagnosticsPublishAndClear(t *testing.T) {
+	isolateGoplsHome(t)
 	if note, _, ok := lsp.Ready("main.go"); !ok {
 		t.Skip(note)
 	}

@@ -5,11 +5,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 )
+
+func isolateGoplsHome(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Setenv("HOME", t.TempDir())
+	}
+}
 
 func TestReadFrame(t *testing.T) {
 	for _, wire := range []string{
@@ -114,6 +122,7 @@ func TestManagerRejectsUnsupported(t *testing.T) {
 // TestGoplsNavigation checks definition, hover and workspace symbols
 // against the real server; it skips where gopls is not installed.
 func TestGoplsNavigation(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")
@@ -222,6 +231,7 @@ func TestGoplsNavigation(t *testing.T) {
 // TestGoplsDiagnostics checks the persistent document lifecycle: a type
 // error publishes, a didChange to valid code clears it.
 func TestGoplsDiagnostics(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")
@@ -285,6 +295,7 @@ func TestGoplsDiagnostics(t *testing.T) {
 // TestGoplsCompletion checks completion against the real server; it
 // skips where gopls is not installed.
 func TestGoplsCompletion(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")
@@ -329,6 +340,7 @@ func TestGoplsCompletion(t *testing.T) {
 // TestGoplsDocumentSymbols is the integration check; it skips where
 // gopls is not installed, which is also the honest runtime state.
 func TestGoplsDocumentSymbols(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")
@@ -362,6 +374,7 @@ func TestGoplsDocumentSymbols(t *testing.T) {
 // TestGoplsFormatting checks the whole-document format against the real
 // server; it skips where gopls is not installed.
 func TestGoplsFormatting(t *testing.T) {
+	isolateGoplsHome(t)
 	spec, _ := SpecFor("main.go")
 	if _, ok := resolve(spec); !ok {
 		t.Skip("gopls unavailable")

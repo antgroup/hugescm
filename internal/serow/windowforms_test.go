@@ -195,13 +195,13 @@ func TestWorkbenchWindowActions(t *testing.T) {
 	}
 	{ // editor window is the same process, sharing the host
 		w := (*got)[0]
-		if w.surface != surfaceEditor || w.surfaceDir != filepath.Join(dir, "tabwin.go") {
+		if w.surface != surfaceEditor || !sameRepoPath(w.surfaceDir, filepath.Join(dir, "tabwin.go")) {
 			t.Errorf("editor window = surface %v dir %q", w.surface, w.surfaceDir)
 		}
 		if w.Host != app.Host {
 			t.Error("editor window did not share the host")
 		}
-		if w.tab() == nil || w.tab().root != dir {
+		if w.tab() == nil || !sameRepoPath(w.tab().root, dir) {
 			t.Errorf("editor window repo = %+v, want %q", w.tab(), dir)
 		}
 	}
@@ -223,7 +223,7 @@ func TestWorkbenchWindowActions(t *testing.T) {
 	if len(*got) != 2 {
 		t.Fatalf("diagnostics window launches = %d, want 2", len(*got))
 	}
-	if w := (*got)[1]; w.surface != surfaceDiagnostics || w.repoRoot() != dir {
+	if w := (*got)[1]; w.surface != surfaceDiagnostics || !sameRepoPath(w.repoRoot(), dir) {
 		t.Errorf("diagnostics window = surface %v root %q", w.surface, w.repoRoot())
 	}
 
@@ -242,7 +242,7 @@ func TestWorkbenchWindowActions(t *testing.T) {
 	if len(*got) != 3 {
 		t.Fatalf("vcs window launches = %d, want 3", len(*got))
 	}
-	if w := (*got)[2]; w.surface != surfaceFull || w.repoRoot() != dir || !w.newWindow {
+	if w := (*got)[2]; w.surface != surfaceFull || !sameRepoPath(w.repoRoot(), dir) || !w.newWindow {
 		t.Errorf("vcs window = surface %v root %q secondary %v", w.surface, w.repoRoot(), w.newWindow)
 	}
 	if n := len(app.hostWindows()); n != 4 {

@@ -62,10 +62,19 @@ func openCommitActions(t *testing.T, dir string) (*ui.Tester, *workspaceTab) {
 // openCommitMenu right-clicks the base commit row.
 func openCommitMenu(t *testing.T, tr *ui.Tester) {
 	t.Helper()
-	if err := tr.RightClick("base commit"); err != nil {
-		t.Fatalf("commit row right-click: %v", err)
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	var lastErr error
+	for time.Now().Before(deadline) {
+		if menuShows(tr, "Copy commit hash") {
+			return
+		}
+		lastErr = tr.RightClick("base commit")
+		pump(tr, 1)
 	}
-	pump(tr, 2)
+	if lastErr != nil {
+		t.Fatalf("commit row right-click: %v; %v", lastErr, tr.Texts())
+	}
+	t.Fatalf("the commit menu never showed: %v", tr.Texts())
 }
 
 // waitBranchName polls the tab's branch readout.

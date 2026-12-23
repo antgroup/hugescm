@@ -49,7 +49,7 @@ func TestCommandCenterIndexingRow(t *testing.T) {
 		}
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 4)
 	if !tr.HasText("indexing…") {
 		t.Errorf("the unfinished walk never showed its indexing row: %v", tr.Texts())
@@ -76,7 +76,7 @@ func TestCommandCenterWalkDoesNotRebuild(t *testing.T) {
 		return old(ctx, tab)
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	waitCCDone(t, tr, app.tab())
 	if got := calls.Load(); got == 0 {
 		t.Fatalf("the walk never fetched")

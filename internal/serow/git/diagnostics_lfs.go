@@ -350,7 +350,10 @@ func (b *GitBackend) DiagnosticAbort(ctx context.Context) error {
 	}
 	probe := func(name string, wantDir bool) bool {
 		st, err := os.Stat(filepath.Join(dir, name))
-		return err == nil && st.IsDir() == wantDir
+		if err == nil && st.IsDir() == wantDir {
+			return true
+		}
+		return !wantDir && b.revExists(ctx, name)
 	}
 	what, args := "", ([]string)(nil)
 	switch {

@@ -84,10 +84,19 @@ func openBranchMenu(t *testing.T, tr *ui.Tester, branch string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	pump(tr, 2)
-	if err := tr.RightClick(branch); err != nil {
-		t.Fatalf("branch %q right-click: %v", branch, err)
+	deadline = time.Now().Add(slowWait(6 * time.Second))
+	var lastErr error
+	for time.Now().Before(deadline) {
+		if menuShows(tr, "Merge into Current Branch") {
+			return
+		}
+		lastErr = tr.RightClick(branch)
+		pump(tr, 1)
 	}
-	pump(tr, 2)
+	if lastErr != nil {
+		t.Fatalf("branch %q right-click: %v", branch, lastErr)
+	}
+	t.Fatalf("branch %q menu never showed: %v", branch, tr.Texts())
 }
 
 func waitMergeFile(t *testing.T, tr *ui.Tester, path, want string) {

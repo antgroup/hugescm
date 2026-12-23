@@ -70,14 +70,14 @@ func TestSwitchRepoAsksForUnsavedEdits(t *testing.T) {
 	if !tr.HasText("switching repositories") {
 		t.Fatalf("no switch dialog: %v", tr.Texts())
 	}
-	if app.tab().root != dirA {
+	if !sameRepoPath(app.tab().root, dirA) {
 		t.Fatal("the repository switched before the answer")
 	}
 	if err := tr.Click("Cancel"); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	pump(tr, 3)
-	if app.tab().root != dirA {
+	if !sameRepoPath(app.tab().root, dirA) {
 		t.Fatal("Cancel switched the repository anyway")
 	}
 	if err := app.openTab(dirB); err != nil {
@@ -88,11 +88,11 @@ func TestSwitchRepoAsksForUnsavedEdits(t *testing.T) {
 		t.Fatalf("discard answer: %v", err)
 	}
 	deadline := time.Now().Add(slowWait(8 * time.Second))
-	for time.Now().Before(deadline) && app.tab().root != dirB {
+	for time.Now().Before(deadline) && !sameRepoPath(app.tab().root, dirB) {
 		pump(tr, 1)
 		time.Sleep(20 * time.Millisecond)
 	}
-	if app.tab().root != dirB {
+	if !sameRepoPath(app.tab().root, dirB) {
 		t.Fatalf("the discard never switched repositories: %q", app.tab().root)
 	}
 	if n := len(app.tab().openFiles); n != 0 {

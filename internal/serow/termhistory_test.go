@@ -88,7 +88,7 @@ func TestTerminalHistoryRestoresOnNextRun(t *testing.T) {
 
 	// The quit's synchronous save.
 	app.flushTermHistoryNow()
-	saved := firstRepoHistory(dir)
+	saved := firstRepoHistory(app.repoRoot())
 	if saved == nil || !strings.Contains(saved.Text, "restore-marker") {
 		t.Fatalf("the display never reached the file: %+v", saved)
 	}
@@ -106,7 +106,7 @@ func TestTerminalHistoryRestoresOnNextRun(t *testing.T) {
 	app.invalidate()
 	app.termFocus = nil
 	app.invalidate()
-	app.pendingTermHistories = repoHistories(dir)
+	app.pendingTermHistories = repoHistories(app.repoRoot())
 	if len(app.pendingTermHistories) == 0 {
 		t.Fatal("the next run loaded no display")
 	}
@@ -153,7 +153,7 @@ func TestTerminalHistoryPNGCapture(t *testing.T) {
 	app.invalidate()
 	app.termFocus = nil
 	app.invalidate()
-	app.pendingTermHistories = repoHistories(dir)
+	app.pendingTermHistories = repoHistories(app.repoRoot())
 	app.invalidate()
 	app.termOpen = true
 	app.invalidate()
@@ -346,7 +346,7 @@ func TestTerminalHistorySavesOnQuietOutput(t *testing.T) {
 	deadline := time.Now().Add(slowWait(4 * time.Second))
 	for time.Now().Before(deadline) {
 		app.persistTick()
-		if h := firstRepoHistory(dir); h != nil && strings.Contains(h.Text, "quiet-marker") {
+		if h := firstRepoHistory(app.repoRoot()); h != nil && strings.Contains(h.Text, "quiet-marker") {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -382,7 +382,7 @@ func TestTerminalHistorySaveDoesNotRebuild(t *testing.T) {
 	for time.Now().Before(deadline) {
 		tr.Frame()
 		time.Sleep(50 * time.Millisecond)
-		h := firstRepoHistory(dir)
+		h := firstRepoHistory(app.repoRoot())
 		if h == nil || !strings.Contains(h.Text, "no-rebuild-marker") {
 			continue
 		}

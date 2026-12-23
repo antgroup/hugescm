@@ -8,6 +8,9 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +29,42 @@ func slowWait(d time.Duration) time.Duration {
 		return 4 * d
 	}
 	return d
+}
+
+// testTrashDir isolates the platform trash for one test and returns the
+// directory a trashed basename lands in.
+func testTrashDir(t *testing.T) string {
+	t.Helper()
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	if runtime.GOOS == "darwin" {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		return filepath.Join(home, ".Trash")
+	}
+	return filepath.Join(data, "Trash", "files")
+}
+
+// blockTestTrash makes the platform trash unavailable for one test.
+func blockTestTrash(t *testing.T) {
+	t.Helper()
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(blocked, "data"))
+	if runtime.GOOS == "darwin" {
+		t.Setenv("HOME", blocked)
+	}
+}
+
+// isolateGoplsHome gives gopls a writable cache directory on Darwin,
+// where UserCacheDir is $HOME/Library/Caches.
+func isolateGoplsHome(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Setenv("HOME", t.TempDir())
+	}
 }
 
 // waitTermText polls the shell's grid until text lands.

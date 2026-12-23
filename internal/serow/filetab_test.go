@@ -472,7 +472,6 @@ func TestFileTabSessionRestore(t *testing.T) {
 	if len(tab.openFiles) != 3 || tab.activeFile != 2 || tab.backend == nil {
 		t.Fatalf("the × click left %v, active %d, backend %v", tab.openFiles, tab.activeFile, tab.backend)
 	}
-	waitTabQuiesce(t, tab)
 
 	// A fresh session (no openFiles key): the tab row stays away, the
 	// fallback face holds the main area — and the first open works
@@ -607,7 +606,7 @@ func TestTabKeyboardLane(t *testing.T) {
 	}
 
 	// Ctrl+W closes the active tab — src/one.go, just opened.
-	tr.Key(ui.Ctrl, ui.KeyW)
+	tr.Key(ui.Cmd, ui.KeyW)
 	pump(tr, 4)
 	if len(tab.openFiles) != 1 || tab.openFiles[0].path != "top.go" {
 		t.Fatalf("Ctrl+W left %v, active %d", tab.openFiles, tab.activeFile)

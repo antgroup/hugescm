@@ -210,7 +210,7 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 
 	// Ctrl+P opens: the overlay lists the walk's rows (the empty
 	// query's tree-top list).
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 4)
 	if !app.commandCenter.open.Peek() {
 		t.Fatalf("Ctrl+P never opened the overlay")
@@ -256,7 +256,7 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 		t.Fatalf("Enter wrote %d tabs (kinds %v), selPath %q — want the source tab on docs/readme.md", n, kinds, sel)
 	}
 	// 开已开的=激活: the same Enter again through the overlay activates.
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 3)
 	tr.Type("readme")
 	pump(tr, 3)
@@ -270,7 +270,7 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 	}
 
 	// Esc stands it down; Ctrl+P re-opens and one more press closes.
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 3)
 	if !app.commandCenter.open.Peek() {
 		t.Fatalf("the re-press never opened the overlay")
@@ -280,9 +280,9 @@ func TestCommandCenterOpenEnterClose(t *testing.T) {
 	if app.commandCenter.open.Peek() || tr.HasText("indexing…") {
 		t.Errorf("Esc never stood the overlay down")
 	}
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 3)
-	tr.Key(ui.Ctrl, ui.KeyP)
+	tr.Key(ui.Cmd, ui.KeyP)
 	pump(tr, 3)
 	if app.commandCenter.open.Peek() {
 		t.Errorf("the second Ctrl+P never closed the overlay")
@@ -995,7 +995,7 @@ func TestTerminalHyperlinkOpen(t *testing.T) {
 	if !okc {
 		t.Fatal("no canvas node")
 	}
-	clickAtWith(tr, ui.Ctrl, cx.X+float32(col)*tv.CellDipW+tv.CellDipW/2, cx.Y+float32(row)*tv.CellDipH+tv.CellDipH/2)
+	clickAtWith(tr, ui.Cmd, cx.X+float32(col)*tv.CellDipW+tv.CellDipW/2, cx.Y+float32(row)*tv.CellDipH+tv.CellDipH/2)
 	pump(tr, 8)
 	if _, n := tr.OpenedURLs(), len(tr.OpenedURLs()); n == 0 {
 		t.Errorf("the ctrl+click never opened a link")

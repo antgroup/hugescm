@@ -109,6 +109,9 @@ func TestPtySpawnSeedsWinsize(t *testing.T) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
 	if err := tv.Pty.Start(cmd); err != nil {
+		if os.IsPermission(err) || strings.Contains(strings.ToLower(err.Error()), "operation not permitted") {
+			t.Skipf("pty unavailable: %v", err)
+		}
 		t.Fatalf("pty: %v", err)
 	}
 	defer tv.Pty.Close()

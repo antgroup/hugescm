@@ -216,10 +216,13 @@ func TestDiscardLinesOnlyOnWorktreeSide(t *testing.T) {
 	waitFrameText(t, tr, "Discard selected lines…")
 
 	// A group review tab is multi-file and read-only.
-	if err := tr.Click("Review changes"); err != nil {
-		t.Fatalf("review menu: %v", err)
+	deadline := time.Now().Add(slowWait(8 * time.Second))
+	for time.Now().Before(deadline) && !menuShows(tr, "Review worktree changes") {
+		if err := tr.Click("Review changes"); err != nil {
+			t.Fatalf("review menu: %v", err)
+		}
+		pump(tr, 1)
 	}
-	pump(tr, 2)
 	if err := chooseMenu(tr, "Review worktree changes"); err != nil {
 		t.Fatalf("group review item: %v", err)
 	}

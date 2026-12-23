@@ -60,10 +60,6 @@ jobs:
         run: ./script/ci-test.sh packages
 
   test-serow:
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -80,8 +76,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libpango-1.0-0 libcairo2 fonts-noto-cjk fonts-noto-color-emoji
-      - name: Test serow shard ${{ matrix.shard }}
-        run: ./script/ci-test.sh shard ./internal/serow ${{ matrix.shard }} 4
+      - name: Test serow
+        run: go test -timeout=30m ./internal/serow
 
   release:
     if: startsWith(github.ref, 'refs/tags/')

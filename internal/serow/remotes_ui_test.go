@@ -30,11 +30,20 @@ func openSyncChip(t *testing.T, dir string) (*ui.Tester, *workspaceTab) {
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	tr.SetDark(true)
 	pump(tr, 12)
-	if err := tr.Click("origin/main, 1 ahead, 1 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 1 behind; fetch, pull or push")
 	pump(tr, 4)
 	return tr, app.tab()
+}
+
+// clickSyncChip waits for the status bar's sync walk to publish the
+// upstream label before clicking it. A fixed number of frames is not
+// enough when the suite is busy and the backend read lands late.
+func clickSyncChip(t *testing.T, tr *ui.Tester, label string) {
+	t.Helper()
+	waitFrameText(t, tr, label)
+	if err := tr.Click(label); err != nil {
+		t.Fatalf("sync chip %q: %v", label, err)
+	}
 }
 
 // TestSyncChipPushTags publishes local tags to the tracking remote.
@@ -73,9 +82,7 @@ func TestSyncChipHidesRemoteVerbsWhenUnsupported(t *testing.T) {
 	})
 	app.invalidate()
 	pump(tr, 3)
-	if err := tr.Click("origin/main, 1 ahead, 1 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 1 behind; fetch, pull or push")
 	pump(tr, 4)
 	for _, item := range []string{"Push tags", "Manage remotes…"} {
 		if menuShows(tr, item) {

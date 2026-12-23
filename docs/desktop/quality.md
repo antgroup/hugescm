@@ -6,14 +6,16 @@
 ## 1. 门禁
 
 [`ci.yml`](../../.github/workflows/ci.yml) 在 push / pull_request 上（忽略文档
-改动）运行一个 Ubuntu 检查：
+改动）并行运行 Ubuntu 检查：
 
 | 任务 | 内容 |
 |---|---|
-| fmt | `gofmt -l .` |
-| vet | `go vet ./cmd/serow/ ./internal/... ./pkg/zeta/... ./modules/strengthen/ ./modules/vt/...` |
-| test | `go test -timeout=30m`（全量桌面与核心套件） |
-| build | `go build ./...` |
+| checks | `gofmt -l .`、`go vet` 与 `go build ./...` |
+| test | 除 `internal/serow` 外的桌面与核心测试包 |
+| test-serow | `internal/serow` 的测试按名称哈希分成 4 个 shard，在独立 runner 上并行 |
+
+`internal/serow` 是单包长尾（约 9 分钟），拆开后不再拖住其他包的反馈。
+`script/ci-test.sh` 动态从 `go test -list` 取测试名，新增测试无需维护清单。
 
 推送 tag 时再运行 release 打包。竞态、lint 与跳过分类按需在本地运行：
 

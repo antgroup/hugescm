@@ -52,9 +52,7 @@ func TestSyncMenuPublishesBranch(t *testing.T) {
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	pump(tr, 12)
-	if err := tr.Click("Sync; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "Sync; fetch, pull or push")
 	pump(tr, 4)
 	if !menuShows(tr, "Publish Branch") {
 		t.Fatalf("the unpublished branch lost Publish Branch: %v", tr.Texts())
@@ -126,9 +124,7 @@ func TestSyncStopsOnPullConflict(t *testing.T) {
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	pump(tr, 12)
-	if err := tr.Click("origin/main, 1 ahead, 0 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 0 behind; fetch, pull or push")
 	pump(tr, 4)
 	if err := chooseMenu(tr, "Sync"); err != nil {
 		t.Fatalf("sync item: %v", err)
@@ -161,9 +157,7 @@ func TestSyncMenuPullThenPush(t *testing.T) {
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	pump(tr, 12)
-	if err := tr.Click("origin/main, 1 ahead, 1 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 1 behind; fetch, pull or push")
 	pump(tr, 4)
 	if err := chooseMenu(tr, "Sync"); err != nil {
 		t.Fatalf("sync item: %v", err)
@@ -246,9 +240,7 @@ func TestRemotesDialogRowActions(t *testing.T) {
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	tr.SetDark(true)
 	pump(tr, 12)
-	if err := tr.Click("origin/main, 1 ahead, 0 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 0 behind; fetch, pull or push")
 	pump(tr, 4)
 	if err := chooseMenu(tr, "Manage remotes…"); err != nil {
 		t.Fatalf("manage remotes: %v", err)

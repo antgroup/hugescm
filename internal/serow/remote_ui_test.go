@@ -64,9 +64,7 @@ func TestSyncChipFetches(t *testing.T) {
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	pump(tr, 12)
 	label := "origin/main, 1 ahead, 1 behind; fetch, pull or push"
-	if err := tr.Click(label); err != nil {
-		t.Fatalf("sync chip click: %v", err)
-	}
+	clickSyncChip(t, tr, label)
 	pump(tr, 4)
 	if err := chooseMenu(tr, "Fetch"); err != nil {
 		t.Fatalf("fetch item: %v", err)
@@ -104,9 +102,7 @@ func TestSyncChipPushesAhead(t *testing.T) {
 	}
 	tr := ui.NewTester(app.view, float32(1100), float32(720))
 	pump(tr, 12)
-	if err := tr.Click("origin/main, 1 ahead, 0 behind; fetch, pull or push"); err != nil {
-		t.Fatalf("sync chip click: %v", err)
-	}
+	clickSyncChip(t, tr, "origin/main, 1 ahead, 0 behind; fetch, pull or push")
 	pump(tr, 4)
 	if err := chooseMenu(tr, "Push"); err != nil {
 		t.Fatalf("push item: %v", err)

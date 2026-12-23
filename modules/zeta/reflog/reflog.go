@@ -176,13 +176,11 @@ func (d *DB) Read(refname plumbing.ReferenceName) (*Reflog, error) {
 		if !os.IsNotExist(err) {
 			return nil, err
 		}
-		if err := os.MkdirAll(filepath.Dir(logPath), REFLOG_DIR_MOD); err != nil {
-			return nil, err
-		}
-		if fd, err = os.OpenFile(logPath, os.O_CREATE, REFLOG_FILE_MODE); err != nil {
-			return nil, err
-		}
-		_ = fd.Close()
+		// Reading a missing reflog must stay read-only: a background
+		// stash listing can outlive its caller, and materialising the
+		// log here re-creates .zeta directories while a temporary
+		// worktree is being removed. Write() creates the path when
+		// there is something to record.
 		return &Reflog{name: refname, Entries: make([]*Entry, 0)}, nil
 	}
 	defer fd.Close() // nolint

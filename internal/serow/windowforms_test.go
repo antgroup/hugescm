@@ -120,9 +120,12 @@ func quoteJSON(s string) string {
 // restore/write, its own window key, and the state guards.
 func TestNewWindowIsolation(t *testing.T) {
 	resetAppState()
-	t.Cleanup(resetAppState)
 	withConfigFile(t, t.TempDir())
 	dir := newTestRepo(t)
+	// The repository's TempDir was registered by newTestRepo above.
+	// Register the reset afterwards so it runs first (cleanups are LIFO)
+	// and closes the backend before the repository directory is removed.
+	t.Cleanup(resetAppState)
 	sessDir := t.TempDir()
 	sessPath := filepath.Join(sessDir, "session.json")
 	if err := os.WriteFile(sessPath, []byte(`{"recent":["/should/not/load"],"openFiles":[{"kind":"code","path":"ghost.go"}]}`), 0o644); err != nil {

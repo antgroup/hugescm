@@ -3,6 +3,7 @@ package reflog
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,20 @@ import (
 	"github.com/antgroup/hugescm/modules/plumbing"
 	"github.com/antgroup/hugescm/modules/zeta/object"
 )
+
+func TestReflogReadMissingDoesNotCreate(t *testing.T) {
+	root := t.TempDir()
+	reflog, err := NewDB(root).Read(plumbing.NewBranchReferenceName("missing"))
+	if err != nil {
+		t.Fatalf("read missing reflog: %v", err)
+	}
+	if !reflog.Empty() {
+		t.Fatalf("missing reflog = %+v, want empty", reflog)
+	}
+	if _, err := os.Stat(filepath.Join(root, REFLOG_DIR)); !os.IsNotExist(err) {
+		t.Fatalf("reading a missing reflog created %s (stat error: %v)", REFLOG_DIR, err)
+	}
+}
 
 func TestReflogRead(t *testing.T) {
 	m := `0000000000000000000000000000000000000000000000000000000000000000 7d93f7dad4160ce2a30e7083e1fbe189b68142bcefd029fdc376f892eedb250a LBW <dev@zeta.io> 1706772738 +0800	WIP on master: 8438002 form-string.md: correct the example

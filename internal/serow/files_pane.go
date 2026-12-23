@@ -177,24 +177,29 @@ func readerMdTheme(th *ui.Theme, tk theme, sz metrics) *markdown.Theme {
 }
 
 // mdLink opens schemes in the system and relative paths in the reader.
-func (a *App) mdLink(url string) {
-	if url == "" || strings.HasPrefix(url, "#") {
-		return // heading jumps are not wired yet
+// It returns true when it takes the click; a bare #anchor defers to the
+// markdown view's own heading scroll.
+func (a *App) mdLink(url string) bool {
+	if url == "" {
+		return true
+	}
+	if strings.HasPrefix(url, "#") {
+		return false
 	}
 	if _, _, ok := strings.Cut(url, ":"); ok {
 		a.openExternalURL(url)
-		return // the shared policy drops anything outside http/https/mailto
+		return true // the shared policy drops anything outside http/https/mailto
 	}
 	// A file-relative link may carry an anchor; the path is what opens.
 	if i := strings.IndexByte(url, '#'); i >= 0 {
 		url = url[:i]
 	}
 	if url == "" {
-		return
+		return true
 	}
 	t := a.tab()
 	if t == nil {
-		return
+		return true
 	}
 	// The preview tab owns the link while it is the face. Its source may
 	// be live (no reader doc), so the tab's path is the reliable base.
@@ -210,20 +215,20 @@ func (a *App) mdLink(url string) {
 		t.mu.Unlock()
 	}
 	if base == "" {
-		return // nothing to resolve against
+		return true // nothing to resolve against
 	}
 	// Resolve relative paths against the doc's directory. A link that
 	// climbs out of the repository does nothing.
 	target := filepath.Clean(filepath.Join(filepath.Dir(base), url))
 	if git.RepoPathEscapes(target) {
-		return
+		return true
 	}
 	if inTab {
 		// VS Code's preview follows a relative link into its own file tab:
 		// an open target is reused, and markdown keeps its source+preview
 		// pair. The Files reader keeps its selection face instead.
 		a.openCodeTab(t, target)
-		return
+		return true
 	}
 	a.parkReaderEdits(t, target)
 	t.mu.Lock()
@@ -234,6 +239,7 @@ func (a *App) mdLink(url string) {
 	}
 	t.mu.Unlock()
 	a.invalidate()
+	return true
 }
 
 // readerImageBase is the directory markdown images resolve against: the

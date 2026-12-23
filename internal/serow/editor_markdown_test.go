@@ -158,7 +158,7 @@ func TestMarkdownReaderFrontmatter(t *testing.T) {
 	}
 	// Closed at first; its header opens the metadata.
 	if r, ok := tr.Find("Front matter"); ok {
-		tr.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+		tr.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
 	}
 	pump(tr, 6)
 	if !tr.HasText("title: the front matter") {
@@ -340,5 +340,58 @@ func TestMarkdownSourceContinuation(t *testing.T) {
 	st.Run(editor.Newline)
 	if got, want := buf.String(), "- one\n- \n"; got != want {
 		t.Errorf("Enter after a list item gave %q, want %q", got, want)
+	}
+}
+
+// TestMarkdownAnchorLinkScrollsPreview pins beta15's deferred link
+// handling: mdLink returns false for a bare #anchor, so the markdown view
+// scrolls its own preview to the heading instead of the click dying.
+func TestMarkdownAnchorLinkScrollsPreview(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	resetAppState()
+	dir := scratchGitRepo(t, map[string]string{
+		"guide.md": "[Go to end](#the-end)\n\n# Top\n\n" +
+			strings.Repeat("a filler paragraph before the destination.\n\n", 40) +
+			"# The End\n\nYou got here.\n",
+	})
+	if err := app.openTab(dir); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	tr := ui.NewTester(app.view, float32(1100), float32(720))
+	tr.SetDark(true)
+	pump(tr, 6)
+	wt := app.tab()
+	if wt == nil {
+		t.Fatal("no tab")
+	}
+	wt.mu.Lock()
+	wt.viewSel = viewFiles
+	wt.selPath = "guide.md"
+	wt.mu.Unlock()
+	app.invalidate()
+	markdownWait(t, tr, "rendered guide", func() bool { return tr.HasText("Go to end") })
+	before := scrollY(&wt.readerMdSc)
+	r, ok := tr.Find("Go to end")
+	if !ok {
+		t.Fatalf("anchor link never showed: %v", tr.Texts())
+	}
+	tr.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + r.H/2})
+	deadline := time.Now().Add(slowWait(4 * time.Second))
+	for time.Now().Before(deadline) && scrollY(&wt.readerMdSc) <= before {
+		pump(tr, 2)
+	}
+	if got := scrollY(&wt.readerMdSc); got <= before {
+		t.Fatalf("the anchor link did not scroll the preview: Y=%.1f (was %.1f)", got, before)
+	}
+	wt.mu.Lock()
+	sel := wt.selPath
+	wt.mu.Unlock()
+	if sel != "guide.md" {
+		t.Fatalf("the anchor link changed the reader path to %q", sel)
+	}
+	if app.mdLink("#the-end") {
+		t.Fatal("mdLink claims a bare #anchor")
 	}
 }

@@ -126,6 +126,10 @@ func TestDiagnosticsPublishAndClear(t *testing.T) {
 	if len(ft.ed.Diagnostics()) == 0 {
 		t.Fatalf("gopls diagnostics never arrived: %v", tr.Texts())
 	}
+	pump(tr, 2)
+	if len(ft.ed.GutterMarks) == 0 || ft.ed.GutterMarks[0].Icon != editor.GutterError {
+		t.Fatalf("the diagnostic gutter mark never appeared: %+v", ft.ed.GutterMarks)
+	}
 	if !tr.HasText("1 error") {
 		t.Fatalf("the status bar lost the error count: %v", tr.Texts())
 	}
@@ -138,6 +142,10 @@ func TestDiagnosticsPublishAndClear(t *testing.T) {
 	}
 	if len(ft.ed.Diagnostics()) != 0 {
 		t.Fatalf("diagnostics survived the fix: %+v", ft.ed.Diagnostics())
+	}
+	pump(tr, 2)
+	if len(ft.ed.GutterMarks) != 0 {
+		t.Fatalf("the cleared diagnostics kept gutter marks: %+v", ft.ed.GutterMarks)
 	}
 	if tr.HasText("1 error") {
 		t.Fatalf("the status bar kept the stale count: %v", tr.Texts())

@@ -85,6 +85,9 @@ func withConfigFile(t *testing.T, dir string) {
 	t.Helper()
 	old := configFilePath
 	configFilePath = func() (string, error) { return filepath.Join(dir, "serow.toml"), nil }
+	// Keep the legacy-config migration from reading the machine's real
+	// ~/.config/zeta/serow.toml when the test's file is missing.
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	// Tests assert exact profile sets; keep the machine's installed-shell
 	// discovery out unless a test asks for it explicitly.
 	oldSeed := seedProfiles

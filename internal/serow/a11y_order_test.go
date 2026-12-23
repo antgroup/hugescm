@@ -17,7 +17,28 @@ import (
 // (a float over its anchor), not reading flow.
 func orderViolations(t *testing.T, tr *ui.Tester, face string) int {
 	t.Helper()
-	tree := tr.Access()
+	nodes := tr.AccessAll()
+	// AccessAll reads in tree order (a parent before its children). A
+	// child's unclipped box sits in its parent's, so the tree's parents
+	// come back from a stack of boxes; the audit only compares siblings.
+	parent := make([]int, len(nodes))
+	stack := make([]int, 0, 16)
+	for i := range nodes {
+		b := nodes[i].UnclippedBounds
+		for len(stack) > 0 {
+			p := nodes[stack[len(stack)-1]].UnclippedBounds
+			if b.X >= p.X && b.Y >= p.Y && b.X+b.W <= p.X+p.W && b.Y+b.H <= p.Y+p.H {
+				break
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) == 0 {
+			parent[i] = -1
+		} else {
+			parent[i] = stack[len(stack)-1]
+		}
+		stack = append(stack, i)
+	}
 	interactive := func(r ui.AccessRole) bool {
 		switch r {
 		case ui.RoleButton, ui.RoleToggleButton, ui.RoleCheckBox, ui.RoleRadio,
@@ -28,23 +49,27 @@ func orderViolations(t *testing.T, tr *ui.Tester, face string) int {
 		return false
 	}
 	bad := 0
-	for i := 0; i < len(tree.Nodes); i++ {
-		for j := i + 1; j < len(tree.Nodes); j++ {
-			a, b := tree.Nodes[i], tree.Nodes[j]
-			if a.Parent != b.Parent || (!interactive(a.Role) && !interactive(b.Role)) {
+	for i := 0; i < len(nodes); i++ {
+		for j := i + 1; j < len(nodes); j++ {
+			a, b := nodes[i], nodes[j]
+			if parent[i] != parent[j] || (!interactive(a.Role) && !interactive(b.Role)) {
 				continue
 			}
-			if a.Bounds.X < b.Bounds.X+b.Bounds.W && b.Bounds.X < a.Bounds.X+a.Bounds.W &&
-				a.Bounds.Y < b.Bounds.Y+b.Bounds.H && b.Bounds.Y < a.Bounds.Y+a.Bounds.H {
+			ab, bb := a.UnclippedBounds, b.UnclippedBounds
+			if ab.W <= 0 || ab.H <= 0 || bb.W <= 0 || bb.H <= 0 {
 				continue
 			}
-			above := b.Bounds.Y+b.Bounds.H <= a.Bounds.Y
-			sameBand := b.Bounds.Y < a.Bounds.Y+a.Bounds.H && a.Bounds.Y < b.Bounds.Y+b.Bounds.H
-			left := sameBand && b.Bounds.X+b.Bounds.W <= a.Bounds.X
+			if ab.X < bb.X+bb.W && bb.X < ab.X+ab.W &&
+				ab.Y < bb.Y+bb.H && bb.Y < ab.Y+ab.H {
+				continue
+			}
+			above := bb.Y+bb.H <= ab.Y
+			sameBand := bb.Y < ab.Y+ab.H && ab.Y < bb.Y+bb.H
+			left := sameBand && bb.X+bb.W <= ab.X
 			if above || left {
 				bad++
 				t.Errorf("%s: %v %q at %v reads after %v %q at %v, but sits before it",
-					face, b.Role, b.Label, b.Bounds, a.Role, a.Label, a.Bounds)
+					face, b.Role, b.Name, bb, a.Role, a.Name, ab)
 			}
 		}
 	}

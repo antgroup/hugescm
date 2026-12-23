@@ -106,6 +106,11 @@ func searchQueryRow(ch Chrome, h SearchHost) ui.Element {
 					h.Run(q)
 				})
 			}
+		}, ui.PopoverMenuButtonOptions{
+			// The menu lives inside the search dialog: a click that
+			// dismisses it must not reach the backdrop and close the
+			// dialog too.
+			Placement: ui.Placement{SwallowOutside: true},
 		})
 	})
 	in.OnChange(func() {

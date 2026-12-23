@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/antgroup/hugescm/internal/serow/lsp"
+	"github.com/antgroup/hugescm/internal/serow/views"
 )
 
 const diagDebounce = 250 * time.Millisecond
@@ -76,6 +77,28 @@ type diagnosticsState struct {
 	count *ui.Signal[diagCounts]
 	// sem is the semantic-token overlay riding the same document.
 	sem semanticState
+	// gutterSt, gutterVer and gutterDirty cache the last synced gutter
+	// marks so the per-frame tick skips unchanged diagnostics.
+	gutterSt    *editor.State
+	gutterVer   uint64
+	gutterDirty bool
+}
+
+// syncDiagGutter refreshes the editor's gutter icons from its current
+// diagnostics and code theme. The editor reads its options when mounted
+// or refreshed, so a retained editor relayouts when the marks move.
+func (a *App) syncDiagGutter(st *editor.State) {
+	if st == nil || st.Theme == nil {
+		return
+	}
+	ver := ui.Untrack(st.Buffer.Version)
+	if !a.diag.gutterDirty && a.diag.gutterSt == st && a.diag.gutterVer == ver {
+		return
+	}
+	if views.SyncDiagnosticGutter(st, st.Theme) {
+		st.Refresh()
+	}
+	a.diag.gutterSt, a.diag.gutterVer, a.diag.gutterDirty = st, ver, false
 }
 
 // diagnosticsTick starts or updates the active document's diagnostics,
@@ -106,6 +129,7 @@ func (a *App) diagnosticsSync() {
 		a.diagStart(t, path, st, done)
 		return
 	}
+	a.syncDiagGutter(st)
 	if a.diag.disabled {
 		return
 	}
@@ -309,6 +333,8 @@ func (a *App) diagForget() <-chan struct{} {
 	oldPath, oldAbs, oldOpen, oldSt := a.diag.path, a.diag.abs, a.diag.open, a.diag.st
 	if oldSt != nil {
 		oldSt.SetDiagnostics(oldSt.Buffer.Version(), nil)
+		a.diag.gutterDirty = true
+		a.syncDiagGutter(oldSt)
 	}
 	a.diag.mu.Lock()
 	a.diag.gen++
@@ -349,6 +375,8 @@ func (a *App) diagReset() {
 	}
 	if a.diag.st != nil {
 		a.diag.st.SetDiagnostics(a.diag.st.Buffer.Version(), nil)
+		a.diag.gutterDirty = true
+		a.syncDiagGutter(a.diag.st)
 	}
 	a.diag.mu.Lock()
 	a.diag.queue = nil
@@ -405,6 +433,8 @@ func (a *App) applyPublished(p lsp.PublishDiagnostics) {
 	}
 	ds := editorDiagnostics(snap.text, p.Diagnostics)
 	a.diag.st.SetDiagnostics(snap.editorVersion, ds)
+	a.diag.gutterDirty = true
+	a.syncDiagGutter(a.diag.st)
 	a.publishDiagCount()
 }
 

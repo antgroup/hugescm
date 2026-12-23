@@ -125,15 +125,30 @@ func TestManageRemotesDialog(t *testing.T) {
 	if err := tr.Click("Add remote"); err != nil {
 		t.Fatalf("add remote 2: %v", err)
 	}
+	// A text field's own content shows in Tester.Texts since mygo beta15,
+	// so wait on the backend and the landed row rather than the form text.
 	deadline = time.Now().Add(slowWait(8 * time.Second))
-	for time.Now().Before(deadline) && !tr.HasText(mirrorURL) {
+	for time.Now().Before(deadline) {
+		if out := gitRun(t, dir, "remote"); strings.Contains(out, "mirror") &&
+			tr.HasText(mirrorURL) {
+			landed := false
+			for _, r := range app.remotes.rows {
+				if r.Name == "mirror" && r.URL == mirrorURL {
+					landed = true
+					break
+				}
+			}
+			if landed {
+				break
+			}
+		}
 		pump(tr, 2)
-	}
-	if !tr.HasText(mirrorURL) {
-		t.Fatalf("mirror row never landed: %v", tr.Texts())
 	}
 	if out := gitRun(t, dir, "remote"); !strings.Contains(out, "mirror") {
 		t.Fatalf("git remote = %q, want mirror", out)
+	}
+	if !tr.HasText(mirrorURL) {
+		t.Fatalf("mirror row never landed: %v", tr.Texts())
 	}
 	writePNG(t, "vcs-remotes", tr)
 

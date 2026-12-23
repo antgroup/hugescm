@@ -7,6 +7,7 @@ package views
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -237,7 +238,9 @@ func editorFace(st *editor.State, doc *files.Doc, p Params, ch Chrome, sz tokens
 	// The configurable verbs override the editor's default keys.
 	st.Bindings = ch.EditorBindings
 	// The theme and change bars come from the theme and HEAD's text.
-	st.Theme = ch.CodeTheme()
+	ct := ch.CodeTheme()
+	st.Theme = ct
+	SyncDiagnosticGutter(st, ct)
 	if doc != nil {
 		if doc.DiffBase != "" {
 			st.DiffBase = editor.NewBuffer(doc.DiffBase)
@@ -305,6 +308,82 @@ func editorFace(st *editor.State, doc *files.Doc, p Params, ch Chrome, sz tokens
 		ed := editor.View(st).Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0))
 		mount(ed)
 	}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+}
+
+// SyncDiagnosticGutter mirrors the editor's diagnostics into gutter
+// icons with their messages as tooltips: one mark per line, colored and
+// shaped by the worst severity there. The editor remaps diagnostics over
+// edits, so the marks follow the current diagnostics and line positions.
+// It reports whether the marks changed, so a retained editor refreshes.
+func SyncDiagnosticGutter(st *editor.State, ct *editor.Theme) bool {
+	ds := st.Diagnostics()
+	if len(ds) == 0 || st.Buffer == nil || ct == nil {
+		if len(st.GutterMarks) > 0 {
+			st.GutterMarks = nil
+			return true
+		}
+		return false
+	}
+	type lineInfo struct {
+		sev  editor.Severity
+		msgs []string
+	}
+	byLine := make(map[int]*lineInfo, len(ds))
+	for _, d := range ds {
+		line := st.Buffer.Pos(d.Start).Line
+		info := byLine[line]
+		if info == nil {
+			info = &lineInfo{sev: d.Severity}
+			byLine[line] = info
+		} else if d.Severity < info.sev {
+			info.sev = d.Severity
+		}
+		if d.Message != "" && !slices.Contains(info.msgs, d.Message) {
+			info.msgs = append(info.msgs, d.Message)
+		}
+	}
+	lines := make([]int, 0, len(byLine))
+	for line := range byLine {
+		lines = append(lines, line)
+	}
+	slices.Sort(lines)
+	marks := make([]editor.GutterMark, 0, len(lines))
+	for _, line := range lines {
+		info := byLine[line]
+		icon := editor.GutterDot
+		switch info.sev {
+		case editor.SeverityError:
+			icon = editor.GutterError
+		case editor.SeverityWarning:
+			icon = editor.GutterWarning
+		case editor.SeverityInfo, editor.SeverityHint:
+			icon = editor.GutterInfo
+		}
+		marks = append(marks, editor.GutterMark{
+			Line:    line,
+			Color:   ct.SeverityColor(info.sev),
+			Icon:    icon,
+			Tooltip: strings.Join(info.msgs, "\n"),
+		})
+	}
+	if sameGutterMarks(st.GutterMarks, marks) {
+		return false
+	}
+	st.GutterMarks = marks
+	return true
+}
+
+// sameGutterMarks reports whether two gutter mark sets paint alike.
+func sameGutterMarks(a, b []editor.GutterMark) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // editorMinimapW is the minimap column's width beside the editor.

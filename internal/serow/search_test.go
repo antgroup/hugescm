@@ -632,6 +632,17 @@ func TestSearchHistoryMenu(t *testing.T) {
 		t.Fatalf("history button: %v", err)
 	}
 	pump(tr, 2)
+	// A press outside the menu dismisses it alone (beta15
+	// SwallowOutside), leaving the search dialog open.
+	tr.ClickAt(ui.Point{X: 5, Y: 5})
+	pump(tr, 2)
+	if !app.search.open.Peek() {
+		t.Fatal("a press outside the history menu closed the search dialog")
+	}
+	if err := tr.Click("Recent searches"); err != nil {
+		t.Fatalf("history button after dismiss: %v", err)
+	}
+	pump(tr, 2)
 	if err := chooseMenu(tr, "f6"); err != nil {
 		t.Fatalf("history item: %v", err)
 	}

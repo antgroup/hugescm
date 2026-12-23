@@ -103,6 +103,9 @@ func TestTerminalReposSessionRoundTrip(t *testing.T) {
 	resetAppState()
 	dirA := newTestRepo(t)
 	dirB := newTestRepo(t)
+	// Cleanups run LIFO: the repos' TempDirs were registered above, so a
+	// reset registered here stops the backend before they are removed.
+	t.Cleanup(resetAppState)
 	if err := app.openRepo(dirA); err != nil {
 		t.Fatalf("open A: %v", err)
 	}

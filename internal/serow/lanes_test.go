@@ -672,14 +672,16 @@ func TestTerminalSearch(t *testing.T) {
 		t.Errorf("Next did not move the hit: %d -> %d", idx0, idx1)
 	}
 
-	// The active wash blends 0.35 amber over the terminal background.
+	// The active wash is the solid deep amber (0.85 over the default
+	// theme's #1e1e1e), which the solver composites darker: a heavier
+	// block than the inactive 0.35 wash.
 	img := tr.Image()
 	// The search bar rides the split's bottom half.
 	hits := 0
 	for yy := 440; yy < 720; yy++ {
 		for xx := 40; xx < 1100; xx++ {
 			c := img.RGBAAt(xx, yy)
-			if c.R >= 104 && c.R <= 114 && c.G >= 82 && c.G <= 92 && c.B >= 46 && c.B <= 56 {
+			if c.R >= 145 && c.R <= 205 && c.G >= 88 && c.G <= 140 && c.B <= 30 && c.R-c.B > 100 {
 				hits++
 			}
 		}

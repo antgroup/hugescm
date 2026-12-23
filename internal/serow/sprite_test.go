@@ -173,7 +173,10 @@ func TestBoxSpriteJunctionSolid(t *testing.T) {
 		t.Skip("no shell on this machine")
 	}
 	tr, tv := termOverlayShell(t)
-	tv.Surf.Inject([]byte("\x1b[0m┌─┐\r\n  │ │\r\n  └─┘"))
+	// Start on a fresh line: the top row could otherwise land after the
+	// shell prompt, whose column differs by host, while the rows after a
+	// newline always begin at column 0.
+	tv.Surf.Inject([]byte("\x1b[0m\r\n┌─┐\r\n│ │\r\n└─┘"))
 	v, col, cx, off := spriteCellLoc(t, tr, tv, func(c grid.RenderCell) bool { return c.C == '┌' })
 	if tv.RS.Row(v)[col+1].C != '─' || tv.RS.Row(v)[col+2].C != '┐' {
 		t.Fatalf("the box top row did not land as drawn: %q",

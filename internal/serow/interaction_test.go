@@ -596,9 +596,12 @@ func TestTerminalKittyImageTallPanes(t *testing.T) {
 		t.Fatal("no display-dim override on the tall image")
 	}
 	// An oversized implied-size image fits the pane and books fitted rows.
-	rows := (*placed.Data.DisplayHeight + int(tv.CellDipH) - 1) / int(tv.CellDipH)
+	// The surface was pinned to an 18px cell above; tv.CellDipH follows
+	// the host's font metrics and may differ, so use the pinned height.
+	const pinnedCellH = 18
+	rows := (*placed.Data.DisplayHeight + pinnedCellH - 1) / pinnedCellH
 	if rows > tv.RS.Lines() {
-		t.Fatalf("the tall image's fitted footprint = %d rows overflows the pane's %d — the viewport fit clamp missed (display %d px over cell %v)", rows, tv.RS.Lines(), *placed.Data.DisplayHeight, tv.CellDipH)
+		t.Fatalf("the tall image's fitted footprint = %d rows overflows the pane's %d — the viewport fit clamp missed (display %d px over cell %d)", rows, tv.RS.Lines(), *placed.Data.DisplayHeight, pinnedCellH)
 	}
 	// The cursor clamps at the sheet bottom after the advance.
 	bottom := tv.RS.Lines() - 1

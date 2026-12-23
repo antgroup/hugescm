@@ -11,11 +11,13 @@ import (
 // running workbench, while --reuse-window hands it to the active one.
 func TestSecondInstancePathOpensNewWindow(t *testing.T) {
 	resetAppState()
-	t.Cleanup(resetAppState)
 	withConfigFile(t, t.TempDir())
 	got := stubWindowPresent(t)
 	dirA := newTestRepo(t)
 	dirB := newTestRepo(t)
+	// Cleanups run LIFO: register the reset after the repos' TempDirs so
+	// the backends and watchers stop before those directories are removed.
+	t.Cleanup(resetAppState)
 	if err := app.openTab(dirA); err != nil {
 		t.Fatalf("open primary: %v", err)
 	}

@@ -398,7 +398,9 @@ func TestTerminalBarDetails(t *testing.T) {
 			}
 			// The search field paints the sunken input face on the float plate.
 			img := tr.Image()
-			mid := img.RGBAAt(int(field.X+20), int(field.Y+sz.InputH/2))
+			// Sample near the field's trailing edge: the placeholder starts
+			// at its leading edge and its glyphs depend on host text metrics.
+			mid := img.RGBAAt(int(field.X+field.W-8), int(field.Y+sz.InputH/2))
 			floatInk := img.RGBAAt(int(fp.X)+4, int(field.Y+sz.InputH/2))
 			if !pxIs(mid, tk.Sunken) {
 				t.Errorf("T2 %s: field fill %s != the sunken face %s",

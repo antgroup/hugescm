@@ -403,21 +403,23 @@ func TestTabSlotAnatomy(t *testing.T) {
 	inaT := views.TabFaceRect(ina, sz)
 	hovT := views.TabFaceRect(hov, sz)
 	midY, cx := int(actT.Y+actT.H/2), int(actT.X+actT.W/2)
-	// Unhinted Linux text metrics make the chip's measured width
-	// fractional; the outer right pixel is the last one the right edge
-	// covers, not the truncated last DIP.
-	rightPx := func(r ui.Rect) int { return int(math.Ceil(float64(r.X+r.W))) - 1 }
+	// Unhinted Linux text metrics leave the chip's measured width
+	// fractional. The painter snaps a fill's edges to whole pixels
+	// (rounding each edge), so sample the pixels the snapped face
+	// actually covers rather than truncating a DIP coordinate.
+	leftPx := func(r ui.Rect) int { return int(math.Round(float64(r.X))) }
+	rightPx := func(r ui.Rect) int { return int(math.Round(float64(r.X+r.W))) - 1 }
 	if got := img.RGBAAt(cx, int(actT.Y+actT.H)-4); !pxIs(got, tk.Surface) {
 		t.Errorf("active face = %v, want surface %v", got, tk.Surface)
 	}
 	// The merge corners read per side on the stage band.
-	for _, at := range [][2]int{{int(actT.X), int(actT.Y)},
+	for _, at := range [][2]int{{leftPx(actT), int(actT.Y)},
 		{rightPx(actT), int(actT.Y)}} {
 		if got := img.RGBAAt(at[0], at[1]); !pxIs(got, tk.Sunken) {
 			t.Errorf("active corner not rounded at %v: %v, want the stage band %v", at, got, tk.Sunken)
 		}
 	}
-	for _, at := range [][2]int{{int(actT.X), int(actT.Y + actT.H - 1)},
+	for _, at := range [][2]int{{leftPx(actT), int(actT.Y + actT.H - 1)},
 		{rightPx(actT), int(actT.Y + actT.H - 1)}} {
 		// The side ring runs the tongue's full height — the bottom CORNER
 		// pixels wear it; the merge's openness lives in the bottom MID.
@@ -439,14 +441,14 @@ func TestTabSlotAnatomy(t *testing.T) {
 	// The ring rides the tongue's outer pixel columns, the surface inset
 	// one hairline inside it. v4: the bottom edge is OPEN (the face merges
 	// into the card), so the ring samples the two sides and the top only.
-	for _, at := range [][2]int{{int(actT.X), midY},
+	for _, at := range [][2]int{{leftPx(actT), midY},
 		{rightPx(actT), midY},
 		{cx, int(actT.Y)}} {
 		if got := img.RGBAAt(at[0], at[1]); !washedOver(got, tk.Sunken) {
 			t.Errorf("active ring at %v = %v, want the band washed", at, got)
 		}
 	}
-	if got := img.RGBAAt(int(actT.X)+1, midY); !pxIs(got, tk.Surface) {
+	if got := img.RGBAAt(leftPx(actT)+1, midY); !pxIs(got, tk.Surface) {
 		t.Errorf("active inner face = %v, want surface %v", got, tk.Surface)
 	}
 	if got := img.RGBAAt(cx, int(actT.Y)); pxIs(got, tk.Accent) || pxIs(got, tk.Sunken) {

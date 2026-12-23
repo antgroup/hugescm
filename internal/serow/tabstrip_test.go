@@ -2,6 +2,7 @@ package serow
 
 import (
 	"fmt"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -79,7 +80,10 @@ func TestTabShelfLadder(t *testing.T) {
 				t.Fatalf("%s: bridge rect drift: %v", name, bR)
 			}
 			// The active face owns the 5px accent dot on its midline.
-			if got, want := bndHex(img.RGBAAt(int(bR.X)+8, int(bR.Y)+int(sz.TabRowH/2))), bndInkHex(tk.Accent); got != want {
+			// The measured seat can be fractional; the painter snaps the
+			// dot's left edge to a whole pixel, so sample its center.
+			dotX := int(math.Round(float64(bR.X+float32(8)))) + 2
+			if got, want := bndHex(img.RGBAAt(dotX, int(bR.Y)+int(sz.TabRowH/2))), bndInkHex(tk.Accent); got != want {
 				t.Errorf("%s: the active face's accent dot reads %s, want %s", name, got, want)
 			}
 			bx := int(bR.X + bR.W/2)

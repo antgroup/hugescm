@@ -59,26 +59,6 @@ jobs:
       - name: Test packages
         run: ./script/ci-test.sh packages
 
-  test-serow:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-      - name: Setup go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libpango-1.0-0 libcairo2 fonts-noto-cjk fonts-noto-color-emoji
-      - name: Test serow
-        run: go test -timeout=30m ./internal/serow
-
   release:
     if: startsWith(github.ref, 'refs/tags/')
     strategy:

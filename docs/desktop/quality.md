@@ -12,10 +12,9 @@
 |---|---|
 | checks | `gofmt -l .`、`go vet` 与 `go build ./...` |
 | test | 除 `internal/serow` 外的桌面与核心测试包 |
-| test-serow | `internal/serow` 单独一个 job，避免这一个慢包拖住其他包的反馈 |
 
-`internal/serow` 是单包长尾（约 9 分钟），单独跑即可；不按测试名切 shard。
-`script/ci-test.sh` 负责从完整测试包列表里排除慢包。
+`internal/serow` 的顶层 UI 测试已移除，不再占用单独的 CI job；
+`script/ci-test.sh` 继续从完整测试包列表里排除它。
 
 推送 tag 时再运行 release 打包。竞态、lint 与跳过分类按需在本地运行：
 

@@ -478,8 +478,10 @@ func relToRoot(root, abs string) (string, bool) {
 	return filepath.ToSlash(rel), false
 }
 
-// canonicalDiskPath resolves symlinks where the path exists; a missing
-// path keeps its literal form so a deleted target still maps by name.
+// canonicalDiskPath resolves symlinks where the path exists; for a missing
+// path it resolves the longest existing ancestor so a deleted target under
+// a symlinked root (for example macOS /var -> /private/var) still maps by
+// name into the same tree.
 func canonicalDiskPath(p string) string {
 	if p == "" {
 		return ""
@@ -487,7 +489,14 @@ func canonicalDiskPath(p string) string {
 	if resolved, err := filepath.EvalSymlinks(p); err == nil {
 		return resolved
 	}
-	return p
+	if !filepath.IsAbs(p) {
+		return p
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(canonicalDiskPath(parent), filepath.Base(p))
 }
 
 // receiverOwner reads the receiver type out of a Go method signature,

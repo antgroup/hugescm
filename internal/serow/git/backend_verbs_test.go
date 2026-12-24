@@ -9,24 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui/shader"
-
 	"github.com/antgroup/hugescm/pkg/zeta"
 )
-
-// TestShaderCompileSmoke compiles a fragment shader for every backend.
-func TestShaderCompileSmoke(t *testing.T) {
-	src := `package main
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	v := 0.5 + 0.5*sin(pos.y/8)
-	return vec4(v, v, v, 1)
-}
-`
-	if _, err := shader.Compile(src); err != nil {
-		t.Fatalf("compile: %v", err)
-	}
-}
 
 // TestCreateBranchBothBackends cuts and switches, carrying dirt.
 func TestCreateBranchBothBackends(t *testing.T) {

@@ -58,14 +58,13 @@ func TestPairTooLarge(t *testing.T) {
 		big[i] = 'x'
 	}
 	pd := NewPair(Side{Content: big, Size: int64(len(big))}, Side{Content: big, Size: int64(len(big))})
-	if pd.TooLarge {
-		if pd.Adds != 0 || pd.Dels != 0 {
-			t.Errorf("an over-cap pair kept counters: +%d -%d", pd.Adds, pd.Dels)
-		}
-		if pd.Old != string(big) {
-			t.Errorf("an over-cap pair lost its old text")
-		}
-	} else if pd.Adds != 0 || pd.Dels != 0 {
-		t.Errorf("equal giant texts counted +%d -%d", pd.Adds, pd.Dels)
+	if !pd.TooLarge {
+		t.Fatal("an over-cap pair was not marked TooLarge")
+	}
+	if pd.Adds != 0 || pd.Dels != 0 {
+		t.Errorf("an over-cap pair kept counters: +%d -%d", pd.Adds, pd.Dels)
+	}
+	if pd.Old != string(big) || pd.New != string(big) {
+		t.Errorf("an over-cap pair lost its texts")
 	}
 }

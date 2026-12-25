@@ -216,11 +216,3 @@ func clipboardWord(display string) string {
 	}
 	return config.OSC52Write
 }
-
-// stepDecimals answers the printf precision a step implies.
-func stepDecimals(step float64) int {
-	if s := strconv.FormatFloat(step, 'f', -1, 64); strings.Contains(s, ".") {
-		return len(s) - strings.IndexByte(s, '.') - 1
-	}
-	return 0
-}

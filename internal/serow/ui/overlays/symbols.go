@@ -57,7 +57,7 @@ func Symbols(ch Chrome, h SymbolHost, anchor ui.Rect) {
 			h.Invalidate()
 		}
 		chrome.FloatShell(tk, sz, "Go to symbols").Style(s.Width(chrome.FloatPanelW), s.Margin(0, 0, 0, 0), s.Gap(sz.Small)).Children(func() {
-			_, in := chrome.FloatSearch(tk, sz, h.Query, h.Placeholder())
+			in := chrome.FloatSearch(tk, sz, h.Query, h.Placeholder())
 			in.OnChange(func() {
 				h.Sel.Set(0)
 				h.Revealed.Set(-1)
@@ -82,15 +82,8 @@ func Symbols(ch Chrome, h SymbolHost, anchor ui.Rect) {
 						_ = h.Ver.Get()
 						query := h.Query.Get()
 						rows := h.Rows()
-						sel := h.Sel.Get()
-						if sel >= len(rows) {
-							sel = len(rows) - 1
-						}
-						if sel < 0 {
-							sel = 0
-						}
 						if len(rows) > 0 {
-							symbolsRows(tk, sz, h, rows, sel)
+							symbolsRows(tk, sz, h, rows)
 						}
 						symbolsNotes(tk, sz, h, rows, query)
 					})
@@ -136,47 +129,52 @@ func symbolsKeys(h SymbolHost) func(ui.KeyEvent) bool {
 }
 
 // symbolsRows paints the capped symbol list with its pick marker.
-func symbolsRows(tk tokens.Theme, sz tokens.Metrics, h SymbolHost, rows []SymbolRow, sel int) {
+func symbolsRows(tk tokens.Theme, sz tokens.Metrics, h SymbolHost, rows []SymbolRow) {
 	chrome.CapsTitle(tk, sz, h.Title())
-	ui.ScrollView().Style(s.Grow(1), s.MaxHeight(float32(CommandCenterRows)*sz.FloatRowH), s.MinHeight(0)).TrackScroll(h.Scroll).
-		Label("Symbol list").Children(func() {
-		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			for i, e := range rows {
-				picked := i == sel
-				row := ui.ButtonBase().Key(fmt.Sprintf("symbol %d %s %d", i, e.Name, e.Line)).
-					Style(s.Width(s.Fill), s.NoShrink(true), s.Height(sz.FloatRowH), s.Radius(sz.SheetRadius), chrome.RowFace(tk, picked)).Label(i18n.T("Symbol ") + e.Name)
-				chrome.RowMark(row, picked, tk, sz)
-				if picked && h.Revealed.Peek() != i {
-					row.ScrollIntoView(ui.ScrollIntoViewOptions{})
-					h.Revealed.OwnedWrite().Set(i)
-				}
-				if e.Detail != "" {
-					row.Tooltip(e.Detail)
-				}
-				row.Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Padding(0, sz.Gap, 0, sz.Gap), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
-						chrome.IconEl("document-code", sz.Icon, tk.Muted)
-						// The tree's nesting reads as an indent
-						// slot; the name keeps ink, the kind is
-						// faint meta.
-						if e.Depth > 0 {
-							ui.Box().Style(s.Width(float32(min(e.Depth, 4))*sz.Gap), s.NoShrink(true))
-						}
-						ui.Text(e.Name).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink), s.Shrink(1), s.MaxLines(1), s.MinWidth(0))
-						ui.Spacer().Style(s.Grow(1))
-						if h.ShowMeta() && e.Meta != "" {
-							ui.Text(e.Meta).Style(s.FontSize(sz.CapsSize), s.TextColor(tk.Muted), s.Shrink(1), s.MaxLines(1), s.MinWidth(0))
-						}
-						if e.Kind != "" {
-							i18n.Text(e.Kind).Style(s.FontSize(sz.CapsSize), s.TextColor(tk.Faint), s.NoShrink(true), s.MaxLines(1))
-						}
-					})
-				})
-				row.OnClick(func() {
-					h.Pick(e)
-				})
+	items := indexedRows(rows)
+	lst := ui.List(items, func(it indexed[SymbolRow]) string {
+		return fmt.Sprintf("symbol %d %s %d", it.i, it.v.Name, it.v.Line)
+	}, func(it indexed[SymbolRow], _ ui.ListRow) {
+		symbolRow(tk, sz, h, it, len(items))
+	}).RowHeight(sz.FloatRowH).Label("Symbol list").
+		Style(s.Grow(1), s.MaxHeight(float32(CommandCenterRows)*sz.FloatRowH), s.MinHeight(0))
+	lst.TrackScroll(h.Scroll)
+	revealPick(lst, h.Sel, h.Revealed, h.Scroll, len(items))
+}
+
+// symbolRow paints one symbol row.
+func symbolRow(tk tokens.Theme, sz tokens.Metrics, h SymbolHost, it indexed[SymbolRow], n int) {
+	e := it.v
+	picked := func() bool { return pickIndex(h.Sel.Peek(), n) == it.i }
+	pickedLive := func() bool { return pickIndex(h.Sel.Get(), n) == it.i }
+	row := ui.ButtonBase().Key(fmt.Sprintf("symbol %d %s %d", it.i, e.Name, e.Line)).
+		Style(s.Width(s.Fill), s.NoShrink(true), s.Height(sz.FloatRowH), s.Radius(sz.SheetRadius)).Label(i18n.T("Symbol ") + e.Name)
+	row.Style(s.Dynamic(func() s.Attr { return chrome.RowFace(tk, pickedLive()) }))
+	chrome.RowMarkBound(row, picked, tk, sz)
+	if e.Detail != "" {
+		row.Tooltip(e.Detail)
+	}
+	row.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, sz.Gap, 0, sz.Gap), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
+			chrome.IconEl("document-code", sz.Icon, tk.Muted)
+			// The tree's nesting reads as an indent
+			// slot; the name keeps ink, the kind is
+			// faint meta.
+			if e.Depth > 0 {
+				ui.Box().Style(s.Width(float32(min(e.Depth, 4))*sz.Gap), s.NoShrink(true))
+			}
+			ui.Text(e.Name).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink), s.Shrink(1), s.MaxLines(1), s.MinWidth(0))
+			ui.Spacer().Style(s.Grow(1))
+			if h.ShowMeta() && e.Meta != "" {
+				ui.Text(e.Meta).Style(s.FontSize(sz.CapsSize), s.TextColor(tk.Muted), s.Shrink(1), s.MaxLines(1), s.MinWidth(0))
+			}
+			if e.Kind != "" {
+				i18n.Text(e.Kind).Style(s.FontSize(sz.CapsSize), s.TextColor(tk.Faint), s.NoShrink(true), s.MaxLines(1))
 			}
 		})
+	})
+	row.OnClick(func() {
+		h.Pick(e)
 	})
 }
 

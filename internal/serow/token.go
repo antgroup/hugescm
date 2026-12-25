@@ -54,7 +54,6 @@ func tokens(dark bool) theme {
 		tk.MergeIncomingHot = tk.CodeBg.Mix(tk.Accent, 0.30)
 		tk.TabBand = tk.Sunken
 		tk.Dark = dark
-		putDiffOverview(&tk)
 		return tk
 	}
 	tk := theme{
@@ -93,25 +92,7 @@ func tokens(dark bool) theme {
 	tk.MergeIncomingHot = tk.CodeBg.Mix(tk.Accent, 0.30)
 	tk.TabBand = tk.Sunken
 	tk.Dark = dark
-	putDiffOverview(&tk)
 	return tk
-}
-
-// putDiffOverview derives the diff overview's lane from the theme's
-// status voices: a sunken plate, the two change lanes at the diff's
-// washes, and a muted slider that firms up under the pointer.
-func putDiffOverview(tk *theme) {
-	// Dark needs the deeper well to read as a lane beside the code plane;
-	// light's shelf is already a step off the white face.
-	tk.DiffOverviewBg = tk.Sunken
-	if tk.Dark {
-		tk.DiffOverviewBg = tk.Sunken2
-	}
-	tk.DiffOverviewRemoved = tk.Deletion.Alpha(0.45)
-	tk.DiffOverviewInserted = tk.Success.Alpha(0.45)
-	tk.DiffOverviewSlider = tk.Muted.Alpha(0.30)
-	tk.DiffOverviewSliderHover = tk.Muted.Alpha(0.45)
-	tk.DiffOverviewSliderActive = tk.Muted.Alpha(0.60)
 }
 
 // diagnosticsFamilySlots returns the diagnostics map's five family hues.

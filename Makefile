@@ -90,7 +90,7 @@ test-race:
 arch:
 	go test ./internal/serow -run 'TestModule' -count=1
 
-# Classify the suite's skips (docs/desktop/quality.md §2): a green run
+# Classify the suite's skips (docs/desktop/quality.md §1.1): a green run
 # still has to say what it did not run. The artifact keeps the raw
 # test2json output for tools/skipaudit. -max-gap pins the known-issue
 # skips; both footer contracts are back, so any new one fails.

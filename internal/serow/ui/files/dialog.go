@@ -36,7 +36,7 @@ func FileOpDialog(ch Chrome, h FileOpHost) {
 			chrome.CapsTitle(tk, sz, h.Title)
 			i18n.Text(h.Hint).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Muted),
 				s.NoShrink(true), s.MaxLines(2))
-			_, in := chrome.FloatSearch(tk, sz, h.Text, h.Placeholder)
+			in := chrome.FloatSearch(tk, sz, h.Text, h.Placeholder)
 			in.OnChange(func() {
 				// A typed correction retires the previous refusal.
 				if h.Err != "" {

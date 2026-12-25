@@ -9,11 +9,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"math"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/serow/git"
 	"github.com/antgroup/hugescm/modules/imgview"
@@ -114,42 +111,6 @@ func TestAttachMediaDoc(t *testing.T) {
 	}
 	if committed.Media != MediaText || !committed.Truncated {
 		t.Errorf("committed over-cap doc = media %d trunc %v", committed.Media, committed.Truncated)
-	}
-}
-
-// TestFitImageRect pins the image face's one geometry rule: scale down
-// to fit, never up past 1:1, centered with the same pad on every side.
-func TestFitImageRect(t *testing.T) {
-	area := ui.Rect{X: 100, Y: 50, W: 800, H: 600}
-	// A big image scales down inside the padded box, aspect kept.
-	dst, ok := FitImageRect(area, 1600, 1200, 16)
-	if !ok {
-		t.Fatal("big image did not fit")
-	}
-	if dst.W > 800-32 || dst.H > 600-32 {
-		t.Errorf("big image = %+v, over the padded area", dst)
-	}
-	if math.Abs(float64(dst.W/dst.H)-1600.0/1200.0) > 0.01 {
-		t.Errorf("big image aspect = %v, want 4:3", dst.W/dst.H)
-	}
-	if math.Abs(float64(dst.X+dst.W/2-(area.X+area.W/2))) > 0.01 ||
-		math.Abs(float64(dst.Y+dst.H/2-(area.Y+area.H/2))) > 0.01 {
-		t.Errorf("big image center = %v,%v, want the area's", dst.X+dst.W/2, dst.Y+dst.H/2)
-	}
-	// A small image keeps its pixels (no upscale), centered.
-	dst, ok = FitImageRect(area, 100, 50, 16)
-	if !ok || dst.W != 100 || dst.H != 50 {
-		t.Errorf("small image = %+v ok=%v, want its own 100×50", dst, ok)
-	}
-	if dst.X != area.X+(area.W-100)/2 || dst.Y != area.Y+(area.H-50)/2 {
-		t.Errorf("small image center = %v,%v", dst.X, dst.Y)
-	}
-	// Degenerate inputs answer false, never a negative rect.
-	if _, ok := FitImageRect(area, 0, 10, 16); ok {
-		t.Error("zero-width image fit")
-	}
-	if _, ok := FitImageRect(ui.Rect{W: 20, H: 20}, 10, 10, 16); ok {
-		t.Error("area smaller than the pad fit")
 	}
 }
 

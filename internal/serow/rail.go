@@ -125,7 +125,7 @@ func (a *App) listTailNote(tk theme, sz metrics) {
 			if n == 0 {
 				n = len(t.commitsSnapshot())
 			}
-			if n > 0 || loadedHistory() {
+			if n > 0 || loadedHistory(t) {
 				note(i18n.Sprintf("%d commits", n))
 			}
 		})
@@ -231,9 +231,9 @@ func (a *App) diagnosticsNewWindowButton(tk theme, sz metrics) {
 	btn.OnClick(func() { a.openDiagnosticsWindow() })
 }
 
-// loadedHistory reports whether the history walk already answered.
-func loadedHistory() bool {
-	loaded, _ := app.tab().historyStates()
+// loadedHistory reports whether the tab's history walk already answered.
+func loadedHistory(t *workspaceTab) bool {
+	loaded, _ := t.historyStates()
 	return loaded
 }
 

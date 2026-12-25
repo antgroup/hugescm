@@ -137,10 +137,6 @@ func commitFileRow(f git.CommitFile, picked bool, openFile func(path string), ch
 
 // commitInsetSheet is the card's inner paper.
 func commitInsetSheet(tk tokens.Theme, sz tokens.Metrics, body func()) {
-	el := ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Radius(sz.SheetRadius), s.Padding(sz.ReadingInset), s.Gap(sz.XS/2))
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		rr := sz.SheetRadius
-		p.FillRadii(r, [4]float32{rr, rr, rr, rr}, tk.CodeBg)
-	})
-	el.Children(body)
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Background(tk.CodeBg), s.Radius(sz.SheetRadius),
+		s.Padding(sz.ReadingInset), s.Gap(sz.XS/2)).Children(body)
 }

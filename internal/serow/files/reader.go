@@ -200,25 +200,3 @@ func MarkdownQualifier(path string) bool {
 	}
 	return false
 }
-
-// FitImageRect places an iw×ih image inside area: scale down to fit
-// (never up past 1:1 — a small icon keeps its pixels), centered, with
-// pad breathing on every side. ok=false when the area is too small.
-func FitImageRect(area ui.Rect, iw, ih int, pad float32) (ui.Rect, bool) {
-	if iw <= 0 || ih <= 0 {
-		return ui.Rect{}, false
-	}
-	availW := area.W - 2*pad
-	availH := area.H - 2*pad
-	if availW <= 0 || availH <= 0 {
-		return ui.Rect{}, false
-	}
-	scale := min(availW/float32(iw), availH/float32(ih), 1)
-	w, h := float32(iw)*scale, float32(ih)*scale
-	return ui.Rect{
-		X: area.X + (area.W-w)/2,
-		Y: area.Y + (area.H-h)/2,
-		W: w,
-		H: h,
-	}, true
-}

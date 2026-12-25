@@ -52,7 +52,7 @@ func CommandCenter(ch Chrome, h CommandCenterHost, anchor ui.Rect) {
 			Children(func() {
 				// The query input stays mounted: typing and the pick move
 				// signals, and only the list below remakes itself.
-				_, in := chrome.FloatSearch(tk, sz, h.Query, "Search files")
+				in := chrome.FloatSearch(tk, sz, h.Query, "Search files")
 				in.OnChange(func() {
 					h.Sel.Set(0)
 					if h.Revealed != nil {

@@ -15,20 +15,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
-// shellPanes holds the pane slots; a nil slot falls back to a placeholder.
-type shellPanes struct {
-	list    func(w float32) // w is the column's pane width
-	surface func()          // the diff surface, shared by History, Stashes and Graph
-}
-
-// shellSlots holds the installed panes.
-var shellSlots shellPanes
-
-func init() {
-	// Install the surface slot; mainPane owns it after setup.
-	shellSlots.surface = func() { app.mainPane() }
-}
-
 // railView is one rail slot: the swing view and its icon.
 type railView struct {
 	kind viewKind
@@ -286,14 +272,10 @@ func (a *App) viewFrame() {
 	winW := c.Size().Peek().Width
 	a.clampMidHeight(winH, sz)
 
-	list := shellSlots.list
-	if list == nil {
-		list = a.listColumn
-	}
-	surface := shellSlots.surface
-	if surface == nil {
-		surface = a.diffPlaceholder
-	}
+	// Each window binds its own panes; a package-global slot here drew
+	// the primary window's main area inside every secondary window.
+	list := a.listColumn
+	surface := a.mainPane
 	listW := &a.listW
 	if tab != nil {
 		listW = &tab.sidebarW

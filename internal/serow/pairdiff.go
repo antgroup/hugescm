@@ -106,5 +106,5 @@ func (a *App) diffViewer(t *workspaceTab, pd *diff.Pair, key string, tk theme, s
 			// the button runs its verb off the frame
 			go a.stageLinesPicked(t, path, r)
 		},
-	}, tk, sz)
+	}, sz)
 }

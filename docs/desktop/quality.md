@@ -25,8 +25,8 @@ make arch        # 模块与依赖门禁
 make skip-audit  # 跳过分类（绿了也要说清没跑什么）
 ```
 
-Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像素探针失败
-而不是跳过。
+Linux 上运行渲染与终端相关测试需要 pango、cairo、Noto CJK 与 emoji 字体；
+缺少时对应测试会失败而不是跳过。
 
 ## 1.1 跳过分类
 
@@ -35,10 +35,10 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
 
 | 类 | 含义 | 例 |
 |---|---|---|
-| `env` | 本机缺工具、平台能力或夹具，条件探测后跳过 | git、gopls、bash、`/dev/shm`、blob.png |
-| `tier` | 分档或按需开启，不是本轮的覆盖目标 | `-short`、png capture、`SEROW_GOLDEN` |
+| `env` | 本机缺工具、平台能力或夹具，条件探测后跳过 | git、gopls、ripgrep、POSIX sh、平台探测 |
+| `tier` | 分档或按需开启，不是本轮的覆盖目标 | `-short`（vt Short 测试）、按需基准 |
 | `conditional` | 前提未成立，测试主动让路；日志必须带着前提的实际值 | 终端几何、滚动历史、pty 未就绪 |
-| `gap` | 已知缺陷下停用的合同，必须挂账并数到零 | patchview footer 两条 |
+| `gap` | 已知缺陷下停用的合同，必须挂账并数到零 | 当前基线为 0 |
 | `unclassified` | 未归类 | 新增即失败 |
 
 门禁：`unclassified` 一律失败（新跳过必须归类）；`gap` 超过基线
@@ -49,22 +49,20 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
 
 ## 2. 界面证据
 
-- `ui.Tester` 走真实布局、输入与绘制。
-- `SEROW_SHOTS=1` 把帧写到 `bin/serow/`；只跑相关测试，截图前让动画落定。
-- Golden：设置面、图形泳道、卡片壳与终端画布按 `testdata/golden/<GOOS>/`
-  比对；静帧来自 `ui.Tester`，动画帧来自 `ui.Recorder`（经 `plugins/render`）。
-  字体随宿主不同，默认运行跳过；`SEROW_GOLDEN=1 go test ./internal/serow -run 'Golden'`
-  比对，差异落 `.got.png`；`SEROW_GOLDEN=1 MYGO_UPDATE_GOLDEN=1 go test ...` 重写基线。
-  换行/字体环境变化后先重写再比对。
-- 双主题对比度有自动断言。
-- 可访问名称：主工作面、设置五区、浮层与对话框有门禁
-  （`a11y_audit_test.go`、`a11y_overlays_test.go`），交互控件无名即失败。
-- 朗读顺序：同层可交互控件在可访问树中的顺序必须与几何顺序一致
-  （`a11y_order_test.go`）；列表行与吸顶分组头归列表读，不在该规则内。
-- 公告：加载失败横幅与折叠侧栏的状态卡错误是 `RoleAlert`，出现即读、同一
-  文本只读一次（`a11y_announce_test.go`）；toast 由 mygo 播报并有自身断言。
-- `SEROW_PERF=1` 打开大仓基准；改热路径时对比前后。
-- LSP 测试需要 `gopls`，缺失时跳过。
+- 当前测试树由包级单元 / 契约测试与组件级 `ui.Tester` 测试组成（设置控件、
+  编辑器 tab 条、搜索与符号浮层、诊断气泡、多窗口组件等）；`ui.Tester`
+  走真实布局、输入与绘制。
+- 全窗口渲染、像素快照、golden 对比与 `SEROW_SHOTS` 截图工具目前不在测试
+  树内（2026-12-23 测试重建后未恢复）；`internal/serow/testdata/golden/linux/`
+  的 PNG 是遗留基准，当前没有测试引用。界面改动需用组件测试、真机截图或
+  PNG 证据人工自查，并在发布单留档。
+- 可访问性：控件代码保留可访问名称与角色标注；自动审计门禁（名称、朗读
+  顺序、公告）目前不在测试树内，真机读屏人工复核未做。
+- 终端主题调色板的对比度由 `internal/palette/catalog_test.go` 覆盖；界面
+  主题 token 没有独立的自动对比度断言。
+- `SEROW_PERF=1` 打开 `internal/serow/git/perf_test.go` 的大仓基准；改热路径
+  时对比前后（默认跳过）。
+- git 后端测试需要 `git`；LSP 测试需要 `gopls`；缺失时按 `env` 跳过。
 
 ## 3. 实机
 
@@ -87,8 +85,8 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
   回收站回退；多选键鼠操作。
 - [ ] Changes 勾选暂存、行级暂存、Discard、commit / amend / undo；空态、冲突态
   与批量操作。
-- [ ] Diff 统一 / 分屏布局、三态比较、overview 与 hunk 导航、`Diff options`
-  的忽略空白与展开 / 折叠未变行。
+- [ ] Diff 统一 / 分屏布局、三态比较、滚动条变更概览与 hunk 导航、
+  `Diff options` 的忽略空白与展开 / 折叠未变行。
 - [ ] History / Graph 分页与搜索、Graph 泳道与 ref 标签、Stashes 全操作。
 - [ ] 引用对比：提交行与分支 / tag 行菜单进入 `Compare with…` / Working Tree /
   merge base，列表状态与计数正确，点文件看只读 diff 与上一 / 下一文件。
@@ -206,6 +204,8 @@ Linux 上测试需要 pango、cairo、Noto CJK 与 emoji 字体；缺少时像�
 - 实机清单已制度化（§3），逐项证据仍靠人工记录并在发布单留档。
 - 冷启动 < 1.5 s 与大仓指标未验证。
 - 跳过已按 `env` / `tier` / `conditional` / `gap` 分类并进门禁（§1.1）；
-  `gap` 基线为 0，patchview footer 的两条合同已修复并重新启用。
-- 读屏朗读顺序与公告有自动门禁（§2）；真机读屏人工复核未做。
+  `gap` 基线为 0。
+- 当前分支没有全窗口像素 / golden / 可访问性自动门禁；遗留的
+  `testdata/golden/linux/` 图像未被测试引用（见 §2）。
+- 真机读屏人工复核未做。
 - Windows 终端未作为发布目标验证。

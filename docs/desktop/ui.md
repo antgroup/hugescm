@@ -192,8 +192,10 @@ Codicons 的双窗 `copy` glyph（CC BY 4.0，见 `chrome/icons/LICENSE-codicons
 - 每个交互控件有 accessible name 与 role；图标钮必须有名字。
 - 键盘可完成提交、修正、查看、stash、终端五条主流程。
 - 焦点环 2 px accent，可见且不被裁剪；Esc 关闭浮层。
-- 正文对比度 ≥ 4.5:1，大字与图形 ≥ 3:1，主题 token 有自动断言。
-- 空态、错误与禁用态都要被读屏听见。
+- 正文对比度 ≥ 4.5:1，大字与图形 ≥ 3:1；终端调色板对比度有自动断言
+  （`internal/palette/catalog_test.go`），界面主题 token 目前靠人工核对。
+- 空态、错误与禁用态都要被读屏听见；当前测试树没有自动无障碍门禁，
+  真机读屏人工复核未做。
 
 ## 10. 反模式
 

@@ -5,6 +5,8 @@ package serow
 // keeps the setters, the drafts and the confirm dialogs in the app.
 
 import (
+	"log"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -17,16 +19,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The settings window's geometry, named for the app and the probes.
-const (
-	settingsWinW       = settingsui.WinW
-	settingsWinH       = settingsui.WinH
-	settingsNavW       = settingsui.NavW
-	settingsNavRowH    = settingsui.NavRowH
-	settingsControlW   = settingsui.ControlW
-	settingsContentW   = settingsui.ContentW
-	settingsSelectRows = settingsui.SelectRows
-)
+// settingsWinW is the settings window's width, named for the window
+// options.
+const settingsWinW = settingsui.WinW
 
 // settingsChrome builds the injected rendering for one settings frame.
 func (a *App) settingsChrome(tk theme, sz metrics) settingsui.Chrome {
@@ -133,7 +128,7 @@ func (a *App) settingsHost() *settingsui.Host {
 		SetRememberSessions: a.setSettingRememberSessions,
 		SetDefaultProfile:   a.setSettingDefaultProfile,
 		RestartShell:        func() { a.confirmRestart.Set(true) },
-		OpenLogs:            func() { _ = mygo.Shell.OpenPath(logsPath()) },
+		OpenLogs:            openLogsFolder,
 		Pane:                a.settingsPane,
 		Scroll:              a.settingsScroll,
 		ProfilesScroll:      a.profilesScroll,
@@ -144,20 +139,14 @@ func (a *App) settingsHost() *settingsui.Host {
 			}
 			a.invalidateSettings()
 		},
-		UISizeText:     &a.stepUISizeText,
-		CodeSizeText:   &a.stepCodeSizeText,
-		PtText:         &a.stepPtText,
-		LhText:         &a.stepLhText,
-		ZoomText:       &a.stepZoomText,
-		WindowColsText: &a.stepWindowColsText,
-		WindowRowsText: &a.stepWindowRowsText,
-		FontOptions:    uiFontOptions,
-		ShellOptions:   shellOptions,
-		PreviewTheme:   func(name string) palette.Theme { return a.settingsPreviewTheme(name) },
-		BuildInfo:      buildInfo,
-		LogsDir:        logsPath,
-		KeyLabel:       a.keyLabel,
-		OpenKeyEditor:  a.openKeyEditor,
+		UISizeText:    &a.stepUISizeText,
+		FontOptions:   uiFontOptions,
+		ShellOptions:  shellOptions,
+		PreviewTheme:  func(name string) palette.Theme { return a.settingsPreviewTheme(name) },
+		BuildInfo:     buildInfo,
+		LogsDir:       logsPath,
+		KeyLabel:      a.keyLabel,
+		OpenKeyEditor: a.openKeyEditor,
 		Profile: settingsui.ProfileEditor{
 			Open:     a.profileEditOpen,
 			Idx:      a.profileEditIdx,
@@ -252,4 +241,20 @@ func logsPath() string {
 		return ""
 	}
 	return dir
+}
+
+// openLogsFolder creates the log folder when this install has not
+// written a crash log yet, then opens it in the system file manager.
+func openLogsFolder() {
+	dir := logsPath()
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("open logs folder: %v", err)
+		return
+	}
+	if err := mygo.Shell.OpenPath(dir); err != nil {
+		log.Printf("open logs folder: %v", err)
+	}
 }

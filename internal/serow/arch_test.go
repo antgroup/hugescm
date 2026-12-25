@@ -480,3 +480,33 @@ func lineCount(t *testing.T, file string) int {
 	}
 	return n
 }
+
+// TestModuleNoPrimaryWindowRefs forbids production files outside main.go
+// from reaching through the package-global primary app. A handler in a
+// secondary in-process window must use its own receiver or tab; reading
+// the primary window made its surface, toasts and footer follow the wrong
+// window.
+func TestModuleNoPrimaryWindowRefs(t *testing.T) {
+	for _, file := range goFiles(t, ".") {
+		if strings.HasSuffix(file, "_test.go") || filepath.Base(file) == "main.go" {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", file, err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if ok && id.Name == "app" && id.Obj == nil {
+				t.Errorf("%s: uses package-global app.%s; use this window's receiver or tab",
+					fset.Position(sel.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+}

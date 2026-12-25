@@ -59,7 +59,7 @@ func RemoteDialog(ch Chrome, h RemoteDialogHost) {
 						chrome.IconEl("git-branch", sz.Icon, tk.Muted)
 						ui.Text(row.Name).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink),
 							s.NoShrink(true), s.MaxLines(1))
-						_, urlIn := chrome.FloatFocusField(tk, sz, h.EditURL, "Remote URL…", true)
+						urlIn := chrome.FloatFocusField(tk, sz, h.EditURL, "Remote URL…", true)
 						urlIn.OnChange(func() {
 							if h.Err != "" {
 								h.ClearError()
@@ -127,14 +127,14 @@ func RemoteDialog(ch Chrome, h RemoteDialogHost) {
 			}
 			ui.Box().Style(s.Height(sz.XS), s.NoShrink(true))
 			chrome.CapsTitle(tk, sz, "Add remote")
-			_, nameIn := chrome.FloatSearch(tk, sz, h.Name, "Remote name…")
+			nameIn := chrome.FloatSearch(tk, sz, h.Name, "Remote name…")
 			nameIn.OnChange(func() {
 				if h.Err != "" {
 					h.ClearError()
 					h.Invalidate()
 				}
 			})
-			_, urlIn := chrome.FloatField(tk, sz, h.URL, "Remote URL…", false)
+			urlIn := chrome.FloatField(tk, sz, h.URL, "Remote URL…", false)
 			urlIn.OnChange(func() {
 				if h.Err != "" {
 					h.ClearError()

@@ -183,7 +183,8 @@
   Staged / All、分组 review、提交 / 比较 diff 不提供（staged 先 Unstage）。
   打开的干净 code tab 与 Files 阅读器 buffer 随写回刷新基线；脏 buffer 拒绝
   并提示先保存或关闭。
-- 查找 / 跳行条打开时右侧概览让位（保留列宽，diff 不重排），关闭后恢复。
+- 变更概览由 DiffView 自带垂直滚动条的变更标记承担（新增 / 删除 / 修改
+  分色）；点击或拖动轨道导航，查找 / 跳行条与之共用同一 diff 表面。
 - 大文件走虚拟列表；超限与二进制显示横幅。
 
 ## 7. History、Graph 与 Stashes
@@ -476,10 +477,11 @@
 - 冲突不会被静默提交：未解决时 commit 与批量暂存被禁用。
 - 文案有英文与简体中文，`language = auto / en / zh-CN`；未收录文案回退英文，
   后端明细按后端语言显示。
-- a11y 覆盖主要流程与可访问名称；朗读顺序与公告有自动门禁，真机读屏
-  人工复核未做。
+- 可访问性：控件提供可访问名称与角色标注；自动审计门禁（名称、朗读
+  顺序、公告）与真机读屏人工复核未做。
 - status 在 git 与 zeta 两个后端都支持 watcher 增量刷新（`StatusPaths`）；
   其他 loader 没有统一进度 / 取消。大仓基准与冷启动目标未验证。
-- 全图 golden 只对设置面告警；实机清单见 quality.md §3。
+- 界面自动化测试目前是组件级 `ui.Tester` 测试；全窗口像素、golden 与
+  可访问性自动门禁未恢复（见 quality.md §2），实机清单见 quality.md §3。
 - 发布只做 tarball：Linux 附 `.desktop` 与图标，macOS 为未签名 `Serow.app`
   （含 `.icns` 图标）；签名、公证与更新器未做。Windows 未纳入发布验证。

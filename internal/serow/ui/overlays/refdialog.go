@@ -58,7 +58,7 @@ func RefDialog(ch Chrome, h RefDialogHost) {
 				h.Submit()
 				return true
 			}
-			_, in := chrome.FloatSearch(tk, sz, h.Text, h.Placeholder)
+			in := chrome.FloatSearch(tk, sz, h.Text, h.Placeholder)
 			in.OnChange(clearErr)
 			in.OnKey(onEnter)
 			if h.ShowSwitch && h.SwitchNew != nil {
@@ -67,7 +67,7 @@ func RefDialog(ch Chrome, h RefDialogHost) {
 			if h.ShowAnnotated && h.Annotated != nil && h.Message != nil {
 				refDialogCheckbox(tk, sz, "ref-dialog-annotated", h.Annotated, "Annotated tag")
 				ui.Show(h.Annotated.Get, func() {
-					_, msg := chrome.FloatField(tk, sz, h.Message, "Tag message…", false)
+					msg := chrome.FloatField(tk, sz, h.Message, "Tag message…", false)
 					msg.OnChange(clearErr)
 					msg.OnKey(onEnter)
 				})

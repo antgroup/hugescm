@@ -45,26 +45,24 @@ type settingsState struct {
 	keyEditText *ui.Signal[string]
 	keyEditErr  string
 
-	uiFont, codeFont                       string // the UI and code font families
-	uiSize                                 UIPt   // the HIG-ladder interface size
-	codeSize                               CodePt // the free code size
-	zoomPct                                int    // the window content zoom in percent
-	language                               string // the interface language word: auto/en/zh-CN
-	processReadout                         bool   // the status bar's CPU · memory readout
-	minimap                                bool   // the code minimap beside the editor
-	followSystem                           bool   // the window follows the system appearance
-	fixedDark                              bool   // the pinned appearance while followSystem is off
-	glassOn                                bool   // the window material behind translucent surfaces
-	termClipboardPolicy                    string // OSC 52 clipboard policy: off/read/write/rw
-	termProgramResume                      bool   // OSC 7577 Program Resume Protocol
-	termCodepointMap                       []CodepointMapEntry
-	windowCols, windowRows                 int
-	codeMapOpen                            *ui.Signal[bool]
-	codeMapRows                            []codeMapRow
-	codeMapErr                             string
-	stepPtText, stepLhText, stepZoomText   settingsui.Stepper
-	stepUISizeText, stepCodeSizeText       settingsui.Stepper
-	stepWindowColsText, stepWindowRowsText settingsui.Stepper
+	uiFont, codeFont       string // the UI and code font families
+	uiSize                 UIPt   // the HIG-ladder interface size
+	codeSize               CodePt // the free code size
+	zoomPct                int    // the window content zoom in percent
+	language               string // the interface language word: auto/en/zh-CN
+	processReadout         bool   // the status bar's CPU · memory readout
+	minimap                bool   // the code minimap beside the editor
+	followSystem           bool   // the window follows the system appearance
+	fixedDark              bool   // the pinned appearance while followSystem is off
+	glassOn                bool   // the window material behind translucent surfaces
+	termClipboardPolicy    string // OSC 52 clipboard policy: off/read/write/rw
+	termProgramResume      bool   // OSC 7577 Program Resume Protocol
+	termCodepointMap       []CodepointMapEntry
+	windowCols, windowRows int
+	codeMapOpen            *ui.Signal[bool]
+	codeMapRows            []codeMapRow
+	codeMapErr             string
+	stepUISizeText         settingsui.Stepper
 
 	mdOptions            *markdown.Options
 	mdDark               bool

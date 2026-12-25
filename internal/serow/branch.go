@@ -237,7 +237,7 @@ func (t *workspaceTab) checkoutBranch(name string) {
 	if berr != nil {
 		branch = name
 	}
-	app.toastDesc("success", i18n.Sprintf("Switched to %s", name), branch)
+	t.app.toastDesc("success", i18n.Sprintf("Switched to %s", name), branch)
 }
 
 // createBranch cuts the branch at HEAD, switches and refreshes.
@@ -257,7 +257,7 @@ func (t *workspaceTab) createBranch(name string) {
 	}
 	t.refreshAll()
 	t.refreshBranch()
-	app.toast("success", i18n.Sprintf("Switched to new branch %s", name))
+	t.app.toast("success", i18n.Sprintf("Switched to new branch %s", name))
 }
 
 // stashAndSwitch stashes the working set, then switches.

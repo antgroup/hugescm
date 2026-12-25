@@ -7,6 +7,7 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/antgroup/hugescm/internal/config"
 	"github.com/antgroup/hugescm/internal/serow/chrome"
@@ -46,14 +47,8 @@ func appearancePane(ch Chrome, h *Host) {
 		// The global zoom: mygo scales text, icons and geometry as one.
 		// A stepper (not a tier word) because the ask is a continuous
 		// "make it bigger", and the 5% step keeps the pixel grid calm.
-		zoom := float64(h.ZoomPct)
-		stepperRow(ch, stepperRowOpts{
-			Label: "Zoom (%)", Tag: "UI zoom",
-			Value: &zoom,
-			Lo:    float64(config.MinZoomPct), Hi: float64(config.MaxZoomPct), Step: 5,
-			Apply: func(v float64) { h.SetZoom(int(v)) },
-			Ed:    h.ZoomText,
-		})
+		numberRow(ch, "Zoom (%)", "UI zoom", float64(h.ZoomPct),
+			float64(config.MinZoomPct), float64(config.MaxZoomPct), 5, func(v float64) { h.SetZoom(int(v)) })
 		// The process readout is chrome, not a document fact: keep it
 		// switchable so a quiet status bar is one click away.
 		processReadout := h.ProcessReadout
@@ -73,7 +68,8 @@ func appearancePane(ch Chrome, h *Host) {
 				})
 			})
 		})
-		codeSizeRow(ch, h)
+		numberRow(ch, "Code size", "Code size value", float64(h.CodeSize),
+			float64(config.MinCodePt), float64(config.MaxCodePt), 1, func(v float64) { h.SetCodeSize(int(v)) })
 		minimap := h.Minimap
 		switchRow(ch, "Minimap", ui.NewSignal(minimap), "Minimap", h.SetMinimap)
 	})
@@ -113,25 +109,13 @@ func terminalPane(ch Chrome, h *Host) {
 				})
 			})
 		})
-		fontPt := float64(h.TermFontPt)
-		stepperRow(ch, stepperRowOpts{
-			Label: "Size (pt)", Tag: "Terminal font size",
-			Value: &fontPt,
-			Lo:    float64(config.MinFontPt), Hi: float64(config.MaxFontPt), Step: 1,
-			Apply: func(v float64) { h.SetFontPt(int(v)) },
-			Ed:    h.PtText,
-		})
+		numberRow(ch, "Size (pt)", "Terminal font size", float64(h.TermFontPt),
+			float64(config.MinFontPt), float64(config.MaxFontPt), 1, func(v float64) { h.SetFontPt(int(v)) })
 		lineH := h.TermLineHeight
 		if lineH == 0 {
 			lineH = 1
 		}
-		stepperRow(ch, stepperRowOpts{
-			Label: "Line height", Tag: "Terminal line height",
-			Value: &lineH,
-			Lo:    1.0, Hi: 2.0, Step: 0.05,
-			Apply: h.SetLineHeight,
-			Ed:    h.LhText,
-		})
+		numberRow(ch, "Line height", "Terminal line height", lineH, 1.0, 2.0, 0.05, h.SetLineHeight)
 		lig := h.TermLigatures
 		switchRow(ch, "Ligatures", ui.NewSignal(lig), "Terminal ligatures", h.SetLigatures)
 		boldSel := boldColorDisplay(h.TermBoldColor.Peek())
@@ -365,22 +349,10 @@ func startupPane(ch Chrome, h *Host) {
 		}
 	})
 	card(ch, "Window", func() {
-		cols := float64(h.WindowCols)
-		stepperRow(ch, stepperRowOpts{
-			Label: "Columns", Tag: "Window columns",
-			Value: &cols,
-			Lo:    float64(config.MinWindowCols), Hi: float64(config.MaxWindowCols), Step: 1,
-			Apply: func(v float64) { h.SetWindowCols(int(v)) },
-			Ed:    h.WindowColsText,
-		})
-		rows := float64(h.WindowRows)
-		stepperRow(ch, stepperRowOpts{
-			Label: "Rows", Tag: "Window rows",
-			Value: &rows,
-			Lo:    float64(config.MinWindowRows), Hi: float64(config.MaxWindowRows), Step: 1,
-			Apply: func(v float64) { h.SetWindowRows(int(v)) },
-			Ed:    h.WindowRowsText,
-		})
+		numberRow(ch, "Columns", "Window columns", float64(h.WindowCols),
+			float64(config.MinWindowCols), float64(config.MaxWindowCols), 1, func(v float64) { h.SetWindowCols(int(v)) })
+		numberRow(ch, "Rows", "Window rows", float64(h.WindowRows),
+			float64(config.MinWindowRows), float64(config.MaxWindowRows), 1, func(v float64) { h.SetWindowRows(int(v)) })
 	})
 	profilesCard(ch, h)
 }
@@ -420,48 +392,86 @@ func aboutPane(ch Chrome, h *Host) {
 // the rungs and a typed number snaps to the nearest one, so the size
 // sheet never sees an off-ladder body.
 func uiSizeRow(ch Chrome, h *Host) {
-	value := float64(h.UISize)
-	stepperPill(ch, stepperPillOpts{
-		Label: "UI size", Tag: "UI size value",
-		Value: &value,
-		Ed:    h.UISizeText,
-		Model: stepperModel{
-			format: func(v float64) string { return strconv.Itoa(int(v)) },
-			step: func(v float64, dir float64) float64 {
-				return float64(config.StepUIPt(config.UIPt(v), int(dir)))
-			},
-			accept: func(v float64) (float64, bool) {
-				if v < float64(config.MinUIPt) || v > float64(config.MaxUIPt) {
-					return 0, false
+	tk, sz := ch.Theme, ch.Metrics
+	ed := h.UISizeText
+	if ed.Text == nil {
+		ed.Text = ui.NewSignal("").OwnedWrite()
+	}
+	val := ui.NewSignal(float64(h.UISize))
+	row(ch, "UI size", func() {
+		controlBox(ControlW, func() {
+			if ed.Text.Peek() == "" {
+				ed.Text.Set(strconv.Itoa(int(val.Peek())))
+			}
+			apply := func(pt config.UIPt) {
+				val.Set(float64(pt))
+				ed.Text.Set(strconv.Itoa(int(pt)))
+				h.SetUISize(int(pt))
+			}
+			step := func(dir int) config.UIPt {
+				return config.StepUIPt(config.UIPt(val.Peek()), dir)
+			}
+			pill := ui.Row().Style(s.Height(FieldH), s.Width(s.Fill), s.NoShrink(true),
+				s.Radius(sz.ControlRadius), s.BorderWidth(sz.HairlineW), s.BorderColor(tk.Hairline),
+				s.Overflow(s.Clip), s.Background(tk.Sunken), s.Align(s.Center),
+				s.FocusWithin(s.BorderColor(tk.AccentBorder)))
+			pill.Children(func() {
+				in := ui.TextInputBase(ed.Text).
+					Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, sz.Gap)).
+					Label("UI size value")
+				in.OnKey(func(ev ui.KeyEvent) bool {
+					switch ev.Key {
+					case ui.KeyUp:
+						apply(step(1))
+						return true
+					case ui.KeyDown:
+						apply(step(-1))
+						return true
+					}
+					return false
+				})
+				in.OnChange(func() {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(ed.Text.Get()), 64); err == nil &&
+						v >= float64(config.MinUIPt) && v <= float64(config.MaxUIPt) {
+						next := config.ClampUIPt(config.UIPt(math.Round(v)))
+						val.Set(float64(next))
+						h.SetUISize(int(next))
+					}
+				})
+				in.OnFocus(func(f bool) {
+					if !f {
+						ed.Text.Set(strconv.Itoa(int(val.Peek())))
+					}
+				})
+				divider := func() {
+					ui.Box().Style(s.Width(sz.HairlineW), s.Height(s.Fill), s.NoShrink(true), s.Background(tk.Hairline))
 				}
-				return float64(config.ClampUIPt(config.UIPt(math.Round(v)))), true
-			},
-		},
-		Apply: func(v float64) { h.SetUISize(int(v)) },
-	})
-}
-
-// codeSizeRow is the Code size: a free number in the terminal's own
-// 8–32 range — an editor scale is not an interface scale.
-func codeSizeRow(ch Chrome, h *Host) {
-	value := float64(h.CodeSize)
-	stepperPill(ch, stepperPillOpts{
-		Label: "Code size", Tag: "Code size value",
-		Value: &value,
-		Ed:    h.CodeSizeText,
-		Model: stepperModel{
-			format: func(v float64) string { return strconv.Itoa(int(v)) },
-			step: func(v float64, dir float64) float64 {
-				return float64(config.ClampCodePt(config.CodePt(math.Round(v)) + config.CodePt(dir)))
-			},
-			accept: func(v float64) (float64, bool) {
-				v = math.Round(v)
-				if v < float64(config.MinCodePt) || v > float64(config.MaxCodePt) {
-					return 0, false
+				arrow := func(sym, name string, dir int) {
+					atBound := func() bool {
+						cur := config.UIPt(val.Get())
+						return config.StepUIPt(cur, dir) == cur
+					}
+					b := ui.ButtonBase().Key("stepper UI size value "+name).
+						Style(s.Width(30), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+							chrome.HoverFace(tk), s.Disabled(s.Background(s.Transparent))).
+						Label(name + " UI size value").Disabled(atBound).DimDisabled(false)
+					b.Children(func() {
+						i18n.Text(sym).Style(s.FontSize(sz.BodySize), s.TextColor(func() s.Color {
+							if atBound() {
+								return tk.Faint
+							}
+							return tk.Muted
+						}))
+					})
+					b.OnClick(func() {
+						apply(step(dir))
+					})
 				}
-				return v, true
-			},
-		},
-		Apply: func(v float64) { h.SetCodeSize(int(v)) },
+				divider()
+				arrow("−", "Decrease", -1)
+				divider()
+				arrow("+", "Increase", 1)
+			})
+		})
 	})
 }

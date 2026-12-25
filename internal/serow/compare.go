@@ -190,7 +190,7 @@ func (a *App) compareDiffFace(t *workspaceTab, ft *fileTab, v compareView, tk th
 			chrome.FlatNote(tk, sz, "No differences", s.Transparent)
 		default:
 			views.DressDiffState(ft.diffSeat.State, diffKey, v.patch, a.codeTheme(tk), diffFont, sz, nil, nil)
-			views.DiffCanvas(ft.diffSeat.State, tk, sz)
+			views.DiffCanvas(ft.diffSeat.State, sz)
 		}
 	})
 }

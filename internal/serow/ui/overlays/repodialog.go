@@ -72,16 +72,16 @@ func RepoDialog(ch Chrome, h RepoDialogHost) {
 			i18n.Text(hint).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Muted),
 				s.NoShrink(true), s.MaxLines(2))
 			if !initMode {
-				_, in := chrome.FloatSearch(tk, sz, h.URL, "Repository URL…")
+				in := chrome.FloatSearch(tk, sz, h.URL, "Repository URL…")
 				in.OnChange(clearErr)
 				in.OnKey(onEnter)
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
 				var in ui.Element
 				if initMode {
-					_, in = chrome.FloatFocusField(tk, sz, h.Path, pathPlaceholder, true)
+					in = chrome.FloatFocusField(tk, sz, h.Path, pathPlaceholder, true)
 				} else {
-					_, in = chrome.FloatField(tk, sz, h.Path, pathPlaceholder, true)
+					in = chrome.FloatField(tk, sz, h.Path, pathPlaceholder, true)
 				}
 				in.OnChange(clearErr)
 				in.OnKey(onEnter)

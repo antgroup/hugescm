@@ -3,6 +3,8 @@ package serow
 // cli_test.go pins flag parsing and the legacy-argument shim.
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -123,5 +125,17 @@ func TestSurfaceFormString(t *testing.T) {
 		if got := form.String(); got != want {
 			t.Errorf("surfaceForm(%d).String() = %q, want %q", form, got, want)
 		}
+	}
+}
+
+func TestVersionLineUsesReleaseStamps(t *testing.T) {
+	oldV, oldC, oldT := buildVersion, buildCommitStamp, buildTimeStamp
+	t.Cleanup(func() {
+		buildVersion, buildCommitStamp, buildTimeStamp = oldV, oldC, oldT
+	})
+	buildVersion, buildCommitStamp, buildTimeStamp = "1.2.3", "abc1234", "2026-01-02T03:04:05+0800"
+	want := filepath.Base(os.Args[0]) + " 1.2.3 (abc1234), built 2026-01-02T03:04:05+0800"
+	if got := versionLine(); got != want {
+		t.Errorf("versionLine = %q, want %q", got, want)
 	}
 }

@@ -29,7 +29,6 @@ const (
 	CardGap      float32 = 20
 	RowH         float32 = 44
 	FieldH       float32 = 32
-	ContentW     float32 = 0
 )
 
 // ControlW is the settings rows' control column: the select cap from

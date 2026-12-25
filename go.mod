@@ -14,7 +14,7 @@ require (
 	github.com/charmbracelet/x/exp/charmtone v0.1.1
 	github.com/dgraph-io/ristretto/v2 v2.4.2
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v1.0.0-beta.15
+	github.com/egoist/mygo v1.0.0-beta.16
 	github.com/emirpasic/gods v1.18.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gliderlabs/ssh v0.3.8

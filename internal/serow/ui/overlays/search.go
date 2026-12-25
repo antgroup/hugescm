@@ -90,7 +90,7 @@ func searchQueryRow(ch Chrome, h SearchHost) ui.Element {
 	tk, sz := ch.Theme, ch.Metrics
 	var in ui.Element
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
-		_, in = chrome.FloatSearchField(tk, sz, h.Query, "Search across files", true, true)
+		in = chrome.FloatSearchField(tk, sz, h.Query, "Search across files", true, true)
 		hist := ui.ButtonBase().Key("search-history").
 			Style(s.Width(sz.FloatRowH), s.Height(sz.FloatRowH), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(sz.StatusRadius), chrome.HoverFace(tk)).Label(i18n.T("Recent searches"))
 		hist.Children(func() { chrome.IconEl("clock-05", sz.Icon, tk.Muted) })
@@ -200,7 +200,7 @@ func searchOptionRow(ch Chrome, h SearchHost) {
 func searchReplaceRow(ch Chrome, h SearchHost) {
 	tk, sz := ch.Theme, ch.Metrics
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
-		_, rin := chrome.FloatField(tk, sz, h.ReplaceText, "Replace with…", true)
+		rin := chrome.FloatField(tk, sz, h.ReplaceText, "Replace with…", true)
 		rin.OnChange(func() { h.Invalidate() })
 		rin.OnKey(func(ev ui.KeyEvent) bool {
 			if ev.Mods == 0 && ev.Key == ui.KeyEnter {
@@ -224,11 +224,11 @@ func searchReplaceRow(ch Chrome, h SearchHost) {
 func searchGlobRow(ch Chrome, h SearchHost) {
 	tk, sz := ch.Theme, ch.Metrics
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
-		_, iin := chrome.FloatField(tk, sz, h.Include, "files to include (e.g. *.go)", true)
+		iin := chrome.FloatField(tk, sz, h.Include, "files to include (e.g. *.go)", true)
 		iin.OnChange(func() {
 			h.Run(h.Query.Get())
 		})
-		_, ein := chrome.FloatField(tk, sz, h.Exclude, "files to exclude", true)
+		ein := chrome.FloatField(tk, sz, h.Exclude, "files to exclude", true)
 		ein.OnChange(func() {
 			h.Run(h.Query.Get())
 		})
@@ -261,41 +261,35 @@ func searchResults(ch Chrome, h SearchHost) {
 	tk, sz := ch.Theme, ch.Metrics
 	query := h.Query.Get()
 	rows := h.Rows()
-	sel := h.Sel.Get()
-	if sel >= len(rows) {
-		sel = len(rows) - 1
-	}
-	if sel < 0 {
-		sel = 0
-	}
 	if len(rows) > 0 {
 		chrome.CapsTitle(tk, sz, "Matches")
-		ui.ScrollView().Style(s.Grow(1), s.MaxHeight(float32(CommandCenterRows)*sz.FloatRowH), s.MinHeight(0)).TrackScroll(h.Scroll).
-			Label("Search results").Children(func() {
-			ui.Column().Style(s.Width(s.Fill)).Children(func() {
-				for i, hit := range rows {
-					searchResultRow(ch, h, hit, i, i == sel)
-				}
-			})
-		})
+		items := indexedRows(rows)
+		lst := ui.List(items, func(it indexed[SearchRow]) string {
+			return fmt.Sprintf("search %d %s %d", it.i, it.v.Path, it.v.Line)
+		}, func(it indexed[SearchRow], _ ui.ListRow) {
+			searchResultRow(ch, h, it, len(items))
+		}).RowHeight(sz.FloatRowH).Label("Search results").
+			Style(s.Grow(1), s.MaxHeight(float32(CommandCenterRows)*sz.FloatRowH), s.MinHeight(0))
+		lst.TrackScroll(h.Scroll)
+		revealPick(lst, h.Sel, h.Revealed, h.Scroll, len(items))
 	}
 	searchResultNotes(ch, h, rows, query)
 }
 
 // searchResultRow draws one result: file icon, matched line, location
 // and the hover replace verb.
-func searchResultRow(ch Chrome, h SearchHost, hit SearchRow, i int, picked bool) {
+func searchResultRow(ch Chrome, h SearchHost, it indexed[SearchRow], n int) {
 	tk, sz := ch.Theme, ch.Metrics
+	hit := it.v
 	hover := ui.NewSignal(false)
-	row := ui.ButtonBase().Key(fmt.Sprintf("search %d %s %d", i, hit.Path, hit.Line)).
-		Style(s.Width(s.Fill), s.NoShrink(true), s.Height(sz.FloatRowH), s.Radius(sz.SheetRadius), chrome.RowFace(tk, picked)).
+	picked := func() bool { return pickIndex(h.Sel.Peek(), n) == it.i }
+	pickedLive := func() bool { return pickIndex(h.Sel.Get(), n) == it.i }
+	row := ui.ButtonBase().Key(fmt.Sprintf("search %d %s %d", it.i, hit.Path, hit.Line)).
+		Style(s.Width(s.Fill), s.NoShrink(true), s.Height(sz.FloatRowH), s.Radius(sz.SheetRadius)).
 		Label(fmt.Sprintf("Match %s:%d", hit.Path, hit.Line+1))
+	row.Style(s.Dynamic(func() s.Attr { return chrome.RowFace(tk, pickedLive()) }))
 	row.OnHover(hover.Set)
-	chrome.RowMark(row, picked, tk, sz)
-	if picked && h.Revealed.Peek() != i {
-		row.ScrollIntoView(ui.ScrollIntoViewOptions{})
-		h.Revealed.OwnedWrite().Set(i)
-	}
+	chrome.RowMarkBound(row, picked, tk, sz)
 	row.Tooltip(hit.Path + ":" + fmt.Sprint(hit.Line+1))
 	row.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(0, sz.Gap, 0, sz.Gap), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
@@ -305,8 +299,8 @@ func searchResultRow(ch Chrome, h SearchHost, hit SearchRow, i int, picked bool)
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip), s.Align(s.Center)).Children(func() {
 				lineText(ch, hit.Text, hit.Hits)
 			})
-			ui.Show(func() bool { return picked || hover.Get() }, func() {
-				rep := ui.ButtonBase().Key(fmt.Sprintf("replace-one %d %s %d", i, hit.Path, hit.Line)).
+			ui.Show(func() bool { return pickedLive() || hover.Get() }, func() {
+				rep := ui.ButtonBase().Key(fmt.Sprintf("replace-one %d %s %d", it.i, hit.Path, hit.Line)).
 					Style(s.Width(sz.HeadBtn), s.Height(sz.HeadBtn), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(sz.RadiusS), chrome.HoverFace(tk)).Label(i18n.T("Replace the first match on this line"))
 				rep.Children(func() { chrome.IconEl("edit-02", sz.Icon, tk.Muted) })
 				rep.OnClick(func() {

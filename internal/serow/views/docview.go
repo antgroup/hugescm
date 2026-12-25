@@ -389,18 +389,13 @@ func sameGutterMarks(a, b []editor.GutterMark) bool {
 // editorMinimapW is the minimap column's width beside the editor.
 const editorMinimapW = 86
 
-// imageFace draws the decoded image on the reader's own paper (tk.Sunken,
+// imageFace shows the decoded image on the reader's own paper (tk.Sunken,
 // the editor face's background), rounded and clipped like the editor
-// canvas: fit down, centered, transparent pixels blending with the paper.
+// canvas: mygo's Image fits it down, centered, with the face's breathing.
 func imageFace(doc *files.Doc, tk tokens.Theme, sz tokens.Metrics) {
-	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.Background(tk.Sunken), s.Radius(sz.BlockRadius), s.Overflow(s.Clip)).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			dst, ok := files.FitImageRect(r, doc.ImgW, doc.ImgH, sz.BannerPad)
-			if !ok {
-				return
-			}
-			p.ImageRegion(doc.Img, ui.Rect{}, dst, ui.ImageOptions{})
-		})
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.Background(tk.Sunken), s.Radius(sz.BlockRadius), s.Overflow(s.Clip), s.Padding(sz.BannerPad)).Children(func() {
+		ui.Image(doc.Img).Fit(ui.ScaleDown).Style(s.Width(s.Fill), s.Height(s.Fill))
+	})
 }
 
 // hexFace mounts the app-built hex viewer on the reader face. The state

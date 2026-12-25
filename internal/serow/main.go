@@ -47,7 +47,14 @@ func Main() {
 	// config, even on macOS where mygo defaults to Application Support.
 	if dir, dirErr := userDataDir(); dirErr == nil {
 		mygo.App.SetPath(mygo.PathUserData, dir)
-		mygo.App.SetPath(mygo.PathLogs, filepath.Join(dir, "logs"))
+		logs := filepath.Join(dir, "logs")
+		mygo.App.SetPath(mygo.PathLogs, logs)
+		// SetPath bypasses mygo's path creation, so make the runtime and
+		// crash-log directories here: the crash hook and session files
+		// need them before any settings page is opened.
+		if mkErr := os.MkdirAll(logs, 0o755); mkErr != nil {
+			log.Printf("logs dir: %v", mkErr)
+		}
 	}
 	// Move the old macOS Application Support files and the previous
 	// UserConfigDir/serow state into the new namespace, dropping the

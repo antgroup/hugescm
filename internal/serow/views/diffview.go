@@ -7,10 +7,12 @@ package views
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/antgroup/hugescm/internal/diff"
+	"github.com/antgroup/hugescm/internal/serow/chrome"
 	"github.com/antgroup/hugescm/internal/serow/git"
 	"github.com/antgroup/hugescm/internal/serow/i18n"
 	"github.com/antgroup/hugescm/internal/serow/tokens"
@@ -88,7 +90,7 @@ type DiffViewChrome struct {
 }
 
 // DiffView builds the DiffView for one landed pair.
-func DiffView(p DiffViewParams, ch DiffViewChrome, tk tokens.Theme, sz tokens.Metrics) {
+func DiffView(p DiffViewParams, ch DiffViewChrome, sz tokens.Metrics) {
 	if p.Seat.Ensure(p.Pair, p.Key, p.Split) || p.Seat.TakeRefreshed() {
 		if p.Changed != nil {
 			p.Changed() // the page's heads read the state made here / the cleared selection
@@ -96,8 +98,16 @@ func DiffView(p DiffViewParams, ch DiffViewChrome, tk tokens.Theme, sz tokens.Me
 	}
 	p.Seat.State.IgnoreWhitespace = p.IgnoreWhitespace
 	DressDiffState(p.Seat.State, p.Key, p.Pair, p.Theme, ch.MonoFont, sz, ch.OnStageLines, p.OnLineSelection)
-	// the canvas clips at the card radius and carries the overview lane
-	DiffCanvas(p.Seat.State, tk, sz)
+	DiffCanvas(p.Seat.State, sz)
+}
+
+// DiffCanvas builds the viewer inside the clipped card face. The
+// viewer's own scroll bar carries the change overview and navigates its
+// track, so no side lane stands beside it.
+func DiffCanvas(st *editor.DiffState, sz tokens.Metrics) ui.Element {
+	return chrome.FaceBodyClipped(sz, func() {
+		editor.DiffView(st).Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+	}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 }
 
 // prepareDiffState swaps the texts and layout without touching any signal;

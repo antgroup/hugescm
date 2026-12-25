@@ -153,8 +153,7 @@ func (a *App) diffTabPaneBody(t *workspaceTab, ft *fileTab, path string, mode di
 				}
 			}
 			views.DressDiffState(ft.diffSeat.State, key, d, a.codeTheme(tk), diffFont, sz, onStage, onSelect)
-			// The clipped wrapper carries the overview lane.
-			views.DiffCanvas(ft.diffSeat.State, tk, sz)
+			views.DiffCanvas(ft.diffSeat.State, sz)
 		}
 	})
 }

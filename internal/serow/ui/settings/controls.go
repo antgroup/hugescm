@@ -5,8 +5,6 @@ package settings
 
 import (
 	"math"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/antgroup/hugescm/internal/serow/chrome"
@@ -83,24 +81,22 @@ func selectField(ch Chrome, label string, options []string, cur *ui.Signal[strin
 		chrome.IconEl("chevron-down", sz.Icon, tk.Muted)
 	})
 	parts.Popup(func(panel ui.Element) {
-		// the float anatomy: plate, two casts, hairline and clip
+		// the float anatomy: plate, two casts, hairline and clip; the
+		// option list scrolls itself and caps at SelectRows
 		panel.Style(s.Background(tk.Surface), s.BorderWidth(sz.HairlineW), s.BorderColor(tk.HairlineStrong),
-			s.Radius(sz.FloatRadius), s.Padding(sz.XS), s.Margin(sz.XS, 0, 0, 0), s.Overflow(s.Clip))
+			s.Radius(sz.FloatRadius), s.Padding(sz.XS), s.Margin(sz.XS, 0, 0, 0),
+			s.MaxHeight(float32(SelectRows)*sz.RowH+2*sz.XS), s.Overflow(s.Clip))
 		chrome.FloatShadow(panel, tk.Dark)
-		rows := min(len(options), SelectRows)
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(float32(rows)*sz.RowH), s.NoShrink(true)).Children(func() {
-			for _, opt := range options {
-				it := parts.Item(opt).
-					Style(s.Height(sz.RowH), s.Width(s.Fill), s.NoShrink(true), s.Radius(sz.RadiusS), s.Padding(0, sz.Gap),
-						s.Checked(s.Background(tk.Sunken)),
-						s.Focused(s.Background(tk.Sunken2))).
-					Checked(func() bool { return cur.Peek() == opt }).
-					Label(i18n.T(opt))
-				it.Children(func() {
-					i18n.Text(i18n.T(opt)).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink), s.MaxLines(1))
-				})
-			}
-		})
+		parts.Items(options, func(opt string, it ui.Element) {
+			it.Style(s.Height(sz.RowH), s.Width(s.Fill), s.NoShrink(true), s.Radius(sz.RadiusS), s.Padding(0, sz.Gap),
+				s.Checked(s.Background(tk.Sunken)),
+				s.Focused(s.Background(tk.Sunken2))).
+				Label(i18n.T(opt))
+			it.Children(func() {
+				i18n.Text(i18n.T(opt)).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink), s.MaxLines(1))
+			})
+		}).RowHeight(sz.RowH).
+			ItemLabel(func(opt string) string { return i18n.T(opt) })
 	})
 	if changed != nil {
 		chrome.WatchChange(cur, changed)
@@ -211,146 +207,27 @@ func cursorGlyph(p *ui.Painter, r ui.Rect, kind string, ink s.Color, sz tokens.M
 	}
 }
 
-// stepperModel is one numeric pill's arithmetic: the arrows ask step, a
-// typed value asks accept, and format drives the display.
-type stepperModel struct {
-	format func(float64) string
-	step   func(v float64, dir float64) float64
-	accept func(v float64) (float64, bool)
-}
-
-// stepperPillOpts configures one numeric pill row.
-type stepperPillOpts struct {
-	Label string
-	Tag   string
-	Value *float64
-	Ed    *Stepper
-	Model stepperModel
-	Apply func(float64)
-}
-
-// stepperPill is the numeric pill both the free rows and the HIG ladder
-// row sit on: a value input between − and +, each side answering the
-// model. A landed change is formatted and applied once.
-func stepperPill(ch Chrome, o stepperPillOpts) {
-	label, tag, value, ed, m, apply := o.Label, o.Tag, o.Value, o.Ed, o.Model, o.Apply
+// numberRow is one free numeric row: mygo's NumberInput edits the bound
+// value between [lo, hi] by step, from its − / + buttons or the keys.
+func numberRow(ch Chrome, label, tag string, value, lo, hi, step float64, apply func(float64)) {
 	tk, sz := ch.Theme, ch.Metrics
-	if ed.Text == nil {
-		ed.Text = ui.NewSignal("").OwnedWrite()
-	}
 	row(ch, label, func() {
 		controlBox(ControlW, func() {
-			if ed.Text.Peek() == "" {
-				ed.Text.Set(m.format(*value))
+			sig := ui.NewSignal(value)
+			n := ui.NumberInput(sig, lo, hi, step).Label(tag)
+			n.Style(s.Height(FieldH), s.Width(s.Fill), s.NoShrink(true), s.Radius(sz.ControlRadius),
+				s.BorderWidth(sz.HairlineW), s.BorderColor(tk.Hairline), s.Background(tk.Sunken),
+				s.Overflow(s.Clip), s.Align(s.Center), s.Gap(0),
+				s.FocusWithin(s.BorderColor(tk.AccentBorder)))
+			n.Input().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill),
+				s.Padding(0, sz.Gap), s.BorderWidth(0), s.Background(s.Transparent))
+			for _, b := range []ui.Element{n.Decrease(), n.Increase()} {
+				b.Style(s.Width(30), s.Height(s.Fill), s.NoShrink(true), s.Radius(0),
+					s.BorderWidth(0, 0, 0, sz.HairlineW), s.BorderColor(tk.Hairline),
+					s.Padding(0), chrome.HoverFace(tk))
 			}
-			applyNow := func(v float64) {
-				*value = v
-				ed.Text.Set(m.format(v))
-				apply(v)
-			}
-			pill := ui.Row().Style(s.Height(FieldH), s.Width(s.Fill), s.NoShrink(true),
-				s.Radius(sz.ControlRadius), s.BorderWidth(sz.HairlineW), s.BorderColor(tk.Hairline),
-				s.Overflow(s.Clip), s.Background(tk.Sunken), s.Align(s.Center),
-				s.Focused(s.BorderColor(tk.Accent)))
-			var in ui.Element
-			pill.Children(func() {
-				in = ui.TextInputBase(ed.Text).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(0, sz.Gap)).Label(tag)
-				in.OnKey(func(ev ui.KeyEvent) bool {
-					switch ev.Key {
-					case ui.KeyUp:
-						applyNow(m.step(*value, 1))
-						return true
-					case ui.KeyDown:
-						applyNow(m.step(*value, -1))
-						return true
-					}
-					return false
-				})
-				in.OnChange(func() {
-					if v, err := strconv.ParseFloat(strings.TrimSpace(ed.Text.Get()), 64); err == nil {
-						if next, ok := m.accept(v); ok {
-							*value = next
-							apply(next)
-						}
-					}
-				})
-				in.OnFocus(func(f bool) {
-					if !f {
-						ed.Text.Set(m.format(*value))
-					}
-				})
-				divider := func() {
-					ui.Box().Style(s.Width(sz.HairlineW), s.Height(s.Fill), s.NoShrink(true), s.Background(tk.Hairline))
-				}
-				arrow := func(sym, name string, dir float64) {
-					next := m.step(*value, dir)
-					atBound := next == *value
-					attrs := []s.Attr{s.Width(30), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)}
-					if atBound {
-						attrs = append(attrs, s.Background(s.Transparent))
-					} else {
-						attrs = append(attrs, chrome.HoverFace(tk))
-					}
-					b := ui.ButtonBase().Key("stepper " + tag + " " + name).
-						Style(attrs...).
-						Label(name + " " + tag).Disabled(atBound).DimDisabled(false)
-					b.Children(func() {
-						ink := tk.Muted
-						if atBound {
-							ink = tk.Faint
-						}
-						i18n.Text(sym).Style(s.FontSize(sz.BodySize), s.TextColor(ink))
-					})
-					b.OnClick(func() {
-						applyNow(next)
-					})
-				}
-				divider()
-				arrow("−", "Decrease", -1)
-				divider()
-				arrow("+", "Increase", 1)
-			})
+			chrome.WatchChange(sig, apply)
 		})
-	})
-}
-
-// stepperRowOpts configures one free numeric row.
-type stepperRowOpts struct {
-	Label string
-	Tag   string
-	Value *float64
-	Lo    float64
-	Hi    float64
-	Step  float64
-	Apply func(float64)
-	Ed    *Stepper
-}
-
-// stepperRow is one free numeric row: the arrows add step and the typed
-// value must land inside [lo, hi].
-func stepperRow(ch Chrome, o stepperRowOpts) {
-	lo, hi, step := o.Lo, o.Hi, o.Step
-	clamp := func(v float64) float64 { return math.Max(lo, math.Min(hi, v)) }
-	decimals := stepDecimals(step)
-	format := func(v float64) string { return strconv.FormatFloat(v, 'f', decimals, 64) }
-	stepperPill(ch, stepperPillOpts{
-		Label: o.Label,
-		Tag:   o.Tag,
-		Value: o.Value,
-		Ed:    o.Ed,
-		Model: stepperModel{
-			format: format,
-			step: func(v float64, dir float64) float64 {
-				return clamp(v + dir*step)
-			},
-			accept: func(v float64) (float64, bool) {
-				if v < lo || v > hi {
-					return 0, false
-				}
-				return v, true
-			},
-		},
-		Apply: o.Apply,
 	})
 }
 

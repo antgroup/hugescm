@@ -161,9 +161,8 @@ type Host struct {
 	Pane    *ui.Signal[int]
 	SetPane func(int)
 
-	// The numeric pills' edit texts, owned by the app.
-	UISizeText, CodeSizeText, PtText, LhText, ZoomText *Stepper
-	WindowColsText, WindowRowsText                     *Stepper
+	// The UI size ladder's edit text, owned by the app.
+	UISizeText *Stepper
 
 	// Scroll keeps the island's card stack where it was across the page's
 	// rebuilds, so a control change does not jump back to its head.

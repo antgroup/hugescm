@@ -5,10 +5,12 @@ package serow
 // meaning, so a subcommand would steal the first argument.
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/antgroup/hugescm/pkg/kong"
-	"github.com/antgroup/hugescm/pkg/version"
 )
 
 // surfaceForm names the window a launch opens.
@@ -52,6 +54,13 @@ type CLI struct {
 	JSON        bool             `name:"json" help:"Print the diagnostics report and exit (no window)"`
 }
 
+// versionLine is what --version prints. It reads the same release stamps
+// as the About card so the CLI and the settings window always agree.
+func versionLine() string {
+	v, commit, built := buildInfo()
+	return fmt.Sprintf("%s %s (%s), built %s", filepath.Base(os.Args[0]), v, commit, built)
+}
+
 // parseCLI parses args without exiting, so tests can drive every case.
 // --help and --version still go through kong's own exit path.
 func parseCLI(args []string) (*CLI, error) {
@@ -59,7 +68,7 @@ func parseCLI(args []string) (*CLI, error) {
 	k, err := kong.New(cli,
 		kong.Name("serow"),
 		kong.Description("Serow: a terminal-first workbench with on-demand UI."),
-		kong.Vars{"version": version.GetVersionString()},
+		kong.Vars{"version": versionLine()},
 	)
 	if err != nil {
 		return nil, err

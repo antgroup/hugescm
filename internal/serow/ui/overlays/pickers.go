@@ -104,7 +104,7 @@ func BranchPicker(ch Chrome, h BranchPickerHost, anchor ui.Rect) {
 		// The filter names both verbs; a change resets the pick and reveal.
 		chrome.FloatShell(tk, sz, "Branch picker").Style(s.Width(chrome.FloatPanelW), s.Gap(sz.Small)).Children(func() {
 			mountSearch := func() {
-				_, in := chrome.FloatSearch(tk, sz, h.Query, h.Placeholder())
+				in := chrome.FloatSearch(tk, sz, h.Query, h.Placeholder())
 				in.OnChange(func() {
 					h.Sel.Set(0)
 					h.Revealed.Set(-1)
@@ -601,7 +601,7 @@ func Recents(ch Chrome, h RecentsHost, anchor ui.Rect) {
 		// The shared float width; one gap step separates search, list and
 		// footer, the branch picker's own rhythm.
 		chrome.FloatShell(tk, sz, "Recent repositories").Style(s.Width(chrome.FloatPanelW), s.Gap(sz.Small)).Children(func() {
-			_, in := chrome.FloatSearch(tk, sz, h.Query, "Filter repositories")
+			in := chrome.FloatSearch(tk, sz, h.Query, "Filter repositories")
 			in.OnChange(func() {
 				h.Sel.Set(0)
 				h.Revealed.Set(-1)

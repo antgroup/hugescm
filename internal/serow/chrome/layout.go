@@ -115,55 +115,48 @@ func FloatPlace(panel ui.Element, r ui.Rect, above bool, margin float32) {
 	panel.Style(s.Attach(s.AnchorTopStart, s.AnchorTopStart), s.Left(x), s.Top(r.Y))
 }
 
-// floatFocusSnap records the float input's focus at build time, since
-// the exit replay cannot call elements.
-type floatFocusSnap struct{ on bool }
-
 // FloatSearch builds a float's search field, which takes the focus when
 // the dialog opens.
-func FloatSearch(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string) (frame, in ui.Element) {
+func FloatSearch(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string) ui.Element {
 	return FloatSearchField(tk, sz, text, placeholder, true, false)
 }
 
 // FloatField is FloatSearch without the focus, for a dialog's second
 // field: the first one built keeps the keyboard. grow lets the field
 // take the room a row leaves, so a verb beside it keeps its seat.
-func FloatField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, grow bool) (frame, in ui.Element) {
+func FloatField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, grow bool) ui.Element {
 	return FloatSearchField(tk, sz, text, placeholder, false, grow)
 }
 
 // FloatFocusField is FloatField with the open-time focus: a dialog's
 // first field when a verb row sits beside it.
-func FloatFocusField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, grow bool) (frame, in ui.Element) {
+func FloatFocusField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, grow bool) ui.Element {
 	return FloatSearchField(tk, sz, text, placeholder, true, grow)
 }
 
 // FloatSearchField builds the shared float input at the caller's focus
-// and growth choice.
-func FloatSearchField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, focus, grow bool) (frame, in ui.Element) {
-	snap := &floatFocusSnap{}
-	frame = ui.Column().Style(s.Radius(sz.StatusRadius), s.Height(sz.FloatRowH), s.NoShrink(true))
-	if grow {
-		frame = frame.Style(s.Grow(1), s.MinWidth(0))
-	} else {
-		frame = frame.Style(s.Width(s.Fill))
+// and growth choice: a sunken plate whose accent stroke follows the
+// keyboard.
+func FloatSearchField(tk tokens.Theme, sz tokens.Metrics, text *ui.Signal[string], placeholder string, focus, grow bool) ui.Element {
+	in := ui.TextInput(text).Placeholder(i18n.T(placeholder)).Label(i18n.T(placeholder))
+	attrs := []s.Attr{
+		s.Height(sz.FloatRowH), s.Width(s.Fill), s.NoShrink(true),
+		// A border as wide as the face keeps the text where the old
+		// borderless field put it while the stroke follows focus.
+		s.Padding(6-sz.HairlineW, 10-sz.HairlineW),
+		s.Radius(sz.StatusRadius), s.Background(tk.Sunken),
+		s.BorderWidth(sz.HairlineW), s.BorderColor(s.Transparent),
+		s.Hover(s.BorderColor(s.Transparent)),
+		s.Focused(s.BorderColor(tk.AccentBorder)),
 	}
-	frame.Draw(func(p *ui.Painter, r ui.Rect) {
-		// The float search is a fill; focus adds the accent stroke.
-		p.FillRadii(r, UniformCorners(sz.StatusRadius), tk.Sunken)
-		if snap.on {
-			p.Border(r, tk.AccentBorder, sz.HairlineW, sz.StatusRadius)
-		}
-	})
-	frame.Children(func() {
-		in = ui.TextInput(text).Placeholder(i18n.T(placeholder)).Label(i18n.T(placeholder)).
-			Style(s.Width(s.Fill), s.Height(sz.FloatRowH), s.Radius(sz.StatusRadius), s.Background(tk.Sunken), s.BorderWidth(0))
-		if focus {
-			in = in.AutoFocus()
-		}
-		snap.on = in.Focused()
-	})
-	return frame, in
+	if grow {
+		attrs = append(attrs, s.Grow(1), s.MinWidth(0))
+	}
+	in.Style(attrs...)
+	if focus {
+		in = in.AutoFocus()
+	}
+	return in
 }
 
 // CapsTitle renders a float's section head in small caps.

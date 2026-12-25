@@ -25,13 +25,6 @@ type Theme struct {
 	MergeCurrentBg, MergeIncomingBg   s.Color
 	MergeCurrentHot, MergeIncomingHot s.Color
 
-	// the diff overview's lane: its plate, the two change lanes and the
-	// slider at rest, hovered and dragged
-	DiffOverviewBg                                    s.Color
-	DiffOverviewRemoved, DiffOverviewInserted         s.Color
-	DiffOverviewSlider                                s.Color
-	DiffOverviewSliderHover, DiffOverviewSliderActive s.Color
-
 	BadgeInk, BadgeBg s.Color // the change badge's ink and fill
 
 	StripHi, SeamInk s.Color // the chrome strip's highlight and seam

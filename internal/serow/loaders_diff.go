@@ -98,7 +98,13 @@ func (t *workspaceTab) groupDiffPaths(mode diffMode, prefix string) []string {
 	case diffStaged:
 		rows = t.stagedSnapshot()
 	case diffAll:
-		rows = files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
+		paths := make([]string, 0)
+		files.WalkChanges(t.stagedSnapshot(), t.unstagedSnapshot(), func(path string, _, _ byte, _ string) {
+			if prefix == "" || path == prefix || strings.HasPrefix(path, prefix+"/") {
+				paths = append(paths, path)
+			}
+		})
+		return paths
 	default:
 		rows = t.unstagedSnapshot()
 	}

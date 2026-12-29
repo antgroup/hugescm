@@ -25,7 +25,7 @@ func (a *App) pickBranch(name string) {
 	}
 	staged := t.stagedSnapshot()
 	unstaged := t.unstagedSnapshot()
-	dirty := len(files.MergeChanges(staged, unstaged))
+	dirty := files.ChangedCount(staged, unstaged)
 	if dirty > 0 {
 		a.mu.Lock()
 		a.branchPicker.switchRemote = ""

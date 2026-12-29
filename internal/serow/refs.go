@@ -112,7 +112,7 @@ func (a *App) pickRemoteBranch(remote, name string) {
 		return
 	}
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	if dirty := len(files.MergeChanges(staged, unstaged)); dirty > 0 {
+	if dirty := files.ChangedCount(staged, unstaged); dirty > 0 {
 		a.mu.Lock()
 		a.branchPicker.switchRemote = remote
 		a.branchPicker.switchDetached, a.branchPicker.switchCreateRev = "", ""

@@ -4,7 +4,9 @@ package serow
 
 import (
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -105,5 +107,81 @@ func TestPaneInTree(t *testing.T) {
 	}
 	if paneInTree(nil, left) {
 		t.Error("paneInTree accepted a nil root")
+	}
+}
+
+func TestFloatEdgeDragAxes(t *testing.T) {
+	vertical := []s.Axis{s.Vertical}
+	horizontal := []s.Axis{s.Horizontal}
+	cases := []struct {
+		edge floatEdge
+		want []s.Axis
+	}{
+		{floatEdgeN, vertical},
+		{floatEdgeS, vertical},
+		{floatEdgeE, horizontal},
+		{floatEdgeW, horizontal},
+		{floatEdgeNW, nil},
+		{floatEdgeNE, nil},
+		{floatEdgeSW, nil},
+		{floatEdgeSE, nil},
+	}
+	for _, tc := range cases {
+		got := tc.edge.dragAxes()
+		if len(got) != len(tc.want) {
+			t.Errorf("%s axes = %v, want %v", tc.edge.name(), got, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s axes = %v, want %v", tc.edge.name(), got, tc.want)
+			}
+		}
+	}
+}
+
+func TestFloatDragHeaderFollowsFinger(t *testing.T) {
+	f := newTestFloat(ui.Point{X: 100, Y: 100}, ui.Point{X: 400, Y: 300})
+	a := &App{}
+	tt := ui.NewTester(func() {
+		a.floatDragHeader(ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)), f, nil, func() (float32, float32) {
+			return 800, 600
+		})
+	}, 800, 600)
+	tt.Frame()
+	from := ui.Point{X: 400, Y: 200}
+	tt.FingerDown(from)
+	for i := range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: from.X + float32(i+1)*12, Y: from.Y + float32(i+1)*8})
+	}
+	tt.Advance(time.Second)
+	tt.FingerUp(ui.Point{X: from.X + 60, Y: from.Y + 40})
+	tt.Frame()
+	if got, want := f.pos.Peek(), (ui.Point{X: 160, Y: 140}); got != want {
+		t.Errorf("dragged header pos = %+v, want %+v", got, want)
+	}
+}
+
+func TestFloatResizeGripFollowsFinger(t *testing.T) {
+	f := newTestFloat(ui.Point{X: 100, Y: 100}, ui.Point{X: 500, Y: 300})
+	a := &App{}
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			a.floatResizeGrip(floatEdgeE, f, func() (float32, float32) { return 800, 600 })
+		})
+	}, 800, 600)
+	tt.Frame()
+	from := ui.Point{X: 797, Y: 300}
+	tt.FingerDown(from)
+	for i := range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: from.X - float32(i+1)*20, Y: from.Y})
+	}
+	tt.Advance(time.Second)
+	tt.FingerUp(ui.Point{X: from.X - 100, Y: from.Y})
+	tt.Frame()
+	if got, want := f.size.Peek(), (ui.Point{X: 400, Y: 300}); got != want {
+		t.Errorf("resized grip size = %+v, want %+v", got, want)
 	}
 }

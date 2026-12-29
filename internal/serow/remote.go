@@ -225,7 +225,7 @@ func (t *workspaceTab) pullRemote() {
 		t.app.toast("error", "No upstream branch; set one from the branch menu")
 		return
 	}
-	if n := len(files.MergeChanges(staged, unstaged)); n > 0 {
+	if n := files.ChangedCount(staged, unstaged); n > 0 {
 		t.app.confirmPullDirty(n)
 		return
 	}
@@ -310,7 +310,7 @@ func (t *workspaceTab) syncRemote() {
 		t.app.toast("error", "No upstream branch; set one from the branch menu")
 		return
 	}
-	if n := len(files.MergeChanges(staged, unstaged)); n > 0 {
+	if n := files.ChangedCount(staged, unstaged); n > 0 {
 		t.app.confirmSyncDirty(n)
 		return
 	}

@@ -77,3 +77,28 @@ func TestMergeStatusPathRowsRenameOrigin(t *testing.T) {
 		t.Errorf("rename merge = %+v, want keep.txt and new.txt", got)
 	}
 }
+
+func TestChangeEntry(t *testing.T) {
+	staged := []git.FileEntry{
+		{Path: "a.txt", Marks: "M "},
+		{Path: "renamed.txt", Orig: "old.txt", Marks: "R "},
+	}
+	unstaged := []git.FileEntry{
+		{Path: "a.txt", Marks: " M"},
+		{Path: "new.txt", Marks: "??"},
+	}
+	cases := []struct {
+		path string
+		want git.FileEntry
+	}{
+		{"a.txt", git.FileEntry{Path: "a.txt", Marks: "MM"}},
+		{"renamed.txt", git.FileEntry{Path: "renamed.txt", Orig: "old.txt", Marks: "R "}},
+		{"new.txt", git.FileEntry{Path: "new.txt", Marks: " ?"}},
+		{"none.txt", git.FileEntry{Path: "none.txt", Marks: "  "}},
+	}
+	for _, tc := range cases {
+		if got := changeEntry(staged, unstaged, tc.path); got != tc.want {
+			t.Errorf("changeEntry(%q) = %+v, want %+v", tc.path, got, tc.want)
+		}
+	}
+}

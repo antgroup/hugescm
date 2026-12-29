@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"github.com/antgroup/hugescm/internal/serow/chrome"
-	"github.com/antgroup/hugescm/internal/serow/files"
+	"github.com/antgroup/hugescm/internal/serow/git"
 	"github.com/antgroup/hugescm/internal/serow/views"
 )
 
@@ -51,7 +51,6 @@ func (a *App) diffTabBody(t *workspaceTab, ft *fileTab, tk theme, sz metrics) {
 			ui.DynamicOn(t.paneVer.Get, func(int) {
 				key, paths, _ := t.groupLand(ft)
 				path := diffPathOf(key)
-				rows := files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
 				if path != "" {
 					a.wantDiff(t, path, ft.diffMode)
 				}
@@ -63,7 +62,7 @@ func (a *App) diffTabBody(t *workspaceTab, ft *fileTab, tk theme, sz metrics) {
 					a.applyDiffOptions(ft.diffSeat.State)
 				}
 				included := path != "" && hasPath(t.stagedSnapshot(), path)
-				a.diffHeader(t, ft, path, included, ft.diffMode, rows, tk, sz)
+				a.diffHeader(t, ft, path, included, ft.diffMode, git.FileEntry{}, tk, sz)
 				if path == "" {
 					if len(paths) == 0 {
 						chrome.EmptyPrompt(tk, sz, "No changes in this group", nil)
@@ -94,7 +93,7 @@ func (a *App) diffTabBody(t *workspaceTab, ft *fileTab, tk theme, sz metrics) {
 			included := hasPath(staged, path)
 			mode := ft.diffMode.resolve(included)
 			a.wantDiff(t, path, mode)
-			rows := files.MergeChanges(staged, unstaged)
+			entry := changeEntry(staged, unstaged, path)
 			// The header's change lane reads the tab's viewer state, which
 			// the body would otherwise make later in this same run: make it
 			// first.
@@ -105,7 +104,7 @@ func (a *App) diffTabBody(t *workspaceTab, ft *fileTab, tk theme, sz metrics) {
 				}
 				a.applyDiffOptions(ft.diffSeat.State)
 			}
-			a.diffHeader(t, ft, path, included, mode, rows, tk, sz)
+			a.diffHeader(t, ft, path, included, mode, entry, tk, sz)
 			a.diffTabPaneBody(t, ft, path, mode, tk, sz)
 		})
 	})

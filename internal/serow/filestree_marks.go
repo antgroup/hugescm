@@ -30,12 +30,11 @@ func (t *workspaceTab) treeStatusSnapshots() (staged, unstaged []git.FileEntry) 
 // newTreeMarks folds the two status sections into the tree's decoration.
 func newTreeMarks(staged, unstaged []git.FileEntry) treeMarks {
 	m := treeMarks{files: map[string]string{}, dirs: map[string]bool{}}
-	for _, e := range files.MergeChanges(staged, unstaged) {
-		letter := treeMarkLetter(e)
+	files.WalkChanges(staged, unstaged, func(path string, a, b byte, _ string) {
+		letter := treeMarkLetter(a, b)
 		if letter == "" {
-			continue
+			return
 		}
-		path := e.Path
 		if dir, ok := strings.CutSuffix(path, "/"); ok {
 			// Porcelain folds a fully untracked directory into one "dir/"
 			// row; the directory itself carries the mark.
@@ -47,7 +46,7 @@ func newTreeMarks(staged, unstaged []git.FileEntry) treeMarks {
 		for i := strings.LastIndexByte(path, '/'); i > 0; i = strings.LastIndexByte(path[:i], '/') {
 			m.dirs[path[:i]] = true
 		}
-	}
+	})
 	return m
 }
 
@@ -72,8 +71,7 @@ func (m treeMarks) mark(r *filesRow) {
 // treeMarkLetter folds a merged row's two marks into one letter, the
 // worktree side first: an unstaged change is the one the user sees on
 // disk. Untracked reads U, a conflict pair reads C.
-func treeMarkLetter(e git.FileEntry) string {
-	a, b := files.RawMark(e, 0), files.RawMark(e, 1)
+func treeMarkLetter(a, b byte) string {
 	if treeConflictMark(a, b) {
 		return "C"
 	}
@@ -85,9 +83,13 @@ func treeMarkLetter(e git.FileEntry) string {
 
 // treeConflictMark reports a porcelain unmerged pair.
 func treeConflictMark(a, b byte) bool {
-	switch string([]byte{a, b}) {
-	case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
-		return true
+	switch a {
+	case 'D':
+		return b == 'D' || b == 'U'
+	case 'A':
+		return b == 'U' || b == 'A'
+	case 'U':
+		return b == 'D' || b == 'A' || b == 'U'
 	}
 	return false
 }

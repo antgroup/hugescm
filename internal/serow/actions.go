@@ -545,9 +545,10 @@ func (t *workspaceTab) discardVerify(ctx context.Context, b git.RepoBackend, roo
 	// untracked file reads " ?" here and in the list, even though the
 	// backend's raw row spells "??".
 	marks := make(map[string]string, len(freshStaged)+len(freshUnstaged))
-	for _, f := range files.MergeChanges(freshStaged, freshUnstaged) {
-		marks[strings.TrimSuffix(f.Path, "/")] = f.Marks
-	}
+	files.WalkChanges(freshStaged, freshUnstaged, func(path string, a, b byte, _ string) {
+		ab := [2]byte{a, b}
+		marks[strings.TrimSuffix(path, "/")] = string(ab[:])
+	})
 	for _, tg := range targets {
 		now, ok := marks[tg.path]
 		if !ok || now != tg.marks {

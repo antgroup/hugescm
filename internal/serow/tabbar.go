@@ -263,11 +263,10 @@ func (a *App) statusBar(tk theme, sz metrics) {
 				// place.
 				if t != nil {
 					ui.Dynamic(func() {
-						rows := t.statusRowsOut.Get()
-						if len(rows) == 0 && t.statusLoadedNow() {
-							rows = files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
+						count := len(t.statusRowsOut.Get())
+						if count == 0 && t.statusLoadedNow() {
+							count = files.ChangedCount(t.stagedSnapshot(), t.unstagedSnapshot())
 						}
-						count := len(rows)
 						if count == 0 {
 							return
 						}

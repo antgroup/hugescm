@@ -6,10 +6,11 @@ package serow
 import (
 	"context"
 	"errors"
-	"github.com/egoist/mygo/ui"
-	"sort"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/serow/files"
 	"github.com/antgroup/hugescm/internal/serow/git"
@@ -76,7 +77,7 @@ func (t *workspaceTab) landStatus(cancel context.CancelFunc, st, un []git.FileEn
 	}
 	if paths == nil {
 		for _, sec := range [][]git.FileEntry{st, un} {
-			sort.Slice(sec, func(i, j int) bool { return sec[i].Path < sec[j].Path })
+			slices.SortFunc(sec, func(a, b git.FileEntry) int { return strings.Compare(a.Path, b.Path) })
 		}
 	}
 	t.mu.Lock()
@@ -391,7 +392,7 @@ func mergeStatusPathRows(old, fresh []git.FileEntry, paths []string) []git.FileE
 		seen[e.Path] = true
 		dedup = append(dedup, e)
 	}
-	sort.Slice(dedup, func(i, j int) bool { return dedup[i].Path < dedup[j].Path })
+	slices.SortFunc(dedup, func(a, b git.FileEntry) int { return strings.Compare(a.Path, b.Path) })
 	return dedup
 }
 
@@ -406,13 +407,37 @@ func statusPathTouched(e git.FileEntry, paths []string) bool {
 	return false
 }
 
-func hasPath(entries []git.FileEntry, path string) bool {
-	for _, e := range entries {
-		if e.Path == path {
-			return true
-		}
+// findEntry binary-searches a status snapshot, which is sorted by path.
+func findEntry(entries []git.FileEntry, path string) (git.FileEntry, bool) {
+	i, ok := slices.BinarySearchFunc(entries, path, func(e git.FileEntry, target string) int {
+		return strings.Compare(e.Path, target)
+	})
+	if !ok {
+		return git.FileEntry{}, false
 	}
-	return false
+	return entries[i], true
+}
+
+// hasPath reports whether path is in one side of the status snapshot.
+func hasPath(entries []git.FileEntry, path string) bool {
+	_, ok := findEntry(entries, path)
+	return ok
+}
+
+// changeEntry folds one path's staged and unstaged rows into the merged
+// shape without building the whole working set.
+func changeEntry(staged, unstaged []git.FileEntry, path string) git.FileEntry {
+	entry := git.FileEntry{Path: path}
+	a, b := byte(' '), byte(' ')
+	if st, ok := findEntry(staged, path); ok {
+		a, entry.Orig = files.RawMark(st, 0), st.Orig
+	}
+	if un, ok := findEntry(unstaged, path); ok {
+		b = files.RawMark(un, 1)
+	}
+	marks := [2]byte{a, b}
+	entry.Marks = string(marks[:])
+	return entry
 }
 
 // incFlag returns a row's stable included-checkbox signal.
@@ -536,7 +561,10 @@ func (t *workspaceTab) pruneChangesSelection(st, un []git.FileEntry) {
 		return
 	}
 	keep := make(map[string]struct{}, len(st)+len(un))
-	for _, f := range files.MergeChanges(st, un) {
+	for _, f := range st {
+		keep[f.Path] = struct{}{}
+	}
+	for _, f := range un {
 		keep[f.Path] = struct{}{}
 	}
 	for _, path := range t.changesSel.PeekKeys() {

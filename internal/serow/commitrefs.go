@@ -134,7 +134,7 @@ func (a *App) submitRefCreate() {
 		return
 	}
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	if dirty := len(files.MergeChanges(staged, unstaged)); dirty > 0 {
+	if dirty := files.ChangedCount(staged, unstaged); dirty > 0 {
 		a.mu.Lock()
 		a.branchPicker.switchRemote = ""
 		a.branchPicker.switchDetached = ""
@@ -159,7 +159,7 @@ func (a *App) checkoutCommit(t *workspaceTab, rev, label string) {
 		label = shortRev(rev)
 	}
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	if dirty := len(files.MergeChanges(staged, unstaged)); dirty > 0 {
+	if dirty := files.ChangedCount(staged, unstaged); dirty > 0 {
 		a.mu.Lock()
 		a.branchPicker.switchRemote = ""
 		a.branchPicker.switchCreateRev = ""

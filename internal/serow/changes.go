@@ -184,11 +184,13 @@ func (t *workspaceTab) changeSelRows(f git.FileEntry) []git.FileEntry {
 		return []git.FileEntry{f}
 	}
 	var rows []git.FileEntry
-	for _, r := range files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot()) {
-		if t.changesSel.PeekHas(r.Path) {
-			rows = append(rows, r)
+	files.WalkChanges(t.stagedSnapshot(), t.unstagedSnapshot(), func(path string, a, b byte, orig string) {
+		if !t.changesSel.PeekHas(path) {
+			return
 		}
-	}
+		marks := [2]byte{a, b}
+		rows = append(rows, git.FileEntry{Path: path, Marks: string(marks[:]), Orig: orig})
+	})
 	if len(rows) == 0 {
 		return []git.FileEntry{f}
 	}
@@ -284,15 +286,17 @@ func collapseChangesDirs(t *workspaceTab) map[string]bool {
 		return map[string]bool{}
 	}
 	closed := map[string]bool{}
-	for _, f := range files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot()) {
-		dir := filepath.Dir(f.Path)
-		if dir == "." || dir == "/" {
-			closed["(root)"] = false
-			continue
-		}
-		for dir != "." && dir != "/" {
-			closed[dir] = false
-			dir = filepath.Dir(dir)
+	for _, sec := range [][]git.FileEntry{t.stagedSnapshot(), t.unstagedSnapshot()} {
+		for _, f := range sec {
+			dir := filepath.Dir(f.Path)
+			if dir == "." || dir == "/" {
+				closed["(root)"] = false
+				continue
+			}
+			for dir != "." && dir != "/" {
+				closed[dir] = false
+				dir = filepath.Dir(dir)
+			}
 		}
 	}
 	return closed

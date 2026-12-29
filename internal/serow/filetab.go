@@ -363,22 +363,17 @@ func (t *workspaceTab) fileTabLabel(ft *fileTab) string {
 
 // fileTabDiffLetter reads the side's porcelain letter from the status rows.
 func fileTabDiffLetter(t *workspaceTab, path string, staged bool) string {
-	rows := files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
-	for _, f := range rows {
-		if f.Path != path {
-			continue
-		}
-		at := 1
-		if staged {
-			at = 0
-		}
-		if letter := files.RawMark(f, at); letter != ' ' {
-			return string(letter)
-		}
-		// the side's letter is blank; the other side tells the story
-		if letter := files.RawMark(f, 1-at); letter != ' ' {
-			return string(letter)
-		}
+	f := changeEntry(t.stagedSnapshot(), t.unstagedSnapshot(), path)
+	at := 1
+	if staged {
+		at = 0
+	}
+	if letter := files.RawMark(f, at); letter != ' ' {
+		return string(letter)
+	}
+	// the side's letter is blank; the other side tells the story
+	if letter := files.RawMark(f, 1-at); letter != ' ' {
+		return string(letter)
 	}
 	return "M"
 }

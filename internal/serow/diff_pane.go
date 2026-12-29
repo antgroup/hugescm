@@ -58,7 +58,6 @@ func (a *App) diffPane() {
 		return
 	}
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	rows := files.MergeChanges(staged, unstaged)
 	path := t.selFile
 	// A selection whose file left the status is no selection; the clean
 	// tree falls through to its recent-commits face even when the list
@@ -70,7 +69,7 @@ func (a *App) diffPane() {
 	// No selection: the empty state speaks inside the working pane card.
 	if path == "" {
 		// A clean tree shows recent commits; an un-picked tree keeps the note.
-		if len(rows) == 0 {
+		if !files.HasChanges(staged, unstaged) {
 			a.recentMain(tk, sz)
 			return
 		}
@@ -92,7 +91,6 @@ func (a *App) diffPane() {
 // paneVer so a landing re-aims and repaints in place.
 func (a *App) changesDiffFace(t *workspaceTab, tk theme, sz metrics) {
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	rows := files.MergeChanges(staged, unstaged)
 	path := t.selFile
 	if path != "" && !hasPath(staged, path) && !hasPath(unstaged, path) {
 		path = ""
@@ -114,7 +112,7 @@ func (a *App) changesDiffFace(t *workspaceTab, tk theme, sz metrics) {
 		}
 		a.applyDiffOptions(t.diffSeat.State)
 	}
-	a.diffHeader(t, nil, path, included, mode, rows, tk, sz)
+	a.diffHeader(t, nil, path, included, mode, changeEntry(staged, unstaged, path), tk, sz)
 	a.diffBody(t, path, mode, tk, sz)
 }
 
@@ -173,7 +171,7 @@ func (a *App) stashEmptyFace(t *workspaceTab, tk theme, sz metrics) {
 	canStash := b != nil && b.CanStashCreate()
 	dirty := false
 	if canStash {
-		dirty = len(files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())) > 0
+		dirty = files.HasChanges(t.stagedSnapshot(), t.unstagedSnapshot())
 	}
 	a.workPane(tk, sz, "stash pane", func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Padding(sz.Mid, sz.Pad)).Children(func() {

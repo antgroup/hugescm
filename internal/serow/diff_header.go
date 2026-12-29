@@ -34,7 +34,7 @@ func (a *App) wantDiff(t *workspaceTab, path string, mode diffMode) {
 }
 
 // diffHeader renders the patch title row, tallies and stage switch.
-func (a *App) diffHeader(t *workspaceTab, ft *fileTab, path string, included bool, mode diffMode, rows []git.FileEntry, tk theme, sz metrics) {
+func (a *App) diffHeader(t *workspaceTab, ft *fileTab, path string, included bool, mode diffMode, entry git.FileEntry, tk theme, sz metrics) {
 	// A narrow window leaves the header's words no room beside its
 	// controls: the comparison side keeps its icon and its accessible
 	// label, and the file name shrinks as the rest holds their seats.
@@ -55,13 +55,6 @@ func (a *App) diffHeader(t *workspaceTab, ft *fileTab, path string, included boo
 		if ft != nil && ft.group {
 			a.groupDiffHeader(t, ft, path, reveal, tk, sz)
 			return
-		}
-		entry := git.FileEntry{Path: path}
-		for _, f := range rows {
-			if f.Path == path {
-				entry = f
-				break
-			}
 		}
 		views.MarkTile(entry, tk, sz)
 		ui.Text(name).Style(s.FontSize(sz.BodySize), s.TextColor(tk.Ink), s.FontWeight(600), s.Shrink(1), s.MaxLines(1), s.MinWidth(0))

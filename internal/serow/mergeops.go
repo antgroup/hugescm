@@ -49,7 +49,7 @@ func (a *App) startMergeOp(t *workspaceTab, op, rev, label string) {
 		return
 	}
 	staged, unstaged := t.stagedSnapshot(), t.unstagedSnapshot()
-	if dirty := len(files.MergeChanges(staged, unstaged)); dirty > 0 {
+	if dirty := files.ChangedCount(staged, unstaged); dirty > 0 {
 		if label == "" {
 			label = rev
 		}

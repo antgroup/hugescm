@@ -8,7 +8,6 @@ import (
 
 	"github.com/antgroup/hugescm/internal/serow/chrome"
 	"github.com/antgroup/hugescm/internal/serow/files"
-	"github.com/antgroup/hugescm/internal/serow/git"
 	"github.com/antgroup/hugescm/internal/serow/i18n"
 	"github.com/antgroup/hugescm/internal/serow/views"
 )
@@ -172,15 +171,15 @@ func (a *App) listHeader(tk theme, sz metrics) {
 					return
 				}
 				counts := t.statusCountsOut.Get()
-				rows := t.statusRowsOut.Get()
-				if len(rows) == 0 {
-					rows = files.MergeChanges(t.stagedSnapshot(), t.unstagedSnapshot())
+				count := len(t.statusRowsOut.Get())
+				if count == 0 {
+					count = files.ChangedCount(t.stagedSnapshot(), t.unstagedSnapshot())
 				}
-				if len(rows) == 0 {
+				if count == 0 {
 					return
 				}
 				a.reviewChangesButton(t, tk, sz)
-				a.masterCheck(counts[0], rows, tk, sz)
+				a.masterCheck(counts[0], count, tk, sz)
 				a.changesViewButton(t, tk, sz)
 				// Stash rides the head and hides when the backend lacks the verb.
 				if b := t.backend; b != nil && b.CanStashCreate() {
@@ -259,13 +258,13 @@ func (a *App) refreshButton(tk theme, sz metrics) {
 }
 
 // masterCheck shows all-in, all-out or mixed across the rows.
-func (a *App) masterCheck(selected int, rows []git.FileEntry, tk theme, sz metrics) {
+func (a *App) masterCheck(selected, total int, tk theme, sz metrics) {
 	t := a.tab()
 	// The face is derived from the status, never stored: a click stages
 	// or unstages the set, and the next landed snapshot shows the result.
 	state := ui.CheckOff
 	switch {
-	case len(rows) > 0 && selected == len(rows):
+	case total > 0 && selected == total:
 		state = ui.CheckOn
 	case selected > 0:
 		state = ui.CheckMixed

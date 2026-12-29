@@ -542,11 +542,12 @@ func winSizeOf(c *ui.Context) func() (float32, float32) {
 }
 
 // floatDragHeader makes a pane head drag the float card; a press on a
-// head button hits the button, not the head.
+// head button hits the button, not the head. DragAxis claims both axes
+// so a touch drag moves the card instead of panning what surrounds it.
 func (a *App) floatDragHeader(el ui.Element, f *termFloat, p *termPane, win func() (float32, float32)) ui.Element {
 	var dragging bool
 	var start, base ui.Point
-	return el.OnPointer(func(ev ui.PointerEvent) {
+	return el.DragAxis().OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button != 0 || f.docking {
@@ -602,6 +603,19 @@ const (
 	floatEdgeSW
 	floatEdgeSE
 )
+
+// dragAxes is the edge's resize direction: one axis on straight
+// edges, both on corners, matching what resizeFloatBox reads.
+func (e floatEdge) dragAxes() []s.Axis {
+	switch e {
+	case floatEdgeN, floatEdgeS:
+		return []s.Axis{s.Vertical}
+	case floatEdgeE, floatEdgeW:
+		return []s.Axis{s.Horizontal}
+	default:
+		return nil
+	}
+}
 
 func (e floatEdge) name() string {
 	switch e {
@@ -682,7 +696,9 @@ func (a *App) floatResizeGrip(edge floatEdge, f *termFloat, win func() (float32,
 	const corner float32 = 12
 	var active bool
 	var start, basePos, baseSize ui.Point
-	box := ui.Box().Key(fmt.Sprintf("term-float-grip-%d-%s", f.id, edge.name())).Style(floatEdgeAttrs(edge, thickness, corner)...)
+	box := ui.Box().Key(fmt.Sprintf("term-float-grip-%d-%s", f.id, edge.name())).
+		Style(floatEdgeAttrs(edge, thickness, corner)...).
+		DragAxis(edge.dragAxes()...)
 	box.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:

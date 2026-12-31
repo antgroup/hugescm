@@ -483,3 +483,22 @@ func TestKittyDirectCursorScrollsAtBottom(t *testing.T) {
 		t.Fatalf("cursor=(%d,%d), want (3,2) (the image's last row)", line, col)
 	}
 }
+
+// TestImpliedKittyRefitsOnScaleChange: a live implied image keeps its physical size when the device scale flips, so the logical display rect recomputes against the new scale.
+func TestImpliedKittyRefitsOnScaleChange(t *testing.T) {
+	s := newTestSurface(t, 40, 12)
+	rs := s.NewRenderState()
+	s.SetCellSize(8, 16, 320, 192, 1)
+	s.Inject(kittyImageAPC(1000042, 100, 50))
+	rs.Update()
+	overs := rs.Overlays()
+	if len(overs) != 1 || overs[0].Data.DisplayWidth == nil || *overs[0].Data.DisplayWidth != 100 || *overs[0].Data.DisplayHeight != 50 {
+		t.Fatalf("scale-1 implied display = %+v, want 100x50", overs)
+	}
+	s.SetCellSize(8, 16, 320, 192, 2)
+	rs.Update()
+	overs = rs.Overlays()
+	if len(overs) != 1 || overs[0].Data.DisplayWidth == nil || *overs[0].Data.DisplayWidth != 50 || *overs[0].Data.DisplayHeight != 25 {
+		t.Fatalf("scale-2 implied display = %+v, want logical 50x25 (100x50 device)", overs)
+	}
+}

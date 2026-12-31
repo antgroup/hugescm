@@ -105,10 +105,10 @@ func TestGhosttySGRMultiAttrInternsOneStyle(t *testing.T) {
 	if !st.Flags.Has(grid.FlagBold) || !st.Flags.Has(grid.FlagItalic) || !st.Flags.Has(grid.FlagUnderline) {
 		t.Fatalf("burst style flags=%+v, want bold+italic+underline", st.Flags)
 	}
-	if st.FG != (grid.Color{Kind: grid.ColorSpec, R: 10, G: 20, B: 30}) {
+	if st.FG != (grid.RGBColor(10, 20, 30)) {
 		t.Fatalf("burst FG=%+v, want rgb(10,20,30)", st.FG)
 	}
-	if st.BG != (grid.Color{Kind: grid.ColorIndexed, Index: 200}) {
+	if st.BG != (grid.IndexedColor(200)) {
 		t.Fatalf("burst BG=%+v, want palette(200)", st.BG)
 	}
 	id := term.grid.CursorTemplate().StyleID()
@@ -121,7 +121,7 @@ func TestGhosttySGRMultiAttrInternsOneStyle(t *testing.T) {
 	if a := cellAt(term, 0, grid.Column(0)).StyleID(); a == id {
 		t.Fatal("cell A picked up the burst style id")
 	}
-	if got := term.grid.StyleContent(cellAt(term, 0, grid.Column(0)).StyleID()).FG; got != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}) {
+	if got := term.grid.StyleContent(cellAt(term, 0, grid.Column(0)).StyleID()).FG; got != (grid.NamedColorOf(grid.NamedRed)) {
 		t.Fatalf("cell A FG=%+v, want red", got)
 	}
 	// re-sending the burst reuses the id; the table does not grow.

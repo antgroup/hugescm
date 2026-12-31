@@ -1,8 +1,8 @@
-//go:build !serow_simd || !goexperiment.simd
+//go:build (!serow_simd || !goexperiment.simd) && !(wasm && serow_simd)
 
 package parser
 
-// scanners_std.go — the DEFAULT find* entry points (findOscBoundary / findStringC0 / findDcsBoundary; findNonPrintable lives in the per-arch scanner files) for every build without BOTH the serow_simd tag and the goexperiment.simd experiment; the swar* bodies live in scanners_swar.go so the serow_simd build can test its vector scanners against them (scanners_simd_parity_test.go).
+// scanners_std.go — the DEFAULT find* entry points (findOscBoundary / findStringC0 / findDcsBoundary; findNonPrintable lives in the per-arch scanner files) for every build without an active vector scanner path (amd64 asm / serow_simd experiment / wasm asm); the swar* bodies live in scanners_swar.go so the serow_simd build can test its vector scanners against them (scanners_simd_parity_test.go).
 
 func findOscBoundary(bytes []byte) int { return swarFindOscBoundary(bytes) }
 

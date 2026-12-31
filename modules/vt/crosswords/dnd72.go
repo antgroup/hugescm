@@ -1,4 +1,5 @@
 // dnd72.go is the kitty drag & drop protocol (OSC 72) command/encoding layer, a Go port of ghostty's kitty/dnd_command.zig + dnd_response.zig.
+
 package crosswords
 
 import (
@@ -195,10 +196,10 @@ type DND72Chunking struct {
 // Apply returns the effective metadata for one received frame.
 func (c *DND72Chunking) Apply(m DND72Metadata) DND72Metadata {
 	if c.active {
-		merged := c.meta
-		merged.More = m.More
+		copied := c.meta
+		copied.More = m.More
 		c.active = m.More
-		return merged
+		return copied
 	}
 	if m.More {
 		c.active = true

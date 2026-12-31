@@ -32,7 +32,7 @@ func TestGhosttySGRParserMultiple(t *testing.T) {
 	feed(term, "\x1b[1;31m")
 	feed(term, "\x1b[0;38;2;40;44;52m")
 	c := template(term)
-	want := grid.Color{Kind: grid.ColorSpec, R: 40, G: 44, B: 52}
+	want := grid.RGBColor(40, 44, 52)
 	if c.Flags != 0 || c.FG != want {
 		t.Fatalf("0;38;2;40;44;52m template=%+v want reset then fg(40,44,52)", c)
 	}
@@ -147,19 +147,19 @@ func TestGhosttySGRInvisible(t *testing.T) {
 func TestGhosttySGREightColor(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[31m")
-	if c := template(term).FG; c != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}) {
+	if c := template(term).FG; c != (grid.NamedColorOf(grid.NamedRed)) {
 		t.Fatalf("31m fg=%+v want red", c)
 	}
 	feed(term, "\x1b[43m")
-	if c := template(term).BG; c != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedYellow}) {
+	if c := template(term).BG; c != (grid.NamedColorOf(grid.NamedYellow)) {
 		t.Fatalf("43m bg=%+v want yellow", c)
 	}
 	feed(term, "\x1b[90m")
-	if c := template(term).FG; c != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightBlack}) {
+	if c := template(term).FG; c != (grid.NamedColorOf(grid.NamedLightBlack)) {
 		t.Fatalf("90m fg=%+v want bright black", c)
 	}
 	feed(term, "\x1b[103m")
-	if c := template(term).BG; c != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightYellow}) {
+	if c := template(term).BG; c != (grid.NamedColorOf(grid.NamedLightYellow)) {
 		t.Fatalf("103m bg=%+v want bright yellow", c)
 	}
 }
@@ -169,10 +169,10 @@ func TestGhosttySGR256Color(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[38;5;161;48;5;236m")
 	c := template(term)
-	if c.FG != (grid.Color{Kind: grid.ColorIndexed, Index: 161}) {
+	if c.FG != (grid.IndexedColor(161)) {
 		t.Fatalf("38;5;161 fg=%+v want Indexed{161}", c.FG)
 	}
-	if c.BG != (grid.Color{Kind: grid.ColorIndexed, Index: 236}) {
+	if c.BG != (grid.IndexedColor(236)) {
 		t.Fatalf("48;5;236 bg=%+v want Indexed{236}", c.BG)
 	}
 	narrow := newTerm(1, 2, 0)
@@ -185,7 +185,7 @@ func TestGhosttySGR256Color(t *testing.T) {
 		if cell.Char() != ch {
 			t.Fatalf("narrow (0,%d)=%q want %q", col, cell.Char(), ch)
 		}
-		if st := narrow.grid.StyleContent(cell.StyleID()); st.FG != (grid.Color{Kind: grid.ColorIndexed, Index: 161}) {
+		if st := narrow.grid.StyleContent(cell.StyleID()); st.FG != (grid.IndexedColor(161)) {
 			t.Fatalf("narrow (0,%d) fg=%+v want Indexed{161}", col, st.FG)
 		}
 	}
@@ -195,7 +195,7 @@ func TestGhosttySGR256Color(t *testing.T) {
 func TestGhosttySGR256UnderlineColor(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[58;5;9m")
-	if c := template(term).UnderlineColor; c != (grid.Color{Kind: grid.ColorIndexed, Index: 9}) {
+	if c := template(term).UnderlineColor; c != (grid.IndexedColor(9)) {
 		t.Fatalf("58;5;9 underline-color=%+v want Indexed{9}", c)
 	}
 }
@@ -204,7 +204,7 @@ func TestGhosttySGR256UnderlineColor(t *testing.T) {
 func TestGhosttySGR24BitBGColon(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[48:2:1:2:3m")
-	if c := template(term).BG; c != (grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}) {
+	if c := template(term).BG; c != (grid.RGBColor(1, 2, 3)) {
 		t.Fatalf("48:2:1:2:3 bg=%+v want rgb(1,2,3)", c)
 	}
 }
@@ -212,7 +212,7 @@ func TestGhosttySGR24BitBGColon(t *testing.T) {
 // Upstream: sgr.zig "sgr: underline color" (both colon forms, with and without a colorspace).
 func TestGhosttySGRUnderlineColorColon(t *testing.T) {
 	term := newTerm(1, 4, 0)
-	want := grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}
+	want := grid.RGBColor(1, 2, 3)
 	feed(term, "\x1b[58:2:1:2:3m")
 	if c := template(term).UnderlineColor; c != want {
 		t.Fatalf("58:2:1:2:3=%+v want rgb(1,2,3)", c)
@@ -244,8 +244,8 @@ func TestGhosttySGRDirectColorMissing(t *testing.T) {
 // Upstream: sgr.zig "sgr: direct fg/bg/underline ignore optional color space" — the colon form skips the colorspace id, the semicolon form does not.
 func TestGhosttySGRColonColorSpace(t *testing.T) {
 	term := newTerm(1, 4, 0)
-	skip := grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}
-	raw := grid.Color{Kind: grid.ColorSpec, R: 0, G: 1, B: 2}
+	skip := grid.RGBColor(1, 2, 3)
+	raw := grid.RGBColor(0, 1, 2)
 	feed(term, "\x1b[38:2:0:1:2:3m")
 	if c := template(term).FG; c != skip {
 		t.Fatalf("38:2:0:1:2:3 fg=%+v want rgb(1,2,3)", c)
@@ -278,8 +278,8 @@ func TestGhosttySGRUnderlineFgBg(t *testing.T) {
 	feed(term, "\x1b[4;38;2;255;247;219;48;2;242;93;147;4m")
 	c := template(term)
 	if !c.Flags.Has(grid.FlagUnderline) ||
-		c.FG != (grid.Color{Kind: grid.ColorSpec, R: 255, G: 247, B: 219}) ||
-		c.BG != (grid.Color{Kind: grid.ColorSpec, R: 242, G: 93, B: 147}) {
+		c.FG != (grid.RGBColor(255, 247, 219)) ||
+		c.BG != (grid.RGBColor(242, 93, 147)) {
 		t.Fatalf("template=%+v want underline + fg(255,247,219) + bg(242,93,147)", c)
 	}
 }
@@ -290,8 +290,8 @@ func TestGhosttySGRKakoune(t *testing.T) {
 	feed(term, "\x1b[0;4:3;38;2;175;175;215;58:2:0:190:80:70m")
 	c := template(term)
 	if c.Flags != grid.FlagUndercurl ||
-		c.FG != (grid.Color{Kind: grid.ColorSpec, R: 175, G: 175, B: 215}) ||
-		c.UnderlineColor != (grid.Color{Kind: grid.ColorSpec, R: 190, G: 80, B: 70}) {
+		c.FG != (grid.RGBColor(175, 175, 215)) ||
+		c.UnderlineColor != (grid.RGBColor(190, 80, 70)) {
 		t.Fatalf("kakoune template=%+v want reset+curly+fg(175,175,215)+ul(190,80,70)", c)
 	}
 }
@@ -302,9 +302,9 @@ func TestGhosttySGRKakouneUnderlineFgBg(t *testing.T) {
 	feed(term, "\x1b[4:3;38;2;51;51;51;48;2;170;170;170;58;2;255;97;136m")
 	c := template(term)
 	if !c.Flags.Has(grid.FlagUndercurl) ||
-		c.FG != (grid.Color{Kind: grid.ColorSpec, R: 51, G: 51, B: 51}) ||
-		c.BG != (grid.Color{Kind: grid.ColorSpec, R: 170, G: 170, B: 170}) ||
-		c.UnderlineColor != (grid.Color{Kind: grid.ColorSpec, R: 255, G: 97, B: 136}) {
+		c.FG != (grid.RGBColor(51, 51, 51)) ||
+		c.BG != (grid.RGBColor(170, 170, 170)) ||
+		c.UnderlineColor != (grid.RGBColor(255, 97, 136)) {
 		t.Fatalf("kakoune#5930 template=%+v want curly+fg/bg/underline triple", c)
 	}
 }
@@ -341,7 +341,7 @@ func TestGhosttySGRDirectColonTooMany(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[38:2:0:1:2:3:4;1m")
 	c := template(term)
-	if c.FG != (grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}) || !c.Flags.Has(grid.FlagBold) {
+	if c.FG != (grid.RGBColor(1, 2, 3)) || !c.Flags.Has(grid.FlagBold) {
 		t.Fatalf("38:2:0:1:2:3:4;1m template=%+v want basco's current behavior: rgb(1,2,3)+bold", c)
 	}
 }
@@ -351,7 +351,7 @@ func TestGhosttySGRDirectColonColorSpaceExtra(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[38:2:0:1:2:3;1m")
 	c := template(term)
-	if c.FG != (grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}) || !c.Flags.Has(grid.FlagBold) {
+	if c.FG != (grid.RGBColor(1, 2, 3)) || !c.Flags.Has(grid.FlagBold) {
 		t.Fatalf("38:2:0:1:2:3;1m template=%+v want rgb(1,2,3)+bold", c)
 	}
 }
@@ -361,7 +361,7 @@ func TestGhosttySGRDirectColonNoColorSpaceExtra(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	feed(term, "\x1b[38:2:1:2:3;1m")
 	c := template(term)
-	if c.FG != (grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}) || !c.Flags.Has(grid.FlagBold) {
+	if c.FG != (grid.RGBColor(1, 2, 3)) || !c.Flags.Has(grid.FlagBold) {
 		t.Fatalf("38:2:1:2:3;1m template=%+v want rgb(1,2,3)+bold", c)
 	}
 }
@@ -398,7 +398,7 @@ func TestGhosttySGRResetLayering(t *testing.T) {
 		t.Fatalf("22m flags=%+v want bold/dim cleared, italic kept", c.Flags)
 	}
 	feed(term, "\x1b[39m")
-	if c := template(term); !c.FG.IsDefault() || c.BG != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedYellow}) {
+	if c := template(term); !c.FG.IsDefault() || c.BG != (grid.NamedColorOf(grid.NamedYellow)) {
 		t.Fatalf("39m fg=%+v bg=%+v want fg default, bg yellow kept", c.FG, c.BG)
 	}
 }

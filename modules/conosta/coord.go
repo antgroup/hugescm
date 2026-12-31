@@ -9,4 +9,6 @@ import (
 type COORD = condrv.COORD
 
 // consoleCoord converts the model read face's coordinate into the Win32 COORD.
-func consoleCoord(c console.Coord) COORD { return COORD{X: c.X, Y: c.Y} } //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func consoleCoord(c console.Coord) COORD { return COORD{X: c.X, Y: c.Y} }

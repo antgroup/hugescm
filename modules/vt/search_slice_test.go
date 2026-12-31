@@ -6,6 +6,7 @@ package vt
 // scan publishes.
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -126,5 +127,14 @@ func TestSearchGridSlice_StampedEpoch(t *testing.T) {
 	}
 	if epoch != surf.SearchEpoch() {
 		t.Fatalf("slice epoch %d != the surface's %d", epoch, surf.SearchEpoch())
+	}
+}
+
+func TestSearchGridSliceHugeRowsBudgetDoesNotOverflow(t *testing.T) {
+	surf := searchSurface(t, 10, 3, 0, "one\r\ntwo\r\nthree")
+	top, _ := surf.SearchLineRange()
+	m, _, _, _ := surf.SearchGridSlice("two", SearchOptions{}, top, math.MaxInt32)
+	if len(m) != 1 || m[0].Line != 1 {
+		t.Fatalf("huge-budget matches = %+v, want line 1", m)
 	}
 }

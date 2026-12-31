@@ -89,6 +89,14 @@ func FuzzInjectSurface(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		s := newFuzzSurface(t, 24, 8, 40)
 		s.Inject(data) // panic/hang guard: the model must swallow anything
+		rs := s.NewRenderState()
+		rs.Update()
+		for _, o := range rs.Overlays() {
+			validateFuzzGraphic(t, "overlay", o.Data)
+		}
+		for _, v := range rs.VirtualImages() {
+			validateFuzzGraphic(t, "virtual", v.Data)
+		}
 	})
 }
 

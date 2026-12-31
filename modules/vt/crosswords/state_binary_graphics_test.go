@@ -3,6 +3,7 @@ package crosswords
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestStateBinaryGraphicsRoundTrip(t *testing.T) {
 		ColorType: graphics.ColorTypeRGBA,
 		Pixels:    storePixels,
 		IsOpaque:  true,
-	})
+	}, false)
 	feed(source, "\x1b_Ga=p,U=1,i=9,p=2,c=1,r=1,X=3,Y=4,z=-2\x1b\\")
 	if len(source.graphics) != 1 || len(source.kittyImages) != 1 || len(source.kittyVirtualPlacements) != 1 {
 		t.Fatalf("source graphics=%d store=%d virtual=%d", len(source.graphics), len(source.kittyImages), len(source.kittyVirtualPlacements))
@@ -158,8 +159,7 @@ func TestStateBinarySnapshotsLargePendingAPC(t *testing.T) {
 	assertSameState(t, src, dst)
 }
 
-// TestStateBinarySnapshotsLargePendingString: a pending string past the old 64 KiB cap (a full PTY
-// read) crosses the snapshot boundary and keeps parsing identically afterwards.
+// TestStateBinarySnapshotsLargePendingString pins a pending string past 64 KiB crossing the snapshot boundary.
 func TestStateBinarySnapshotsLargePendingString(t *testing.T) {
 	src := newTerm(24, 80, 10)
 	src.Advance([]byte("\x1b^" + strings.Repeat("pm", 128<<10)))
@@ -174,4 +174,114 @@ func TestStateBinarySnapshotsLargePendingString(t *testing.T) {
 	src.Advance([]byte("\x1b\\after"))
 	dst.Advance([]byte("\x1b\\after"))
 	assertVisibleSame(t, src, dst)
+}
+
+func TestStateBinaryAnimationLengthValidation(t *testing.T) {
+	img := graphics.GraphicData{
+		ID:        graphics.NewGraphicID(graphics.KittyImageKey(7)),
+		Width:     2,
+		Height:    2,
+		ColorType: graphics.ColorTypeRGBA,
+		Pixels:    make([]byte, 16),
+	}
+	valid := &kittyAnimation{
+		rootPixels: make([]byte, 16),
+		frames:     []kittyAnimFrame{{data: make([]byte, 16), gapMS: 20}},
+		currentIdx: 1,
+	}
+	src := newTerm(4, 10, 0)
+	src.kittyImages = map[uint32]graphics.GraphicData{7: img}
+	src.kittyAnimations = map[uint32]*kittyAnimation{7: valid}
+	blob, ok := src.EncodeStateBinary()
+	if !ok {
+		t.Fatal("EncodeStateBinary refused valid animation")
+	}
+	dst := newTerm(4, 10, 0)
+	if err := dst.ApplyStateBinary(blob); err != nil {
+		t.Fatalf("ApplyStateBinary(valid animation): %v", err)
+	}
+	if anim := dst.kittyAnimations[7]; anim == nil || len(anim.frames) != 1 || anim.currentIdx != 1 || len(anim.frames[0].data) != 16 {
+		t.Fatalf("restored animation = %+v", anim)
+	}
+
+	bad := []struct {
+		name string
+		anim *kittyAnimation
+	}{
+		{"short root", &kittyAnimation{rootPixels: make([]byte, 15), frames: []kittyAnimFrame{{data: make([]byte, 16)}}}},
+		{"short frame", &kittyAnimation{rootPixels: make([]byte, 16), frames: []kittyAnimFrame{{data: make([]byte, 15)}}}},
+		{"empty frame", &kittyAnimation{rootPixels: make([]byte, 16), frames: []kittyAnimFrame{{data: nil}}}},
+	}
+	for _, tc := range bad {
+		s := newTerm(4, 10, 0)
+		s.kittyImages = map[uint32]graphics.GraphicData{7: img}
+		s.kittyAnimations = map[uint32]*kittyAnimation{7: tc.anim}
+		blob, ok := s.EncodeStateBinary()
+		if !ok {
+			t.Fatalf("%s: EncodeStateBinary refused", tc.name)
+		}
+		d := newTerm(4, 10, 0)
+		if err := d.ApplyStateBinary(blob); !errors.Is(err, ErrBadState) {
+			t.Fatalf("%s: ApplyStateBinary err=%v, want ErrBadState", tc.name, err)
+		}
+	}
+
+	// Animation id without a stored image must reject.
+	s := newTerm(4, 10, 0)
+	s.kittyAnimations = map[uint32]*kittyAnimation{9: {rootPixels: make([]byte, 16)}}
+	blob, ok = s.EncodeStateBinary()
+	if !ok {
+		t.Fatal("missing-image EncodeStateBinary refused")
+	}
+	d := newTerm(4, 10, 0)
+	if err := d.ApplyStateBinary(blob); !errors.Is(err, ErrBadState) {
+		t.Fatalf("missing image err=%v, want ErrBadState", err)
+	}
+}
+
+// TestStateBinaryNormalizesPendingKittyCommandFields: out-of-range q=/C= must not make the encoder emit a blob its own decoder rejects.
+func TestStateBinaryNormalizesPendingKittyCommandFields(t *testing.T) {
+	px := base64.StdEncoding.EncodeToString([]byte{255, 0, 0, 255})
+	for _, tc := range []struct {
+		control string
+		quiet   uint8
+		move    uint8
+	}{
+		{"q=7", 2, 0},
+		{"q=256", 2, 0},
+		{"C=2", 0, 0},
+		{"C=1", 0, 1},
+	} {
+		src := newTerm(24, 80, 10)
+		src.Advance([]byte("\x1b_Ga=t,f=32,s=1,v=1,i=9,m=1," + tc.control + ";" + px + "\x1b\\"))
+		if len(src.kittyChunked) != 1 {
+			t.Fatalf("%s: pending chunk not stashed", tc.control)
+		}
+		dest := binaryRoundTrip(t, src)
+		stash := dest.kittyChunked[9]
+		if stash == nil || stash.cmd.quiet != tc.quiet || stash.cmd.cursorMove != tc.move {
+			t.Fatalf("%s: restored cmd = %+v, want quiet=%d cursorMove=%d", tc.control, stash, tc.quiet, tc.move)
+		}
+	}
+}
+
+// TestStateBinaryRefusesOversizeAnimationFrameTable: the encoder must refuse a frame table the decoder's stateMaxTable cap rejects.
+func TestStateBinaryRefusesOversizeAnimationFrameTable(t *testing.T) {
+	img := graphics.GraphicData{
+		ID:        graphics.NewGraphicID(graphics.KittyImageKey(7)),
+		Width:     2,
+		Height:    2,
+		ColorType: graphics.ColorTypeRGBA,
+		Pixels:    make([]byte, 16),
+	}
+	frames := make([]kittyAnimFrame, stateMaxTable+1)
+	for i := range frames {
+		frames[i] = kittyAnimFrame{data: make([]byte, 16)}
+	}
+	src := newTerm(4, 10, 0)
+	src.kittyImages = map[uint32]graphics.GraphicData{7: img}
+	src.kittyAnimations = map[uint32]*kittyAnimation{7: {rootPixels: make([]byte, 16), frames: frames}}
+	if _, ok := src.EncodeStateBinary(); ok {
+		t.Fatal("EncodeStateBinary accepted a frame table past stateMaxTable")
+	}
 }

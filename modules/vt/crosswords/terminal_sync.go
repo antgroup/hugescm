@@ -13,6 +13,9 @@ var syncUpdateTimeout = 150 * time.Millisecond
 // syncBufferSize is the max bytes buffered for one synchronized update (2 MiB); a var so tests can shrink it.
 var syncBufferSize = 0x200000 // 2 MiB
 
+// syncRetainCap bounds the buffer backing kept between frames.
+const syncRetainCap = 64 << 10
+
 // syncEscapeLen is the byte length of the BSU/ESU CSI escapes ("\x1b[?2026h").
 const syncEscapeLen = 8
 
@@ -148,5 +151,9 @@ func (t *Crosswords) disarmSync() { t.sync.deadline = time.Time{} }
 // clearSync drops the deadline and the buffered frame after a successful flush.
 func (t *Crosswords) clearSync() {
 	t.sync.deadline = time.Time{}
+	if cap(t.sync.buffer) > syncRetainCap {
+		t.sync.buffer = nil
+		return
+	}
 	t.sync.buffer = t.sync.buffer[:0]
 }

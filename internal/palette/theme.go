@@ -42,28 +42,28 @@ func (t Theme) ResolveColor(c grid.Color, isFG bool, rs *vt.RenderState) style.C
 	if !isFG {
 		defaulted = PaletteSpecial(rs, t.BG, grid.NamedBackground)
 	}
-	switch c.Kind {
+	switch c.Kind() {
 	case grid.ColorDefault:
 		return defaulted
 	case grid.ColorIndexed:
-		if rgb, ok := rs.PaletteColor(int(c.Index)); ok {
+		if rgb, ok := rs.PaletteColor(int(c.Index())); ok {
 			return style.RGB(rgb.R, rgb.G, rgb.B)
 		}
-		return IndexedColor(t, int(c.Index))
+		return IndexedColor(t, int(c.Index()))
 	case grid.ColorSpec:
-		return style.RGB(c.R, c.G, c.B)
+		return style.RGB(c.R(), c.G(), c.B())
 	case grid.ColorNamed:
 		switch {
-		case c.Named == grid.NamedForeground:
+		case c.Named() == grid.NamedForeground:
 			return PaletteSpecial(rs, t.FG, grid.NamedForeground)
-		case c.Named == grid.NamedBackground:
+		case c.Named() == grid.NamedBackground:
 			return PaletteSpecial(rs, t.BG, grid.NamedBackground)
-		case c.Named == grid.NamedLightForeground:
+		case c.Named() == grid.NamedLightForeground:
 			return t.ANSI[15]
-		case c.Named >= grid.NamedLightBlack && c.Named <= grid.NamedLightWhite:
-			return t.ANSI[8+int(c.Named-grid.NamedLightBlack)]
-		case c.Named < 16:
-			return t.ANSI[int(c.Named)]
+		case c.Named() >= grid.NamedLightBlack && c.Named() <= grid.NamedLightWhite:
+			return t.ANSI[8+int(c.Named()-grid.NamedLightBlack)]
+		case c.Named() < 16:
+			return t.ANSI[int(c.Named())]
 		}
 		return defaulted
 	}
@@ -106,7 +106,7 @@ func (t Theme) ColorSlot(slot int) *crosswords.ColorRGB {
 	return &cc
 }
 
-// SpecialColor answers OSC 5/13..19 color queries.
+// SpecialColor answers OSC 5/13..19 and OSC 21 special color queries.
 func (t Theme) SpecialColor(kind crosswords.SpecialColor) *crosswords.ColorRGB {
 	var c style.Color
 	switch kind {
@@ -114,6 +114,11 @@ func (t Theme) SpecialColor(kind crosswords.SpecialColor) *crosswords.ColorRGB {
 		c = t.Sel
 	case crosswords.SpecialHighlightForeground:
 		c = t.FG
+	case crosswords.SpecialCursorText:
+		c = t.CursorAccent
+		if c.A == 0 {
+			c = t.BG
+		}
 	default:
 		return nil
 	}

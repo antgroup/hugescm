@@ -14,48 +14,113 @@ func appendStyleSGR(b []byte, style grid.Style, attr, defaultAttr Attr) []byte {
 	if style == (grid.Style{}) {
 		return appendAttrSGR(b, attr, defaultAttr)
 	}
-	// reset first so no facet leaks from the previous run; 24 slots cover every facet without heap growth.
-	var scratch [24]int
-	params := scratch[:1]
-	params[0] = 0
-	for _, f := range [...]struct {
-		flag grid.CellFlags
-		code int
-	}{
-		{grid.FlagBold, 1},
-		{grid.FlagDim, 2},
-		{grid.FlagItalic, 3},
-		{grid.FlagUnderline, 4},
-		{grid.FlagBlink, 5},
-		{grid.FlagInverse, 7},
-		{grid.FlagHide, 8},
-		{grid.FlagStrikeout, 9},
-	} {
-		if style.Flags&f.flag != 0 {
-			params = append(params, f.code)
-		}
+	// reset first so no facet leaks from the previous run.
+	b = append(b, "\x1b[0"...)
+	addInt := func(v int) {
+		b = append(b, ';')
+		b = strconv.AppendInt(b, int64(v), 10)
 	}
-	params = appendColorParams(params, style.FG, 30, 38)
-	params = appendColorParams(params, style.BG, 40, 48)
-	if style.UnderlineColor.Kind != grid.ColorDefault {
-		params = append(params, 58)
-		params = appendExtendedColor(params, style.UnderlineColor)
+	addStr := func(s string) {
+		b = append(b, ';')
+		b = append(b, s...)
 	}
-	b = append(b, "\x1b["...)
-	for i, p := range params {
-		if i > 0 {
-			b = append(b, ';')
-		}
-		b = strconv.AppendInt(b, int64(p), 10)
+	if style.Flags&grid.FlagBold != 0 {
+		addInt(1)
+	}
+	if style.Flags&grid.FlagDim != 0 {
+		addInt(2)
+	}
+	if style.Flags&grid.FlagItalic != 0 {
+		addInt(3)
+	}
+	switch {
+	case style.Flags.Has(grid.FlagUnderline):
+		addInt(4)
+	case style.Flags.Has(grid.FlagDoubleUnderline):
+		addStr("4:2")
+	case style.Flags.Has(grid.FlagUndercurl):
+		addStr("4:3")
+	case style.Flags.Has(grid.FlagDottedUnderline):
+		addStr("4:4")
+	case style.Flags.Has(grid.FlagDashedUnderline):
+		addStr("4:5")
+	}
+	if style.Flags&grid.FlagBlink != 0 {
+		addInt(5)
+	}
+	if style.Flags&grid.FlagInverse != 0 {
+		addInt(7)
+	}
+	if style.Flags&grid.FlagHide != 0 {
+		addInt(8)
+	}
+	if style.Flags&grid.FlagStrikeout != 0 {
+		addInt(9)
+	}
+	b = appendColorParamsB(b, style.FG, 30, 38)
+	b = appendColorParamsB(b, style.BG, 40, 48)
+	if style.UnderlineColor.Kind() != grid.ColorDefault {
+		addInt(58)
+		b = appendExtendedColorB(b, style.UnderlineColor)
 	}
 	return append(b, 'm')
+}
+
+// appendColorParamsB appends one fg/bg slot; base+0..7 and base+60..67 cover 16 colors, 5;n / 2;r;g;b the rest.
+func appendColorParamsB(b []byte, c grid.Color, base, extended int) []byte {
+	add := func(vs ...int) {
+		for _, v := range vs {
+			b = append(b, ';')
+			b = strconv.AppendInt(b, int64(v), 10)
+		}
+	}
+	switch c.Kind() {
+	case grid.ColorNamed:
+		if c.Named() > 15 {
+			return b
+		}
+		if c.Named() < 8 {
+			add(base + int(c.Named()))
+		} else {
+			add(base + 60 + int(c.Named()-8))
+		}
+	case grid.ColorIndexed:
+		switch {
+		case c.Index() < 8:
+			add(base + int(c.Index()))
+		case c.Index() < 16:
+			add(base + 60 + int(c.Index()-8))
+		default:
+			add(extended, 5, int(c.Index()))
+		}
+	case grid.ColorSpec:
+		add(extended, 2, int(c.R()), int(c.G()), int(c.B()))
+	}
+	return b
+}
+
+// appendExtendedColorB appends the 5;n / 2;r;g;b tail for the 58 underline-color slot.
+func appendExtendedColorB(b []byte, c grid.Color) []byte {
+	add := func(vs ...int) {
+		for _, v := range vs {
+			b = append(b, ';')
+			b = strconv.AppendInt(b, int64(v), 10)
+		}
+	}
+	if c.Kind() == grid.ColorSpec {
+		add(2, int(c.R()), int(c.G()), int(c.B()))
+	} else if c.Kind() == grid.ColorIndexed {
+		add(5, int(c.Index()))
+	}
+	return b
 }
 
 // appendAttrSGR appends the legacy 16-color SGR for attr, compared against defaultAttr.
 func appendAttrSGR(b []byte, attr, defaultAttr Attr) []byte {
 	const fgFacet = ForegroundBlue | ForegroundGreen | ForegroundRed | ForegroundIntensity
 	const bgFacet = BackgroundBlue | BackgroundGreen | BackgroundRed | BackgroundIntensity
-	if attr&(fgFacet|bgFacet) == defaultAttr&(fgFacet|bgFacet) && attr&CommonLvbReverseVideo == defaultAttr&CommonLvbReverseVideo {
+	const facet = fgFacet | bgFacet | CommonLvbReverseVideo | CommonLvbUnderscore
+	if attr&facet == defaultAttr&facet {
 		return append(b, "\x1b[m"...)
 	}
 	b = append(b, "\x1b["...)
@@ -87,44 +152,14 @@ func appendAttrSGR(b []byte, attr, defaultAttr Attr) []byte {
 	} else {
 		add(27)
 	}
+	if (attr & CommonLvbUnderscore) != (defaultAttr & CommonLvbUnderscore) {
+		if attr&CommonLvbUnderscore != 0 {
+			add(4)
+		} else {
+			add(24)
+		}
+	}
 	return append(b, 'm')
-}
-
-// appendColorParams appends one fg/bg slot; base+0..7 and base+60..67 cover 16 colors, 5;n / 2;r;g;b the rest.
-func appendColorParams(params []int, c grid.Color, base, extended int) []int {
-	switch c.Kind {
-	case grid.ColorNamed:
-		if c.Named > 15 {
-			return params
-		}
-		if c.Named < 8 {
-			return append(params, base+int(c.Named))
-		}
-		return append(params, base+60+int(c.Named-8))
-	case grid.ColorIndexed:
-		switch {
-		case c.Index < 8:
-			return append(params, base+int(c.Index))
-		case c.Index < 16:
-			return append(params, base+60+int(c.Index-8))
-		default:
-			return append(append(params, extended, 5), int(c.Index))
-		}
-	case grid.ColorSpec:
-		return append(append(params, extended), 2, int(c.R), int(c.G), int(c.B))
-	}
-	return params
-}
-
-// appendExtendedColor appends the 5;n / 2;r;g;b tail for the 58 underline-color slot.
-func appendExtendedColor(params []int, c grid.Color) []int {
-	if c.Kind == grid.ColorSpec {
-		return append(params, 2, int(c.R), int(c.G), int(c.B))
-	}
-	if c.Kind == grid.ColorIndexed {
-		return append(params, 5, int(c.Index))
-	}
-	return params
 }
 
 // RenderRect serializes an inclusive grid rect as explicit CUP + SGR runs + text, ending on the
@@ -226,7 +261,7 @@ func appendCellText(b []byte, g *grid.Grid, c grid.Cell) []byte {
 		b = utf8.AppendRune(b, c.Char())
 	}
 	if ex := g.ExtrasContent(c.ExtrasID()); ex != nil {
-		for _, r := range ex.Zerowidth {
+		for _, r := range ex.ZeroWidth {
 			b = utf8.AppendRune(b, r)
 		}
 	}
@@ -239,7 +274,7 @@ func cellTextASCII(g *grid.Grid, c grid.Cell) bool {
 		return false
 	}
 	if ex := g.ExtrasContent(c.ExtrasID()); ex != nil {
-		for _, r := range ex.Zerowidth {
+		for _, r := range ex.ZeroWidth {
 			if r >= 0x80 {
 				return false
 			}

@@ -208,6 +208,7 @@ const (
 	statusInvalidParameter uint32 = 0xC000000D // STATUS_INVALID_PARAMETER
 	statusBufferTooSmall   uint32 = 0xC0000023 // STATUS_BUFFER_TOO_SMALL
 	statusNotSupported     uint32 = 0xC00000BB // STATUS_NOT_SUPPORTED → Win32 ERROR_NOT_SUPPORTED (50), NOT errno 8.
+	statusInvalidHandle    uint32 = 0xC0000008 // STATUS_INVALID_HANDLE
 	statusAlerted          uint32 = 0x00000101 // STATUS_ALERTED: Ctrl-C ended a cooked read.
 )
 
@@ -309,14 +310,13 @@ type consoleReadConsoleMsg struct {
 	NumBytes        uint32
 }
 
-// consoleReadDataCapacity is the max text bytes a ReadConsole reply can carry: client OutputSize minus the descriptor, clamped to the local 4 KB body.
+// consoleReadDataCapacity is the max text bytes a ReadConsole reply can carry: client OutputSize minus the fixed descriptor.
 func consoleReadDataCapacity(outputSize uint32) uint32 {
 	const descriptorSize = uint32(unsafe.Sizeof(consoleReadConsoleMsg{}))
-	localCap := uint32(ioMsgBodySize) - uint32(headerSize) - descriptorSize
 	if outputSize <= descriptorSize {
 		return 0
 	}
-	return min(outputSize-descriptorSize, localCap)
+	return outputSize - descriptorSize
 }
 
 // CONSOLE_GETCURSORINFO_MSG / CONSOLE_SETCURSORINFO_MSG {ULONG CursorSize; BOOLEAN Visible}: 8 bytes.

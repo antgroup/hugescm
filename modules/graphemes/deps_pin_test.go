@@ -1,6 +1,6 @@
 package graphemes
 
-// deps_pin_test.go — uax29/graphemes rides in the pkg/vt copy-out set (README §Copying) and must stay a stdlib-only leaf for that to hold.
+// deps_pin_test.go — modules/graphemes rides in the modules/vt copy-out set (README §Copying) and must stay a stdlib-only leaf for that to hold.
 
 import (
 	"errors"

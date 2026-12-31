@@ -3,7 +3,7 @@ package grid
 import "testing"
 
 // rowOf builds a one-cell row holding content, leaving the other columns blank.
-func rowOf(columns int, content rune) Row {
+func rowOf(columns int, content rune) RowBuf {
 	r := NewRow(columns)
 	cell := r.Mut(Column(0))
 	*cell = cell.WithChar(content)
@@ -11,11 +11,11 @@ func rowOf(columns int, content rune) Row {
 }
 
 func coldStorage() *Storage {
-	rows := make([]Row, 6)
+	rows := make([]RowBuf, 6)
 	for i := range 2 {
 		rows[i] = rowOf(4, '.')
 	}
-	s := WithCapacity(2, 4)
+	s := NewStorage(2, 4)
 	s.ReplaceInner(rows)
 	return s
 }
@@ -23,15 +23,23 @@ func coldStorage() *Storage {
 // TestStorageColdPagesMaterializeOnRow: rows stay encoded until Row reaches their page.
 func TestStorageColdPagesMaterializeOnRow(t *testing.T) {
 	s := coldStorage()
+	live, slots := 0, 0
+	for i := range s.pages.pages {
+		live += s.pages.pages[i].live
+		slots += s.pages.pages[i].slots
+	}
+	if live != 2 || slots != 2 {
+		t.Fatalf("cold restore allocated placeholder slots: live=%d slots=%d, want 2/2", live, slots)
+	}
 	decoded := 0
 	s.SetColdPages([]ColdPage{
-		{Start: 2, Count: 2, Decode: func() []Row {
+		{Start: 2, Count: 2, Decode: func() []RowBuf {
 			decoded++
-			return []Row{rowOf(4, 'a'), rowOf(4, 'b')}
+			return []RowBuf{rowOf(4, 'a'), rowOf(4, 'b')}
 		}},
-		{Start: 4, Count: 2, Decode: func() []Row {
+		{Start: 4, Count: 2, Decode: func() []RowBuf {
 			decoded++
-			return []Row{rowOf(4, 'c'), rowOf(4, 'd')}
+			return []RowBuf{rowOf(4, 'c'), rowOf(4, 'd')}
 		}},
 	})
 
@@ -54,14 +62,14 @@ func TestStorageColdPagesMaterializeOnRows(t *testing.T) {
 	s := coldStorage()
 	decoded := 0
 	s.SetColdPages([]ColdPage{
-		{Start: 2, Count: 2, Decode: func() []Row { decoded++; return []Row{rowOf(4, 'a'), rowOf(4, 'b')} }},
-		{Start: 4, Count: 2, Decode: func() []Row { decoded++; return []Row{rowOf(4, 'c'), rowOf(4, 'd')} }},
+		{Start: 2, Count: 2, Decode: func() []RowBuf { decoded++; return []RowBuf{rowOf(4, 'a'), rowOf(4, 'b')} }},
+		{Start: 4, Count: 2, Decode: func() []RowBuf { decoded++; return []RowBuf{rowOf(4, 'c'), rowOf(4, 'd')} }},
 	})
-	rows := s.Rows()
+	s.materializeAll()
 	if decoded != 2 {
-		t.Fatalf("Rows decoded=%d want 2 pages", decoded)
+		t.Fatalf("materializeAll decoded=%d want 2 pages", decoded)
 	}
-	if got := string(rows[5].At(0).Char()); got != "d" {
+	if got := string(s.rowAtPhysical(5).At(0).Char()); got != "d" {
 		t.Fatalf("physical row 5 = %q want d", got)
 	}
 }
@@ -72,8 +80,8 @@ func TestStorageColdPagesSurviveRotate(t *testing.T) {
 	s := coldStorage()
 	decoded := 0
 	s.SetColdPages([]ColdPage{
-		{Start: 2, Count: 2, Decode: func() []Row { decoded++; return []Row{rowOf(4, 'a'), rowOf(4, 'b')} }},
-		{Start: 4, Count: 2, Decode: func() []Row { decoded++; return []Row{rowOf(4, 'c'), rowOf(4, 'd')} }},
+		{Start: 2, Count: 2, Decode: func() []RowBuf { decoded++; return []RowBuf{rowOf(4, 'a'), rowOf(4, 'b')} }},
+		{Start: 4, Count: 2, Decode: func() []RowBuf { decoded++; return []RowBuf{rowOf(4, 'c'), rowOf(4, 'd')} }},
 	})
 	s.Rotate(-1)
 	if decoded != 0 {
@@ -85,5 +93,25 @@ func TestStorageColdPagesSurviveRotate(t *testing.T) {
 	}
 	if decoded != 1 {
 		t.Fatalf("decoded=%d want 1 page", decoded)
+	}
+}
+
+// TestStorageColdDecodeFailureDropsPage: a failing page must not stall materializeAll.
+func TestStorageColdDecodeFailureDropsPage(t *testing.T) {
+	s := coldStorage()
+	calls := 0
+	s.SetColdPages([]ColdPage{
+		{Start: 2, Count: 2, Decode: func() []RowBuf { calls++; return nil }},
+		{Start: 4, Count: 2, Decode: func() []RowBuf {
+			calls++
+			return []RowBuf{rowOf(4, 'c'), rowOf(4, 'd')}
+		}},
+	})
+	s.materializeAll()
+	if calls != 2 {
+		t.Fatalf("materializeAll decode calls = %d, want 2", calls)
+	}
+	if len(s.cold) != 0 {
+		t.Fatalf("cold pages left = %d, want 0", len(s.cold))
 	}
 }

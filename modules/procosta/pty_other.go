@@ -27,4 +27,5 @@ func (*terminal) size() (Size, error)               { return Size{}, errors.ErrU
 func (*terminal) pgid() (int, error)                { return 0, errors.ErrUnsupported }
 func (*terminal) processEvents() <-chan ProcEvent   { return nil }
 func (*terminal) pid() int                          { return 0 }
+func (*terminal) reap()                             {}
 func (*terminal) close() error                      { return errors.ErrUnsupported }

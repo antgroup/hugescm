@@ -54,7 +54,7 @@ var sgrPalette = [16]uint32{
 func StyleOf(attr, defaultAttr Attr) grid.Style {
 	var st grid.Style
 	if attr&fgAll != defaultAttr&fgAll {
-		st.FG = grid.Color{Kind: grid.ColorIndexed, Index: uint8(sgrColor[attr&0x7])}
+		st.FG = grid.IndexedColor(uint8(sgrColor[attr&0x7]))
 		if attr&ForegroundIntensity != 0 {
 			st.Flags |= grid.FlagBold
 		}
@@ -64,7 +64,7 @@ func StyleOf(attr, defaultAttr Attr) grid.Style {
 		if attr&BackgroundIntensity != 0 {
 			idx += 8
 		}
-		st.BG = grid.Color{Kind: grid.ColorIndexed, Index: idx}
+		st.BG = grid.IndexedColor(idx)
 	}
 	if attr&CommonLvbReverseVideo != 0 && defaultAttr&CommonLvbReverseVideo == 0 {
 		st.Flags |= grid.FlagInverse
@@ -78,12 +78,12 @@ func StyleOf(attr, defaultAttr Attr) grid.Style {
 // ProjectAttr maps style back onto the legacy 16-color attribute, preserving defaultAttr's non-color facets.
 func ProjectAttr(style grid.Style, defaultAttr Attr) Attr {
 	a := defaultAttr &^ (fgAll | bgAll)
-	if style.FG.Kind == grid.ColorDefault {
+	if style.FG.Kind() == grid.ColorDefault {
 		a |= defaultAttr & fgAll
 	} else if bits, ok := legacyColorBits(style.FG); ok {
 		a |= bits
 	}
-	if style.BG.Kind == grid.ColorDefault {
+	if style.BG.Kind() == grid.ColorDefault {
 		a |= defaultAttr & bgAll
 	} else if bits, ok := legacyColorBits(style.BG); ok {
 		a |= bits << 4
@@ -103,19 +103,19 @@ func ProjectAttr(style grid.Style, defaultAttr Attr) Attr {
 // legacyColorBits maps a grid color to fg bits plus the intensity bit for the 8..15 half.
 func legacyColorBits(c grid.Color) (Attr, bool) {
 	var idx int
-	switch c.Kind {
+	switch c.Kind() {
 	case grid.ColorNamed:
-		if c.Named > grid.NamedLightWhite {
+		if c.Named() > grid.NamedLightWhite {
 			return 0, false
 		}
-		idx = int(c.Named)
+		idx = int(c.Named())
 	case grid.ColorIndexed:
-		idx = int(c.Index)
+		idx = int(c.Index())
 		if idx >= 16 {
 			idx = nearestLegacy(indexedRGB(idx))
 		}
 	case grid.ColorSpec:
-		idx = nearestLegacy(uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+		idx = nearestLegacy(uint32(c.R())<<16 | uint32(c.G())<<8 | uint32(c.B()))
 	default:
 		return 0, false
 	}

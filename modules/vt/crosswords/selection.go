@@ -235,7 +235,7 @@ func (s *Selection) toRange(t *Crosswords) *SelectionRange {
 	if end.Point.Row < t.grid.TopmostLine() {
 		return nil
 	}
-	start.Point = start.Point.GridClamp(t.grid, grid.BoundaryGrid)
+	start.Point = start.Point.Clamp(t.grid, grid.BoundaryGrid)
 	// Clamp out-of-grid END: stale SideLeft shaves last cell, panics Cell.
 	if end.Point.Row > t.grid.BottommostLine() {
 		end.Point = grid.NewPos(t.grid.BottommostLine(), t.grid.LastColumn())

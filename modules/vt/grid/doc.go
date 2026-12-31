@@ -6,7 +6,7 @@
 //
 // One session owns one live Grid (plus the parked alt Grid). A single writer
 // mutates it; a snapshot is copied out under the caller's lock. Storage is
-// stdlib-only and part of the pkg/vt copy-out set — it must not import
+// stdlib-only and part of the modules/vt copy-out set — it must not import
 // pkg/conosta or any Windows-facing package.
 //
 // [RenderCell] is the render-start snapshot contract; consumers resolve style

@@ -19,11 +19,11 @@ func (r *ReflowRemap) RemapAbs(abs int64) (int64, bool) {
 	if int(pos) >= len(r.NewPos) {
 		return 0, false
 	}
-	next := r.NewPos[pos]
-	if next < 0 {
+	newVal := r.NewPos[pos]
+	if newVal < 0 {
 		return 0, false
 	}
-	return int64(r.BaseAbs) + next, true
+	return int64(r.BaseAbs) + newVal, true
 }
 
 // fillNeg1 returns a fresh n-length slice pre-filled with -1.
@@ -72,7 +72,7 @@ func (g *Grid) planPromptRedraw(mode PromptRedraw, reflows bool) promptPlan {
 		start := cur
 		for start > oldest && reflows {
 			up := g.Row(Line(int32(start - 1)))
-			if !tailWrapped(up) || up.SemanticPrompt == SemanticPromptNone {
+			if !tailWrapped(up) || up.SemanticPrompt() == SemanticPromptNone {
 				break
 			}
 			start--
@@ -80,14 +80,14 @@ func (g *Grid) planPromptRedraw(mode PromptRedraw, reflows bool) promptPlan {
 		return promptPlan{mode: PromptRedrawLast, line: start, startIdx: g.lines - 1 - start}
 	case PromptRedrawTrue:
 		for r := cur; r >= oldest; r-- {
-			switch g.Row(Line(int32(r))).SemanticPrompt {
+			switch g.Row(Line(int32(r))).SemanticPrompt() {
 			case SemanticPromptPrompt:
 				return promptPlan{mode: PromptRedrawTrue, line: r, startIdx: g.lines - 1 - r}
 			case SemanticPromptContinuation:
 				// Keep only the continuation's run start: an unmarked row above
 				// ends the run there, a prompt above wins.
 				for run := r; run > oldest; run-- {
-					switch g.Row(Line(int32(run - 1))).SemanticPrompt {
+					switch g.Row(Line(int32(run - 1))).SemanticPrompt() {
 					case SemanticPromptNone:
 						return promptPlan{mode: PromptRedrawTrue, line: run, startIdx: g.lines - 1 - run}
 					case SemanticPromptPrompt:
@@ -103,19 +103,27 @@ func (g *Grid) planPromptRedraw(mode PromptRedraw, reflows bool) promptPlan {
 	return promptPlan{}
 }
 
+type rowLike interface {
+	Len() int
+	At(Column) Cell
+	SemanticPrompt() SemanticPrompt
+	CommandLine() string
+	CommandExitCode() int
+}
+
 // tailWrapped reads the trailing wrap flag a row's last cell holds (the row
 // means to continue onto the next row).
-func tailWrapped(r *Row) bool {
-	if len(r.Inner) == 0 {
+func tailWrapped(r rowLike) bool {
+	if r.Len() == 0 {
 		return false
 	}
-	return r.At(Column(len(r.Inner) - 1)).WrapLine()
+	return r.At(Column(r.Len() - 1)).WrapLine()
 }
 
 // planAdvances folds one old row into the shell-redraw blanking state with
 // upstream's order: the line-extent terminator first, then the start match.
-func planAdvances(plan promptPlan, blanking bool, i int, row *Row) bool {
-	if blanking && plan.mode == PromptRedrawLast && row.SemanticPrompt == SemanticPromptNone {
+func planAdvances(plan promptPlan, blanking bool, i int, row rowLike) bool {
+	if blanking && plan.mode == PromptRedrawLast && row.SemanticPrompt() == SemanticPromptNone {
 		return false
 	}
 	if !blanking && i == plan.startIdx {
@@ -127,11 +135,11 @@ func planAdvances(plan promptPlan, blanking bool, i int, row *Row) bool {
 // blankPromptRow builds the plan's emission for one old row: a blank row at the
 // new width keeping the source's prompt mark (upstream reflowBlankRow, whose
 // fresh rows are zero cells too — only its non-reflow clear writes spaces).
-func blankPromptRow(src *Row, columns int) Row {
+func blankPromptRow(src rowLike, columns int) RowBuf {
 	r := NewRow(columns)
-	r.SemanticPrompt = src.SemanticPrompt
-	r.CommandLine = src.CommandLine
-	r.CommandExitCode = src.CommandExitCode
+	r.SetSemanticPrompt(src.SemanticPrompt())
+	r.SetCommandLine(src.CommandLine())
+	r.SetCommandExitCode(src.CommandExitCode())
 	return r
 }
 
@@ -148,14 +156,18 @@ func (g *Grid) clearPromptForRedraw(plan promptPlan) {
 	}
 	for l := Line(int32(plan.line)); l < end; l++ {
 		row := g.Row(l)
-		keep := row.SemanticPrompt
-		row.Reset(0) // the erase's default fill; a marked row takes the full path and dirties
-		row.SemanticPrompt = keep
+		keep := row.SemanticPrompt()
+		g.raw.resetLine(l, 0) // the erase's default fill; a marked row takes the full path and dirties
+		row.SetSemanticPrompt(keep)
 	}
 }
 
 // Resize changes the grid's width and/or height, reflowing soft-wrapped content across the new column width when reflow is set (true for a host-driven resize, false for a geometry-only crop). The redraw mode drives the OSC 133 shell-redraw blanking; off (the default) disables it.
 func (g *Grid) Resize(reflow bool, lines, columns int, redraw PromptRedraw) {
+	if g.lines == lines && g.columns == columns {
+		g.reflowRemap = nil
+		return
+	}
 	// Take the template (and pen pair): the line surgery's fills must run as a DEFAULT fill — through resetFill→SyncPenStyle under the live pen they would style the resize fills and clear penDirty, dropping the pending pen.
 	template := g.cursorTemplate
 	g.cursorTemplate = Cell(0)
@@ -267,26 +279,19 @@ func (g *Grid) shrinkLines(target int) {
 }
 
 // shouldReflowRow reports whether a row should be rejoined with the next row: reflow on, non-empty, narrower than columns, and its last cell is soft-wrapped (a disabled reflow never rejoins rows).
-func shouldReflowRow(row *Row, reflow bool, columns int) bool {
+func shouldReflowRow(cells []Cell, reflow bool, columns int) bool {
 	if !reflow {
 		return false
 	}
-	l := row.Len()
-	return l > 0 && l < columns && row.At(Column(l-1)).WrapLine()
+	l := len(cells)
+	return l > 0 && l < columns && cells[l-1].WrapLine()
 }
 
 // growColumns grows the column count, reflowing soft-wrapped rows when reflow is set. It reports whether the full path ran the shell-redraw plan.
 func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned bool) {
 	// Fast path: no row is soft-wrapped into the next → grow every row in place with no content movement.
 	if !g.trackReflowRemap {
-		anyReflow := false
-		for i := range g.raw.Rows() {
-			if shouldReflowRow(&g.raw.Rows()[i], reflow, columns) {
-				anyReflow = true
-				break
-			}
-		}
-		if !anyReflow {
+		if !g.raw.anyReflowRow(reflow, columns) {
 			g.columns = columns
 			if g.cursorShouldWrap && reflow {
 				g.cursorShouldWrap = false
@@ -299,7 +304,6 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 
 	g.columns = columns
 
-	var reversed []Row
 	cursorLineDelta := 0
 
 	// Remove the linewrap special case by moving the cursor outside the grid.
@@ -308,8 +312,10 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 		g.cursorPos.Col++
 	}
 
-	rows := g.raw.TakeAll()
+	g.raw.prepareReflow(columns)
+	rows := g.raw.takeAllReflow()
 	oldLen := len(rows)
+	reversed := g.raw.reflowOutput(max(oldLen, g.lines))
 	// Exact row tracking for image placements: rows walk oldest-first, so a row's absolute index is `baseAbs + oldest-first position` on both sides of the reflow.
 	var remap *ReflowRemap
 	if g.trackReflowRemap {
@@ -341,7 +347,7 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 			}
 		}
 		mergeTarget := len(reversed) - 1
-		if len(reversed) == 0 || !shouldReflowRow(&reversed[len(reversed)-1], reflow, columns) {
+		if len(reversed) == 0 || !shouldReflowRow(reversed[len(reversed)-1].Cells, reflow, columns) {
 			reversed = append(reversed, *row)
 			if remap != nil {
 				remap.NewPos[oldLen-1-i] = int64(len(reversed) - 1)
@@ -359,7 +365,7 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 		lastLen := lastRow.Len()
 		if lastLen >= 1 && lastRow.At(Column(lastLen-1)).Wide() == WideLeadingSpacer {
 			_ = lastRow.Shrink(lastLen - 1) // row shrink is best-effort
-			lastLen = len(lastRow.Inner)
+			lastLen = len(lastRow.Cells)
 		}
 
 		// Don't pull more cells from the next line than available.
@@ -376,8 +382,9 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 			firstCellMoved = length > 1
 			lastRow.AppendFrontOf(row, length-1)
 			spacer := MakeCell(0, 0, 0, 0, WideLeadingSpacer)
-			lastRow.Inner = append(lastRow.Inner, spacer)
-			lastRow.occ++
+			lastRow.noteWrite(len(lastRow.Cells))
+			lastRow.Cells = append(lastRow.Cells, spacer)
+			lastRow.setOcc(lastRow.Occ() + 1)
 		} else {
 			lastRow.AppendFrontOf(row, length)
 		}
@@ -418,7 +425,8 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 
 		if c := lastRow.Last(); c != nil {
 			c.SetWrapLine(true)
-			lastRow.blank = false
+			lastRow.noteWrite(lastRow.Len() - 1)
+			lastRow.setBlank(false)
 		}
 
 		reversed = append(reversed, *row)
@@ -426,6 +434,8 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 			remap.NewPos[oldLen-1-i] = int64(len(reversed) - 1)
 		}
 	}
+
+	g.raw.releaseReflowRows(rows)
 
 	// Make sure we have at least the viewport filled.
 	if len(reversed) < g.lines {
@@ -456,7 +466,8 @@ func (g *Grid) growColumns(reflow bool, columns int, plan promptPlan) (planned b
 		}
 	}
 
-	g.raw.ReplaceInner(reversed)
+	g.raw.replaceReflow(reversed)
+	g.raw.releaseReflowOutput(reversed)
 
 	// Clamp display offset in case lines above it got merged.
 	g.displayOffset = min(g.displayOffset, g.HistorySize())
@@ -476,12 +487,7 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 		fitsCursor := !reflow || effectiveCursorCol <= columns
 		allOcc := fitsCursor
 		if allOcc {
-			for i := range g.raw.Rows() {
-				if g.raw.Rows()[i].occ > columns {
-					allOcc = false
-					break
-				}
-			}
+			allOcc = !g.raw.anyRowOccOver(columns)
 		}
 		if allOcc {
 			g.columns = columns
@@ -517,12 +523,13 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 		g.cursorPos.Col++
 	}
 
-	var newRaw []Row
 	var buffered []Cell
 	tailEnded := false
 
-	rows := g.raw.TakeAll()
+	g.raw.prepareReflow(columns)
+	rows := g.raw.takeAllReflow()
 	oldLen := len(rows)
+	newRaw := g.raw.reflowOutput(max(oldLen, g.lines))
 	var remap *ReflowRemap
 	if g.trackReflowRemap {
 		remap = &ReflowRemap{BaseAbs: g.LinesEvicted(), NewPos: fillNeg1(oldLen)}
@@ -557,8 +564,8 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 					buffered = nil
 					// The carried cell keeps its content but must not claim the
 					// line continues into the blanked row.
-					if occ > 0 && tail.Inner[occ-1].WrapLine() {
-						tail.Inner[occ-1].SetWrapLine(false)
+					if occ > 0 && tail.Cells[occ-1].WrapLine() {
+						tail.Cells[occ-1].SetWrapLine(false)
 					}
 					newRaw = append(newRaw, tail)
 					if remap != nil {
@@ -699,8 +706,9 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 			// Mark the line as wrapped if cells were removed; the SetWrapLine write lands on the row's last tail cell whose tailZero guarantee must be invalidated since occ was not advanced.
 			if r := &newRaw[len(newRaw)-1]; r.Last() != nil {
 				r.Last().SetWrapLine(true)
-				r.tailZero = false
-				r.blank = false
+				r.noteWrite(r.Len() - 1)
+				r.setTailZero(false)
+				r.setBlank(false)
 			}
 
 			if len(wrapped) > 0 && wrapped[len(wrapped)-1].WrapLine() && i >= 1 && len(wrapped) < columns {
@@ -729,20 +737,22 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 		}
 	}
 
+	g.raw.releaseReflowRows(rows)
+
 	// Restore oldest-first order and reuse the buffer as the new storage.
 	total := len(newRaw)
 	slices.Reverse(newRaw)
 	reversed := newRaw
 	// Reflow can overflow the scrollback cap; the oldest lines fall off the ring and advance the absolute row base.
-	limit := g.maxScrollLimit + g.lines
-	if len(reversed) > limit {
-		g.totalLinesScrolled += uint64(len(reversed) - limit)
+	capLimit := g.maxScrollLimit + g.lines
+	if len(reversed) > capLimit {
+		g.totalLinesScrolled += uint64(len(reversed) - capLimit)
 	}
-	if len(reversed) > limit {
-		clear(reversed[limit:])
-		reversed = reversed[:limit]
+	if len(reversed) > capLimit {
+		clear(reversed[capLimit:])
+		reversed = reversed[:capLimit]
 	}
-	g.raw.ReplaceInner(reversed)
+	g.raw.replaceReflow(reversed)
 
 	// Clamp display offset in case some lines went off.
 	g.displayOffset = min(g.displayOffset, g.HistorySize())
@@ -777,6 +787,7 @@ func (g *Grid) shrinkColumns(reflow bool, columns int, plan promptPlan) (planned
 		}
 	}
 
+	g.raw.releaseReflowOutput(reversed)
 	g.reflowRemap = remap
 	return plan.mode != PromptRedrawOff
 }
@@ -836,7 +847,7 @@ func (g *Grid) clampCursorAfterResize(columns int, reflow bool) {
 		g.cursorShouldWrap = true
 		g.cursorPos.Col--
 	} else {
-		g.cursorPos = g.cursorPos.GridClamp(g, BoundaryCursor)
+		g.cursorPos = g.cursorPos.Clamp(g, BoundaryCursor)
 	}
 	g.savedCursorPos.Col = clampColumn(g.savedCursorPos.Col, 0, Column(columns-1))
 }

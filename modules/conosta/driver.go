@@ -64,6 +64,10 @@ type pipelessDriver struct {
 	// writeLead carries a WriteConsoleInputA DBCS lead record between calls.
 	writeLead inputLead
 
+	// hasLastWin32VKey/lastWin32VKey track repeated Win32 key records for DECARM filtering.
+	hasLastWin32VKey bool
+	lastWin32VKey    uint16
+
 	// ctrl serializes console-control delivery off the io-loop (close events wait on acks).
 	ctrl *ctrlQueue
 
@@ -207,6 +211,8 @@ func (d *pipelessDriver) handleConnect(msg *ioMsg) (input, output windows.Handle
 	pid := uint32(msg.descriptor.Process)
 	group := connectProcessGroup(msg, pid)
 	d.state.addProcessEntry(uintptr(input), pid, group)
+	d.state.registerInputHandle(uintptr(input), uintptr(input))
+	d.state.registerOutputHandle(uintptr(output), uintptr(input))
 	if d.verbose {
 		slog.Info("wcp.connect", "step", "addProcess", "pid", pid, "group", group, "granted", fmt.Sprintf("0x%x", uintptr(input)), "count", d.state.clientCount())
 	}
@@ -327,12 +333,15 @@ func (d *pipelessDriver) handleCreateObject(msg *ioMsg) {
 		prepareCompletion(msg, statusInvalidParameter, 0)
 		return
 	}
-	// Release to ConDrv: do NOT close; stash the value for kindFromObject.
+	// Release to ConDrv: do NOT close; register the value for kind/ownership routing.
+	owner := msg.descriptor.Process
 	switch kind {
 	case cdObjectTypeCurrentInput:
 		d.state.inputID = uintptr(h)
+		d.state.registerInputHandle(uintptr(h), owner)
 	case cdObjectTypeCurrentOutput:
 		d.state.outputID = uintptr(h)
+		d.state.registerOutputHandle(uintptr(h), owner)
 	case cdObjectTypeNewOutput:
 		page, ok := console.PageMain, false
 		if d.controller != nil {
@@ -343,6 +352,7 @@ func (d *pipelessDriver) handleCreateObject(msg *ioMsg) {
 			return
 		}
 		d.state.addBuffer(uintptr(h), page, d.state.windowSize)
+		d.state.registerOutputHandle(uintptr(h), owner)
 		d.initPage(page)
 		if d.controller != nil {
 			d.controller.SetBufferSize(page, int(d.state.windowSize.X), int(d.state.windowSize.Y))
@@ -361,14 +371,16 @@ func (d *pipelessDriver) initPage(page console.Page) {
 	d.hostModel.ApplyVTTo(page, seq)
 }
 
-// handleCloseObject clears the id record; unknown ids still complete successfully (= ConsoleCloseObject).
+// handleCloseObject removes one client handle; unknown ids still complete successfully (= ConsoleCloseObject).
 func (d *pipelessDriver) handleCloseObject(msg *ioMsg) {
-	id := msg.descriptor.Object
-	if id == d.state.inputID {
-		d.state.inputID = 0
-	}
-	if id == d.state.outputID {
-		d.state.outputID = 0
+	d.closeObjectHandle(msg.descriptor.Object)
+	prepareCompletion(msg, statusSuccess, 0)
+}
+
+// closeObjectHandle drops a handle registry entry and frees an API screen buffer if it owns one.
+func (d *pipelessDriver) closeObjectHandle(id uintptr) {
+	if id == 0 {
+		return
 	}
 	if b, ok := d.state.buffers[id]; ok {
 		// conhost returns to the original screen buffer before the active buffer can be freed.
@@ -380,7 +392,17 @@ func (d *pipelessDriver) handleCloseObject(msg *ioMsg) {
 		}
 		d.state.removeBuffer(id)
 	}
-	prepareCompletion(msg, statusSuccess, 0)
+	d.state.removeHandle(id)
+}
+
+// closeProcessHandles removes every handle owned by a disconnecting Process token/pid.
+func (d *pipelessDriver) closeProcessHandles(owner uintptr) {
+	if owner == 0 {
+		return
+	}
+	for _, id := range d.state.handlesOwnedBy(owner) {
+		d.closeObjectHandle(id)
+	}
 }
 
 // writeHidden applies console output or a synthesized sequence to a page the terminal is not showing.
@@ -672,7 +694,11 @@ func (d *pipelessDriver) dispatch(msg *ioMsg, pending *parkedRead, overflow *[]b
 	case consoleIODisconnect:
 		// A client detached: remove it and keep the loop running; descriptor.Process is the granted value from CONNECT, not the pid.
 		granted := uintptr(msg.descriptor.Process)
-		d.state.removeProcessByGranted(granted)
+		pid, _ := d.state.removeProcessByGranted(granted)
+		d.closeProcessHandles(granted)
+		if pid != 0 {
+			d.closeProcessHandles(uintptr(pid))
+		}
 		if d.verbose {
 			slog.Info("wcp.disconnect", "granted", fmt.Sprintf("0x%x", granted), "count", d.state.clientCount())
 		}

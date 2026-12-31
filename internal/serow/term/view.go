@@ -211,10 +211,12 @@ type View struct {
 	dndRegistered bool                               // the shell announced itself a drop target
 	dndHovered    bool                               // a native file drag hovers the canvas
 
-	// OSC 17/19 selection overrides, guarded by oscSelMu.
-	oscSelMu sync.Mutex
-	oscSelBG *s.Color
-	OscSelFG *s.Color
+	// OSC 17/19/21 special-color overrides, guarded by oscSelMu.
+	oscSelMu      sync.Mutex
+	oscSelBG      *s.Color
+	OscSelFG      *s.Color
+	oscCursorText *s.Color
+	oscVisualBell *s.Color
 
 	Pty     PTY
 	writeCh chan []byte // single writer goroutine drains it, in order
@@ -360,7 +362,6 @@ func New(opts Options) *View {
 	tv.writeCh = make(chan []byte, 256)
 	tv.done = make(chan struct{})
 	desc := vt.DefaultSurfaceDesc
-	desc.WorkingDir = spawn.Dir
 	desc.Scrollback = opts.Scrollback
 	desc.CursorShape = look.Shape
 	tv.eng = vt.NewEngine(&Delegate{TV: tv})
@@ -629,6 +630,7 @@ func (tv *View) ioLoop() {
 			tv.HistRev.Add(1)
 		}
 		if err != nil {
+			tv.Surf.FlushSync()
 			tv.onShellExit()
 			return
 		}

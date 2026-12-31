@@ -1,6 +1,7 @@
 package crosswords
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -113,8 +114,8 @@ func TestStateBinaryScreenSkipsHistory(t *testing.T) {
 	for i := range rows {
 		fr := full.grid.Row(full.grid.BottommostLine() - grid.Line(i))
 		sr := screen.grid.Row(screen.grid.BottommostLine() - grid.Line(i))
-		if fr.SemanticPrompt != sr.SemanticPrompt || fr.Occ() != sr.Occ() {
-			t.Fatalf("row %d shape differs: full occ=%d prompt=%d screen occ=%d prompt=%d", i, fr.Occ(), fr.SemanticPrompt, sr.Occ(), sr.SemanticPrompt)
+		if fr.SemanticPrompt() != sr.SemanticPrompt() || fr.Occ() != sr.Occ() {
+			t.Fatalf("row %d shape differs: full occ=%d prompt=%d screen occ=%d prompt=%d", i, fr.Occ(), fr.SemanticPrompt(), sr.Occ(), sr.SemanticPrompt())
 		}
 		for col := range fr.Occ() {
 			if a, b := fr.At(grid.Column(col)), sr.At(grid.Column(col)); a != b {
@@ -124,20 +125,6 @@ func TestStateBinaryScreenSkipsHistory(t *testing.T) {
 	}
 	if full.parser.AtGround() != screen.parser.AtGround() {
 		t.Fatal("parser ground state differs")
-	}
-}
-
-func TestStateBinaryRejectsRevision1(t *testing.T) {
-	src := New(4, 8, 10, CursorShapeBlock)
-	src.Advance([]byte("ok"))
-	blob, ok := src.EncodeStateBinary()
-	if !ok {
-		t.Fatal("EncodeStateBinary refused a plain terminal")
-	}
-	blob[len(stateBinaryMagic)] = 1 // magic bytes, then the revision uvarint
-	dst := New(4, 8, 10, CursorShapeBlock)
-	if err := dst.ApplyStateBinary(blob); !errors.Is(err, ErrBadState) {
-		t.Fatalf("ApplyStateBinary(rev1) err=%v want %v", err, ErrBadState)
 	}
 }
 
@@ -158,7 +145,7 @@ func TestStateBinaryHistoryPageCompression(t *testing.T) {
 	const rows, cols, scrollback = 24, 80, 500
 	src := New(rows, cols, scrollback, CursorShapeBlock)
 	for i := range 500 {
-		src.Advance([]byte(fmt.Sprintf("log line %d: the quick brown fox jumps over the lazy dog %d\r\n", i, i%17)))
+		src.Advance(fmt.Appendf(nil, "log line %d: the quick brown fox jumps over the lazy dog %d\r\n", i, i%17))
 	}
 
 	raw, ok := func() ([]byte, bool) {
@@ -283,6 +270,14 @@ func assertSameState(t *testing.T, want, got *Crosswords) {
 	if !reflect.DeepEqual(want.tabs.set, got.tabs.set) {
 		t.Fatal("tab stops diverged")
 	}
+	if want.osc133 != got.osc133 || want.osc133Redraw != got.osc133Redraw ||
+		want.osc133InputSaved != got.osc133InputSaved || want.osc133PasteEvents != got.osc133PasteEvents ||
+		want.osc133EndsReported != got.osc133EndsReported || want.commandRunning != got.commandRunning ||
+		want.commandLine != got.commandLine || want.commandLineExpanded != got.commandLineExpanded ||
+		want.promptSpecialKey != got.promptSpecialKey || want.promptClickEvents != got.promptClickEvents ||
+		want.shellStatus != got.shellStatus {
+		t.Fatal("osc133/shell state diverged")
+	}
 	assertSameGridState(t, want.grid, got.grid)
 	assertSameGridState(t, want.inactiveGrid, got.inactiveGrid)
 }
@@ -328,15 +323,26 @@ func assertSameGridState(t *testing.T, want, got *grid.Grid) {
 	if wp != gp || ww != gw || wo != go_ || ws != gs {
 		t.Fatalf("saved cursor=%+v/%v/%v/%+v want %+v/%v/%v/%+v", gp, gw, go_, gs, wp, ww, wo, ws)
 	}
+	if want.CursorTemplate().Marks() != got.CursorTemplate().Marks() ||
+		want.CursorTemplate().ExtrasID() != got.CursorTemplate().ExtrasID() ||
+		want.SavedCursorTemplate().Marks() != got.SavedCursorTemplate().Marks() ||
+		want.SavedCursorTemplate().ExtrasID() != got.SavedCursorTemplate().ExtrasID() {
+		t.Fatal("cursor template marks/extras diverged")
+	}
 	for line := want.TopmostLine(); line <= want.BottommostLine(); line++ {
 		wr, gr := want.Row(line), got.Row(line)
-		if wr.SemanticPrompt != gr.SemanticPrompt {
-			t.Fatalf("line %d prompt=%d want %d", line, gr.SemanticPrompt, wr.SemanticPrompt)
+		if wr.SemanticPrompt() != gr.SemanticPrompt() {
+			t.Fatalf("line %d prompt=%d want %d", line, gr.SemanticPrompt(), wr.SemanticPrompt())
 		}
-		if wr.Occ() != gr.Occ() {
-			t.Fatalf("line %d occ=%d want %d", line, gr.Occ(), wr.Occ())
+		wf, we := want.RowLineMeta(line)
+		gf, ge := got.RowLineMeta(line)
+		if wf != gf || we != ge || want.RowCommandStart(line) != got.RowCommandStart(line) {
+			t.Fatalf("line %d meta diverged: flags=%v/%v exit=%d/%d cmd=%v/%v", line, gf, wf, ge, we, got.RowCommandStart(line), want.RowCommandStart(line))
 		}
-		for col := 0; col < wr.Occ(); col++ {
+		if wr.Occ() != gr.Occ() || wr.TailZero() != gr.TailZero() {
+			t.Fatalf("line %d occ/tail=%d/%v want %d/%v", line, gr.Occ(), gr.TailZero(), wr.Occ(), wr.TailZero())
+		}
+		for col := 0; col < want.Columns(); col++ {
 			if wc, gc := wr.At(grid.Column(col)), gr.At(grid.Column(col)); wc != gc {
 				t.Fatalf("line %d col %d cell=%#x want %#x", line, col, uint64(gc), uint64(wc))
 			}
@@ -355,7 +361,7 @@ func assertVisibleSame(t *testing.T, full, screen *Crosswords) {
 	for i := range full.grid.ScreenLines() {
 		fr := full.grid.Row(full.grid.BottommostLine() - grid.Line(i))
 		sr := screen.grid.Row(screen.grid.BottommostLine() - grid.Line(i))
-		if fr.Occ() != sr.Occ() || fr.SemanticPrompt != sr.SemanticPrompt {
+		if fr.Occ() != sr.Occ() || fr.SemanticPrompt() != sr.SemanticPrompt() {
 			t.Fatalf("visible row %d differs", i)
 		}
 		for col := range fr.Occ() {
@@ -409,6 +415,13 @@ func FuzzStateBinaryRoundTrip(f *testing.F) {
 		if !ok {
 			return // graphics or an unsupported pending stream
 		}
+		if len(blob) < 5 || string(blob[:4]) != stateBinaryMagic || blob[4] != BinaryStateVersion {
+			t.Fatalf("bad KSS1 v1 header: %q", blob[:min(len(blob), 5)])
+		}
+		again, screenLen2, ok2 := src.EncodeStateBinarySplit()
+		if !ok2 || screenLen2 != screenLen || !bytes.Equal(again, blob) {
+			t.Fatal("KSS1 v1 encoder is not deterministic")
+		}
 		dst := New(6, 20, 200, CursorShapeBlock)
 		if err := dst.ApplyStateBinary(blob); err != nil {
 			t.Fatalf("ApplyStateBinary: %v", err)
@@ -456,7 +469,7 @@ func TestStateBinarySplitPrefix(t *testing.T) {
 	for i := range rows {
 		fr := full.grid.Row(full.grid.BottommostLine() - grid.Line(i))
 		pr := prefix.grid.Row(prefix.grid.BottommostLine() - grid.Line(i))
-		if fr.Occ() != pr.Occ() || fr.SemanticPrompt != pr.SemanticPrompt {
+		if fr.Occ() != pr.Occ() || fr.SemanticPrompt() != pr.SemanticPrompt() {
 			t.Fatalf("row %d shape differs", i)
 		}
 		for col := range fr.Occ() {
@@ -464,5 +477,81 @@ func TestStateBinarySplitPrefix(t *testing.T) {
 				t.Fatalf("row %d col %d differs", i, col)
 			}
 		}
+	}
+}
+
+// TestStateBinaryPreservesHiddenPrimaryWhileAltActive pins that a snapshot taken on the
+// alternate screen still carries the primary screen, so leaving alt after restore is intact.
+func TestStateBinaryPreservesHiddenPrimaryWhileAltActive(t *testing.T) {
+	src := newTerm(4, 20, 100)
+	feed(src, "primary-line")
+	feed(src, "\x1b[?1049h\x1b[2J\x1b[Halt-line")
+	if !src.mode.Has(ModeAltScreen) {
+		t.Fatal("setup: alt screen is not active")
+	}
+	blob, ok := src.EncodeStateBinary()
+	if !ok {
+		t.Fatal("EncodeStateBinary refused alt-active state")
+	}
+	dst := newTerm(4, 20, 100)
+	if err := dst.ApplyStateBinary(blob); err != nil {
+		t.Fatalf("ApplyStateBinary: %v", err)
+	}
+	if !dst.mode.Has(ModeAltScreen) {
+		t.Fatal("restored state did not stay on the alt screen")
+	}
+	assertRow(t, dst, 0, "alt-line", "restored alt screen")
+	assertSameGridState(t, src.mainGrid, dst.mainGrid)
+	feed(src, "\x1b[?1049l")
+	feed(dst, "\x1b[?1049l")
+	assertRow(t, dst, 0, "primary-line", "restored primary after leaving alt")
+	assertSameGridState(t, src.mainGrid, dst.mainGrid)
+}
+
+func TestStateBinaryRejectsOtherVersions(t *testing.T) {
+	if BinaryStateVersion != 1 {
+		t.Fatalf("BinaryStateVersion = %d, want the reset KSS1 v1", BinaryStateVersion)
+	}
+	src := New(4, 8, 0, CursorShapeBlock)
+	src.Advance([]byte("hello\x1b[31mred"))
+	blob, ok := src.EncodeStateBinary()
+	if !ok {
+		t.Fatal("EncodeStateBinary refused a graphics-free terminal")
+	}
+	if len(blob) < 5 || string(blob[:4]) != stateBinaryMagic || blob[4] != BinaryStateVersion {
+		t.Fatalf("header = %q, want KSS1 v%d", blob[:min(len(blob), 5)], BinaryStateVersion)
+	}
+	dst := New(4, 8, 0, CursorShapeBlock)
+	if err := dst.ApplyStateBinary(blob); err != nil {
+		t.Fatalf("ApplyStateBinary(v1): %v", err)
+	}
+	assertSameState(t, src, dst)
+
+	for _, version := range []byte{0, 2, 5, 6, 7, 8} {
+		old := append([]byte(nil), blob...)
+		old[4] = version
+		if err := New(4, 8, 0, CursorShapeBlock).ApplyStateBinary(old); !errors.Is(err, ErrBadState) {
+			t.Fatalf("version %d: err = %v, want ErrBadState", version, err)
+		}
+	}
+}
+
+func TestGridCellsWithinLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		columns int
+		total   int
+		want    bool
+	}{
+		{"80x100k", 80, 100000, true},
+		{"boundary", 80, 419430, true},
+		{"past-boundary", 80, 419431, false},
+		{"zero", 0, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gridCellsWithinLimit(tc.columns, tc.total); got != tc.want {
+				t.Fatalf("gridCellsWithinLimit(%d, %d) = %v, want %v", tc.columns, tc.total, got, tc.want)
+			}
+		})
 	}
 }

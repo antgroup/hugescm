@@ -39,15 +39,15 @@ func TestStyleOf(t *testing.T) {
 			name: "fg red bg bright green",
 			attr: ForegroundRed | BackgroundGreen | BackgroundIntensity,
 			want: grid.Style{
-				FG: grid.Color{Kind: grid.ColorIndexed, Index: 1},
-				BG: grid.Color{Kind: grid.ColorIndexed, Index: 10},
+				FG: grid.IndexedColor(1),
+				BG: grid.IndexedColor(10),
 			},
 		},
 		{
 			name: "fg intensity is bold, not a bright index",
 			attr: ForegroundBlue | ForegroundIntensity,
 			want: grid.Style{
-				FG:    grid.Color{Kind: grid.ColorIndexed, Index: 4},
+				FG:    grid.IndexedColor(4),
 				Flags: grid.FlagBold,
 			},
 		},
@@ -82,22 +82,22 @@ func TestProjectAttrColors(t *testing.T) {
 	}{
 		{
 			name:  "named ansi passes through",
-			style: grid.Style{FG: grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightRed}},
+			style: grid.Style{FG: grid.NamedColorOf(grid.NamedLightRed)},
 			want:  ForegroundIntensity | ForegroundRed,
 		},
 		{
 			name:  "truecolor snaps to the nearest legacy slot",
-			style: grid.Style{FG: grid.Color{Kind: grid.ColorSpec, R: 0xFF, G: 0, B: 0}},
+			style: grid.Style{FG: grid.RGBColor(0xFF, 0, 0)},
 			want:  ForegroundIntensity | ForegroundRed,
 		},
 		{
 			name:  "256-index snaps to the nearest legacy slot",
-			style: grid.Style{BG: grid.Color{Kind: grid.ColorIndexed, Index: 196}},
+			style: grid.Style{BG: grid.IndexedColor(196)},
 			want:  BackgroundIntensity | BackgroundRed,
 		},
 		{
 			name:  "theme-only named color falls back to the default",
-			style: grid.Style{FG: grid.Color{Kind: grid.ColorNamed, Named: grid.NamedForeground}},
+			style: grid.Style{FG: grid.NamedColorOf(grid.NamedForeground)},
 			want:  0,
 		},
 	}

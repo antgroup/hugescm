@@ -1,6 +1,7 @@
 package vt
 
 import (
+	"errors"
 	"sync"
 	"testing"
 )
@@ -136,5 +137,114 @@ func TestLockHookHolderIsGoroutineScoped(t *testing.T) {
 	}
 	if w.holder.Load() != 0 {
 		t.Fatal("holder not cleared by release")
+	}
+}
+
+func TestLockHookCatchesReadOnlyAndInputEntries(t *testing.T) {
+	setLockDebug(t, true)
+	var sel string
+	var hist int
+	var mouse bool
+	var returned bool
+	s, _ := newReentSurface(t, func(s *Surface) {
+		sel = s.SelectionText()
+		hist = s.HistorySize()
+		mouse = s.MouseButton(0, 0, 0, true, 0)
+		s.Write([]byte("x"))
+		returned = true
+	})
+
+	s.Inject([]byte("\x1b]2;hook\x07"))
+
+	if !returned {
+		t.Fatal("re-entrant entries deadlocked")
+	}
+	if sel != "" || hist != 0 || mouse {
+		t.Fatalf("bail values = sel %q hist %d mouse %v, want zero values", sel, hist, mouse)
+	}
+	if n := s.reent.hits.Load(); n != 4 {
+		t.Fatalf("detections = %d, want 4", n)
+	}
+}
+
+func TestSurfaceMutexTracksHolderOnNonAdvanceLock(t *testing.T) {
+	setLockDebug(t, true)
+	s, _ := newReentSurface(t, nil)
+	s.mu.Lock()
+	if got := s.reent.holder.Load(); got == 0 {
+		t.Fatal("non-advance lock did not record holder")
+	}
+	if !s.reent.detect("Resize") {
+		t.Fatal("holder witness missed re-entrant call under non-advance lock")
+	}
+	s.mu.Unlock()
+	if got := s.reent.holder.Load(); got != 0 {
+		t.Fatalf("holder not cleared after unlock: %d", got)
+	}
+	s.Resize(90, 30, 0, 0)
+	if got := s.reent.holder.Load(); got != 0 {
+		t.Fatalf("Resize left holder set: %d", got)
+	}
+}
+
+func TestLockHookReentrantLockDoesNotDeadlock(t *testing.T) {
+	setLockDebug(t, true)
+	var w reentWatch
+	m := surfaceMutex{watch: &w}
+	m.Lock()
+	if !w.detect("outer") {
+		t.Fatal("outer lock not marked")
+	}
+	m.Lock() // re-entrant unguarded acquisition must return, not hang
+	if n := w.hits.Load(); n != 2 {
+		t.Fatalf("hits=%d, want 2", n)
+	}
+	m.Unlock()
+	if w.holder.Load() == 0 {
+		t.Fatal("inner unlock released outer hold")
+	}
+	m.Unlock()
+	if w.holder.Load() != 0 {
+		t.Fatal("outer unlock left holder")
+	}
+}
+
+func TestLockHookReentrantApplyStateBinaryReturnsError(t *testing.T) {
+	setLockDebug(t, true)
+	var err error
+	ran := false
+	s, _ := newReentSurface(t, func(s *Surface) {
+		err = s.ApplyStateBinary([]byte("KSS1"))
+		ran = true
+	})
+	s.Inject([]byte("\x1b]2;hook\x07"))
+	if !ran {
+		t.Fatal("re-entrant ApplyStateBinary deadlocked")
+	}
+	if !errors.Is(err, ErrReentrantSurfaceCall) {
+		t.Fatalf("ApplyStateBinary err=%v, want ErrReentrantSurfaceCall", err)
+	}
+	if n := s.reent.hits.Load(); n != 1 {
+		t.Fatalf("detections = %d, want 1", n)
+	}
+}
+
+func TestLockHookCatchesNewlyGuardedEntries(t *testing.T) {
+	setLockDebug(t, true)
+	returned := false
+	s, _ := newReentSurface(t, func(s *Surface) {
+		s.Scroll(1)
+		s.DragLeave()
+		s.NotificationClosed("n")
+		s.SetColorScheme(true)
+		s.FlushSync()
+		returned = true
+	})
+	s.Inject([]byte("\x1b]2;hook\x07"))
+	if !returned {
+		t.Fatal("re-entrant entries deadlocked")
+	}
+	if n := s.reent.hits.Load(); n != 5 {
+		t.Fatalf("detections = %d, want 5", n)
 	}
 }

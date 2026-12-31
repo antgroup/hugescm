@@ -5,7 +5,9 @@ import "github.com/antgroup/hugescm/modules/vt/console"
 // readface.go projects the model onto CHAR_INFO for the Win32 read APIs.
 
 // toConsoleRect converts a console-model rect to the neutral read-face rect.
-func toConsoleRect(r smallRect) console.Rect { //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func toConsoleRect(r smallRect) console.Rect {
 	return console.Rect{Left: r.Left, Top: r.Top, Right: r.Right, Bottom: r.Bottom}
 }
 

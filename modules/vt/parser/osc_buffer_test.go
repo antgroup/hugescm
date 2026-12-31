@@ -222,3 +222,22 @@ func TestOscDispatchReusesParamsSlice(t *testing.T) {
 		t.Fatalf("rec.keep[0][0] = %q, want overwritten to \"1\"", got)
 	}
 }
+
+// TestOscBufferClearReleasesLargeOverflow pins the retention cap: modest spills stay for reuse, oversized ones release their backing.
+func TestOscBufferClearReleasesLargeOverflow(t *testing.T) {
+	var b oscBuffer
+	b.extendFromSlice(bytes.Repeat([]byte{'a'}, oscFixedLen*2))
+	if b.clear() {
+		t.Fatal("modest overflow reported trimmed")
+	}
+	if cap(b.overflow) == 0 {
+		t.Fatal("modest overflow capacity was released")
+	}
+	b.extendFromSlice(bytes.Repeat([]byte{'b'}, oscRetainCap+1))
+	if !b.clear() {
+		t.Fatal("oversized overflow did not report trimmed")
+	}
+	if b.overflow != nil {
+		t.Fatalf("oversized overflow retained cap=%d", cap(b.overflow))
+	}
+}

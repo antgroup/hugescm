@@ -3,11 +3,8 @@ package crosswords
 import (
 	"bytes"
 	"encoding/base64"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/vt/grid"
@@ -26,9 +23,9 @@ const (
 	colorQuery
 )
 
-// paletteEntry is one (index, color | "?") pair from OSC 4.
+// paletteEntry is one (index, color | "?") pair from OSC 4; 256..260 alias the special attribute colors.
 type paletteEntry struct {
-	index uint8
+	index uint16
 	spec  colorSpec
 	rgb   ColorRGB // valid when spec == colorSet
 }
@@ -40,10 +37,10 @@ type clipboardOp struct {
 	payload []byte // store payload (the caller may not retain the slice)
 }
 
-// paletteReset resets palette colors — all, or listed (empty = all).
+// paletteReset resets palette colors — all, or listed (empty/all-invalid = all).
 type paletteReset struct {
 	all     bool
-	indices []uint8
+	indices []uint16
 }
 
 // ProgressState is the OSC 9;4 progress state; Delegate.OnProgress surface.
@@ -84,10 +81,13 @@ func parseTitle(params [][]byte) (string, bool) {
 	if !utf8.Valid(joined) || len(joined) > maxTitleBytes {
 		return "", false
 	}
-	return string(bytes.TrimSpace(joined)), true
+	return string(joined), true
 }
 
-const fileScheme = "file://"
+const (
+	fileScheme          = "file://"
+	kittyShellCwdScheme = "kitty-shell-cwd://"
+)
 
 // parseBareCwd parses OSC 9;9 bare-path payload, same purity as OSC 7.
 func parseBareCwd(param []byte) (string, bool) {
@@ -101,40 +101,90 @@ func parseBareCwd(param []byte) (string, bool) {
 	if s == "" {
 		return "", true // empty clears, matching OSC 7's empty-payload door
 	}
-	// IsAbs runs on the host the shell reports from (serow shares it).
-	if !filepath.IsAbs(s) {
+	// Both POSIX and Windows rooted paths are accepted on every target (same as OSC 7 and rio).
+	if !isAbsoluteCwdPath(s) {
 		return "", false
 	}
 	return s, true
 }
 
-// parseCurrentDirectory parses OSC 7's file:// URL; foreign host refused.
+// parseCurrentDirectory parses OSC 7: file:// / kitty-shell-cwd:// URLs or a bare absolute path; foreign hosts and shares refused.
 func parseCurrentDirectory(param []byte) (string, bool) {
 	s := string(param)
-	// Scheme is case-insensitive; require file:// at the start.
-	if len(s) < len(fileScheme) || !strings.EqualFold(s[:len(fileScheme)], fileScheme) {
+	if !utf8.ValidString(s) {
 		return "", false
 	}
-	afterScheme := s[len(fileScheme):]
-	// Path begins at host's trailing slash; no path → nothing to report.
+	// Scheme is case-insensitive; a bare absolute path has no host and is taken as local.
+	if len(s) >= len(fileScheme) && strings.EqualFold(s[:len(fileScheme)], fileScheme) {
+		return parseDirectoryURL(s[len(fileScheme):], true)
+	}
+	if len(s) >= len(kittyShellCwdScheme) && strings.EqualFold(s[:len(kittyShellCwdScheme)], kittyShellCwdScheme) {
+		return parseDirectoryURL(s[len(kittyShellCwdScheme):], false)
+	}
+	if isAbsoluteCwdPath(s) {
+		return s, true
+	}
+	return "", false
+}
+
+// parseDirectoryURL parses the scheme-less tail; percentEncoded marks the file:// flavor.
+func parseDirectoryURL(afterScheme string, percentEncoded bool) (string, bool) {
 	slash := strings.IndexByte(afterScheme, '/')
 	if slash < 0 {
 		return "", false
 	}
 	host := afterScheme[:slash]
 	path := afterScheme[slash:]
+	if percentEncoded && strings.ContainsRune(host, '%') {
+		var ok bool
+		host, ok = percentDecode(host)
+		if !ok {
+			return "", false
+		}
+	}
 	if !hostIsLocal(host) {
 		return "", false
 	}
-	// A query or fragment is not part of the path.
-	if q := strings.IndexAny(path, "?#"); q >= 0 {
-		path = path[:q]
+	if percentEncoded {
+		if q := strings.IndexAny(path, "?#"); q >= 0 {
+			path = path[:q]
+		}
+		var ok bool
+		path, ok = percentDecode(path)
+		if !ok {
+			return "", false
+		}
 	}
-	// Windows paths arrive /C:/... on host build; drop the leading slash.
-	if runtime.GOOS == "windows" {
-		path = strings.TrimPrefix(path, "/")
+	if namesShare(path) {
+		return "", false
 	}
-	return percentDecode(path)
+	// Windows paths arrive /C:/... in both flavors; drop the slash only before a drive.
+	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && isASCIIAlpha(path[1]) && path[2] == ':' {
+		path = path[1:]
+	}
+	return path, true
+}
+
+// namesShare reports a UNC-style share path on any target.
+func namesShare(path string) bool {
+	return len(path) >= 2 && isPathSeparator(path[0]) && isPathSeparator(path[1])
+}
+
+func isPathSeparator(b byte) bool { return b == '/' || b == '\\' }
+
+func isASCIIAlpha(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// isAbsoluteCwdPath: a bare absolute path as OSC 9;9 takes it, shares excluded.
+func isAbsoluteCwdPath(path string) bool {
+	if path == "" || namesShare(path) {
+		return false
+	}
+	if path[0] == '/' {
+		return true
+	}
+	return len(path) >= 3 && isASCIIAlpha(path[0]) && path[1] == ':' && isPathSeparator(path[2])
 }
 
 // hostIsLocal: does an OSC 7 host name this machine; empty host = local.
@@ -143,28 +193,17 @@ func hostIsLocal(host string) bool {
 	if host == "" || strings.EqualFold(host, "localhost") {
 		return true
 	}
-	local := localHostname()
-	if local == "" {
+	local := localHostnames()
+	if len(local) == 0 {
 		// No hostname to compare: trust the shell rather than drop the dir.
 		return true
 	}
-	return strings.EqualFold(host, local)
-}
-
-// cachedHostname holds the hostname (nil = unresolved); errors retry.
-var cachedHostname atomic.Pointer[string]
-
-// localHostname returns the machine hostname, cached; empty means unknown.
-func localHostname() string {
-	if s := cachedHostname.Load(); s != nil {
-		return *s
+	for _, name := range local {
+		if strings.EqualFold(host, name) {
+			return true
+		}
 	}
-	name, err := os.Hostname()
-	if err != nil || name == "" {
-		return ""
-	}
-	cachedHostname.Store(&name)
-	return name
+	return false
 }
 
 // percentDecode passes invalid escapes through; %+A stays untouched.
@@ -211,22 +250,34 @@ func hexDigit(b byte) int {
 	return -1
 }
 
-// parseHyperlinkID extracts id=... from OSC 8 params; ok=false if absent.
+// maxHyperlinkBytes caps OSC 8 params+URI (rio MAX_HYPERLINK_BYTES, ghostty MAX_BUF).
+const maxHyperlinkBytes = 2047
+
+// parseHyperlinkID extracts the last non-empty id=... from OSC 8 params; ok=false if absent.
 func parseHyperlinkID(linkParams []byte) (string, bool) {
+	found := false
+	var id []byte
 	for kv := range bytes.SplitSeq(linkParams, []byte(":")) {
 		v, ok := bytes.CutPrefix(kv, []byte("id="))
-		if !ok {
-			continue
+		if ok && len(v) > 0 {
+			id, found = v, true
 		}
-		return string(v), true
 	}
-	return "", false
+	if !found {
+		return "", false
+	}
+	return lossyString(id), true
 }
 
-// parseHyperlink builds a *Hyperlink; (nil, true) clears the active link.
+// parseHyperlink builds a *Hyperlink; (nil, true) closes the active link, ok=false ignores the sequence.
 func parseHyperlink(linkParams, uriParam []byte) (*grid.Hyperlink, bool) {
-	uri := string(uriParam)
-	if uri == "" {
+	if len(linkParams)+1+len(uriParam) > maxHyperlinkBytes {
+		return nil, false
+	}
+	if len(uriParam) == 0 {
+		if _, hasID := parseHyperlinkID(linkParams); hasID {
+			return nil, false
+		}
 		return nil, true
 	}
 	var id *string
@@ -234,7 +285,7 @@ func parseHyperlink(linkParams, uriParam []byte) (*grid.Hyperlink, bool) {
 		s := v
 		id = &s
 	}
-	hl := grid.NewHyperlink(id, uri)
+	hl := grid.NewHyperlink(id, lossyString(uriParam))
 	return &hl, true
 }
 
@@ -382,7 +433,7 @@ func parseNumber(input []byte) (uint8, bool) {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
-		d := c - '0'
+		d := (c - '0')
 		if num > (255-d)/10 {
 			return 0, false // checked_mul(10).checked_add(d) overflow
 		}
@@ -391,24 +442,41 @@ func parseNumber(input []byte) (uint8, bool) {
 	return num, true
 }
 
-// parsePaletteEntries parses OSC 4 pairs; a bad pair drops only itself.
-func parsePaletteEntries(params [][]byte) ([]paletteEntry, bool) {
-	if len(params) <= 1 || len(params)%2 == 0 {
-		return nil, false
+// parsePaletteIndex parses an OSC 4/104 color index: 0..255 palette, 256..260 special attribute aliases.
+func parsePaletteIndex(input []byte) (uint16, bool) {
+	if len(input) == 0 {
+		return 0, false
 	}
-	out := make([]paletteEntry, 0, len(params)/2)
-	for i := 1; i < len(params); i += 2 {
-		idx, ok := parseNumber(params[i])
+	var n uint16
+	for _, c := range input {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint16(c - '0')
+		if n > (260-d)/10 {
+			return 0, false
+		}
+		n = n*10 + d
+	}
+	return n, true
+}
+
+// parsePaletteEntries parses OSC 4 pairs; a bad pair ends the list, keeping the valid prefix (ghostty/xterm).
+func parsePaletteEntries(params [][]byte) ([]paletteEntry, bool) {
+	toks := oscColorTokens(params)
+	out := make([]paletteEntry, 0, len(toks)/2)
+	for i := 0; i+1 < len(toks); i += 2 {
+		idx, ok := parsePaletteIndex(toks[i])
 		if !ok {
-			continue
+			break
 		}
 		entry := paletteEntry{index: idx}
-		if bytes.Equal(params[i+1], []byte("?")) {
+		if bytes.Equal(toks[i+1], []byte("?")) {
 			entry.spec = colorQuery
 		} else {
-			rgb, ok := xparseColor(params[i+1])
+			rgb, ok := xparseColor(toks[i+1])
 			if !ok {
-				continue
+				break
 			}
 			entry.spec = colorSet
 			entry.rgb = rgb
@@ -416,12 +484,6 @@ func parsePaletteEntries(params [][]byte) ([]paletteEntry, bool) {
 		out = append(out, entry)
 	}
 	return out, true
-}
-
-// parseMouseCursorIcon parses OSC 22 icon name, parity only.
-func parseMouseCursorIcon(param []byte) (string, bool) {
-	s := string(param)
-	return s, s != ""
 }
 
 // parseCursorShape parses CursorShape=N (0 block/1 beam/2 underline).
@@ -455,16 +517,17 @@ func parseClipboard(params [][]byte) (clipboardOp, bool) {
 	return clipboardOp{kind: kind, payload: params[2]}, true
 }
 
-// parsePaletteReset parses OSC 104; empty list resets all palette colors.
+// parsePaletteReset parses OSC 104; an empty or all-invalid list resets all palette colors.
 func parsePaletteReset(params [][]byte) paletteReset {
-	if len(params) == 1 || len(params[1]) == 0 {
-		return paletteReset{all: true}
-	}
-	indices := make([]uint8, 0, len(params)-1)
-	for _, p := range params[1:] {
-		if n, ok := parseNumber(p); ok {
+	toks := oscColorTokens(params)
+	indices := make([]uint16, 0, len(toks))
+	for _, p := range toks {
+		if n, ok := parsePaletteIndex(p); ok {
 			indices = append(indices, n)
 		}
+	}
+	if len(indices) == 0 {
+		return paletteReset{all: true}
 	}
 	return paletteReset{indices: indices}
 }

@@ -66,6 +66,22 @@ func TestSelectionText_SoftWrapRejoins(t *testing.T) {
 	}
 }
 
+// TestSelectionText_MultiLineKeepsEndpointColumns: a diagonal multi-line range uses each row's own column; only same-row ranges may swap ends.
+func TestSelectionText_MultiLineKeepsEndpointColumns(t *testing.T) {
+	s := selTextSurface(t, SurfaceDesc{Cols: 10, Rows: 2})
+	s.Inject([]byte("0123456789\r\nabcdefghij"))
+	drag(s, 0, 7, 1, 2, SelectionSimple)
+	if got, want := s.SelectionText(), "789\nabc"; got != want {
+		t.Fatalf("diagonal copy (start col > end col) = %q, want %q", got, want)
+	}
+	s.Inject([]byte("\x1b[2J\x1b[H"))
+	s.Inject([]byte("0123456789\r\nabcdefghij"))
+	drag(s, 0, 2, 1, 7, SelectionSimple)
+	if got, want := s.SelectionText(), "23456789\nabcdefgh"; got != want {
+		t.Fatalf("diagonal copy (start col < end col) = %q, want %q", got, want)
+	}
+}
+
 // TestSelectionText_TrailingTrimAndInteriorSpaces: trailing whitespace trims; interior blanks copy verbatim.
 func TestSelectionText_TrailingTrimAndInteriorSpaces(t *testing.T) {
 	s := selTextSurface(t, SurfaceDesc{Cols: 8, Rows: 2})
@@ -78,6 +94,16 @@ func TestSelectionText_TrailingTrimAndInteriorSpaces(t *testing.T) {
 	drag(s, 0, 0, 0, 5, SelectionSimple)
 	if got := s.SelectionText(); got != "a b" {
 		t.Fatalf("blank-tailed copy = %q, want %q", got, "a b")
+	}
+}
+
+// TestSelectionText_TrimsUnicodeWhitespace pins corehost's whitespace audit: trailing U+3000/NBSP trim, interior keeps.
+func TestSelectionText_TrimsUnicodeWhitespace(t *testing.T) {
+	s := selTextSurface(t, SurfaceDesc{Cols: 10, Rows: 2})
+	s.Inject([]byte("a\u3000b\u3000\u00a0"))
+	drag(s, 0, 0, 0, 9, SelectionSimple)
+	if got, want := s.SelectionText(), "a\u3000b"; got != want {
+		t.Fatalf("unicode trailing trim = %q, want %q", got, want)
 	}
 }
 
@@ -414,5 +440,26 @@ func TestMapSelectionClippedEnds(t *testing.T) {
 		if vs.StartCol != c.wantStartCol || vs.EndCol != c.wantEndCol {
 			t.Errorf("%s: cols = %d..%d, want %d..%d", c.name, vs.StartCol, vs.EndCol, c.wantStartCol, c.wantEndCol)
 		}
+	}
+}
+
+// TestSelectionText_CopyVisibleOnly: concealed (SGR 8) cells copy by default and drop when opted in.
+func TestSelectionText_CopyVisibleOnly(t *testing.T) {
+	s := selTextSurface(t, SurfaceDesc{Cols: 20, Rows: 2})
+	s.Inject([]byte("1. \x1b[8m**\x1b[28mfirst\x1b[8m**\x1b[0m\r\n2. second"))
+	drag(s, 0, 0, 1, 8, SelectionSimple)
+	if got, want := s.SelectionText(), "1. **first**\n2. second"; got != want {
+		t.Fatalf("default copy = %q, want %q", got, want)
+	}
+	s.SetCopyVisibleOnly(true)
+	if got, want := s.SelectionText(), "1. first\n2. second"; got != want {
+		t.Fatalf("visible-only copy = %q, want %q", got, want)
+	}
+	// Construction-time option and an all-concealed selection.
+	s2 := selTextSurface(t, SurfaceDesc{Cols: 8, Rows: 1, CopyVisibleOnly: true})
+	s2.Inject([]byte("\x1b[8mhidden\x1b[0m"))
+	drag(s2, 0, 0, 0, 5, SelectionSimple)
+	if got := s2.SelectionText(); got != "" {
+		t.Fatalf("all-concealed copy = %q, want empty", got)
 	}
 }

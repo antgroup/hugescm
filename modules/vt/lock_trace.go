@@ -1,8 +1,10 @@
-// lock_trace.go — the SEROW_IMAGE_LOCK_TRACE observer gauge over pkg/vt's Surface critical sections: every lock hold longer than the threshold logs one line, with a 30-second aggregate from the same sampler. Also the SEROW_VT_LOCK_DEBUG re-entrancy witness: the advance path records its holder goroutine so Surface entry points can log a delegate re-entrant call before it deadlocks at Lock. Gate reads once at init; with a gate off every hook is a branch-never-taken.
+// lock_trace.go — the SEROW_IMAGE_LOCK_TRACE observer gauge over modules/vt's Surface critical sections: every lock hold longer than the threshold logs one line, with a 30-second aggregate from the same sampler. Also the SEROW_VT_LOCK_DEBUG re-entrancy witness: the advance path records its holder goroutine so Surface entry points can log a delegate re-entrant call before it deadlocks at Lock. Gate reads once at init; with a gate off every hook is a branch-never-taken.
+
 package vt
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"runtime"
@@ -18,16 +20,9 @@ const lockTraceOver = 5 * time.Millisecond
 
 // imageLockTraceEnabled latches the env once (LookupEnv presence, never re-read per byte).
 var imageLockTraceEnabled = sync.OnceValue(func() bool {
-	_, ok := lookupEnvCompat("SEROW_IMAGE_LOCK_TRACE", "CRANE_IMAGE_LOCK_TRACE")
+	_, ok := os.LookupEnv("SEROW_IMAGE_LOCK_TRACE")
 	return ok
 })
-
-func lookupEnvCompat(name, legacy string) (string, bool) {
-	if v, ok := os.LookupEnv(name); ok {
-		return v, true
-	}
-	return os.LookupEnv(legacy)
-}
 
 // lockTraceEpoch is the gauge's monotonic zero (process start): every window stamp reads time.Since off it, so NTP steps can't skew the 30-second windows the way a wall-clock stamp would.
 var lockTraceEpoch = time.Now()
@@ -108,11 +103,68 @@ func (s *lockTrace) maybeReport(now time.Time, kind string) {
 var lockDebugEnabled = lookupLockDebugEnabled()
 
 func lookupLockDebugEnabled() bool {
-	_, ok := lookupEnvCompat("SEROW_VT_LOCK_DEBUG", "CRANE_VT_LOCK_DEBUG")
+	_, ok := os.LookupEnv("SEROW_VT_LOCK_DEBUG")
 	return ok
 }
 
-// reentWatch witnesses the advance path's lock holder so a delegate re-entrant Surface call is a loud error instead of a permanent hang.
+// ErrReentrantSurfaceCall is returned by error-returning entries on a detected re-entrant call.
+var ErrReentrantSurfaceCall = errors.New("vt: re-entrant Surface call")
+
+func zeroOf[T any]() T {
+	var z T
+	return z
+}
+
+// surfaceMutex tracks the holder goroutine for the debug re-entrancy witness; guarded entries bail before calling Lock.
+type surfaceMutex struct {
+	mu    sync.Mutex
+	watch *reentWatch
+	depth atomic.Int32
+}
+
+func (m *surfaceMutex) Lock() {
+	if lockDebugEnabled && m.watch != nil {
+		gid := goroutineID()
+		if m.watch.holder.Load() == gid {
+			m.depth.Add(1)
+			m.watch.recordReentrant()
+			return
+		}
+		m.mu.Lock()
+		m.depth.Store(1)
+		m.watch.holder.Store(gid)
+		return
+	}
+	m.mu.Lock()
+}
+
+func (m *surfaceMutex) TryLock() bool {
+	if lockDebugEnabled && m.watch != nil {
+		gid := goroutineID()
+		if m.watch.holder.Load() == gid {
+			return false
+		}
+		if !m.mu.TryLock() {
+			return false
+		}
+		m.depth.Store(1)
+		m.watch.holder.Store(gid)
+		return true
+	}
+	return m.mu.TryLock()
+}
+
+func (m *surfaceMutex) Unlock() {
+	if lockDebugEnabled && m.watch != nil && m.watch.holder.Load() == goroutineID() {
+		if m.depth.Add(-1) > 0 {
+			return
+		}
+		m.watch.holder.Store(0)
+	}
+	m.mu.Unlock()
+}
+
+// reentWatch witnesses all Surface critical-section holders so a delegate re-entrant Surface call is a loud error instead of a permanent hang.
 type reentWatch struct {
 	holder atomic.Int64  // goroutine id recorded while [Surface.mu] is held on the advance path; 0 = none
 	hits   atomic.Uint64 // re-entrant calls detected; diagnostic + test gauge
@@ -137,8 +189,13 @@ func (w *reentWatch) detect(method string) bool {
 		return false
 	}
 	w.hits.Add(1)
-	slog.Error("vt: re-entrant Surface call from delegate callback will deadlock on this non-reentrant mutex", "method", method)
+	slog.Error("vt: re-entrant Surface call from delegate callback", "method", method)
 	return true
+}
+
+func (w *reentWatch) recordReentrant() {
+	w.hits.Add(1)
+	slog.Error("vt: re-entrant Surface call from delegate callback", "method", "Surface.mu")
 }
 
 // goroutineID parses the leading "goroutine N" off a single-goroutine runtime.Stack dump.

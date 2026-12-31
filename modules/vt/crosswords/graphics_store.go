@@ -1,4 +1,5 @@
 // Inline-image store (OSC 1337 / kitty / sixel placements) on [Crosswords].
+
 package crosswords
 
 import (
@@ -7,6 +8,12 @@ import (
 	"github.com/antgroup/hugescm/modules/graphics"
 	"github.com/antgroup/hugescm/modules/vt/grid"
 )
+
+// compactSlice clears the unused tail so dropped placements stop pinning their payload buffers.
+func compactSlice[T any](kept []T) []T {
+	clear(kept[:cap(kept)][len(kept):])
+	return kept
+}
 
 // nextAtlasGraphicID: fresh sixel/iTerm2 id above kitty's u32 space.
 func (t *Crosswords) nextAtlasGraphicID() graphics.GraphicID {
@@ -26,8 +33,9 @@ func (t *Crosswords) filterGraphics(keep func(p graphics.PlacedImage) bool) {
 		}
 	}
 	if len(kept) != len(t.graphics) {
-		t.graphics = kept
+		t.graphics = compactSlice(kept)
 		t.syncPlacementLedger()
+		t.reapAnonymousKittyImages()
 		t.markFullyDamaged()
 	}
 }
@@ -74,9 +82,10 @@ func (t *Crosswords) shiftGraphicsAnchors(rangeTop, rangeBottom grid.Line, delta
 		}
 		kept = append(kept, p)
 	}
-	t.graphics = kept
+	t.graphics = compactSlice(kept)
 	if dropped {
 		t.syncPlacementLedger()
+		t.reapAnonymousKittyImages()
 		t.markFullyDamaged()
 	}
 }
@@ -201,7 +210,7 @@ func remapGraphicsRegrid(pl *[]graphics.PlacedImage, pre, post graphicsRegridFra
 		}
 		kept = append(kept, p)
 	}
-	*pl = kept
+	*pl = compactSlice(kept)
 	return changed
 }
 
@@ -243,12 +252,7 @@ func (t *Crosswords) placeInlineImageAtLayerOffset(gd graphics.GraphicData, move
 		if t.viewWPx > 0 && t.viewHPx > 0 {
 			viewW, viewH = int(t.viewWPx), int(t.viewHPx)
 		}
-		// The grid is the emulator's own truth. An implied-size image fits
-		// the LIVE screen, never a stale SetCellSize view (a pane resized
-		// between frames, a zoom round-trip): the renderer re-fits the
-		// image to the pane, so a larger booked footprint would disagree
-		// with the drawn size and scrolling would show blank rows.
-		// Explicit c=/r= stay as authored (user intent outranks the pane).
+		// An implied-size image fits the live grid, never a stale SetCellSize view, so booked rows match the drawn size.
 		if gd.IsImpliedSize() {
 			if gw := int(float64(t.grid.Columns()) * t.cellWPx); gw > 0 {
 				viewW = gw
@@ -295,6 +299,7 @@ func (t *Crosswords) placeInlineImageAtLayerOffset(gd graphics.GraphicData, move
 	// Placement joins the pool under its GraphicID, then sheds past cap.
 	t.gfxLedger.charge(kittyPlacementKey(placed.ID.Get()), len(placed.Data.Pixels))
 	t.evictKittyPool(kittyPlacementKey(placed.ID.Get()), kittyStoreCapBytes)
+	t.reapAnonymousKittyImages()
 	t.markFullyDamaged()
 	// Retransmitted id refreshes pixels in place; 2nd advance doubles rows.
 	if move == cursorKittyAdvance && advanceRows > 0 && !replaced {
@@ -374,17 +379,34 @@ func (t *Crosswords) SetCellSize(cellW, cellH, viewW, viewH, scale float64) {
 	if scale < 1 {
 		scale = 1
 	}
-	changed := cellW != t.cellWPx || cellH != t.cellHPx || viewW != t.viewWPx || viewH != t.viewHPx || scale != t.gfxScale
+	scaleChanged := scale != t.gfxScale
+	changed := cellW != t.cellWPx || cellH != t.cellHPx || viewW != t.viewWPx || viewH != t.viewHPx || scaleChanged
 	t.cellWPx, t.cellHPx = cellW, cellH
 	t.viewWPx, t.viewHPx = viewW, viewH
 	t.gfxScale = scale
 	if changed {
-		t.refitPlacedImages()
+		t.refitPlacedImages(scaleChanged)
 	}
 }
 
-// refitPlacedImages re-derives explicit cell/percent/px placements; a live implied image keeps its placement-time fit, while a restored one with no fit yet derives it now.
-func (t *Crosswords) refitPlacedImages() {
+// SetViewPixels updates the logical viewport pixel size without touching cell metrics.
+func (t *Crosswords) SetViewPixels(viewW, viewH float64) {
+	changed := false
+	if viewW > 0 && viewW != t.viewWPx {
+		t.viewWPx = viewW
+		changed = true
+	}
+	if viewH > 0 && viewH != t.viewHPx {
+		t.viewHPx = viewH
+		changed = true
+	}
+	if changed {
+		t.refitPlacedImages(false)
+	}
+}
+
+// refitPlacedImages re-derives explicit cell/percent/px placements; an implied image keeps its placement-time fit unless the device scale changed (then its logical rect recomputes), while a restored one with no fit yet derives it now.
+func (t *Crosswords) refitPlacedImages(scaleChanged bool) {
 	if t.cellWPx <= 0 || t.cellHPx <= 0 {
 		return
 	}
@@ -396,7 +418,7 @@ func (t *Crosswords) refitPlacedImages() {
 				continue
 			}
 			if p.Data.IsImpliedSize() {
-				if p.Data.DisplayWidth != nil && p.Data.DisplayHeight != nil {
+				if !scaleChanged && p.Data.DisplayWidth != nil && p.Data.DisplayHeight != nil {
 					continue
 				}
 			} else if p.Data.Resize == nil {
@@ -432,6 +454,9 @@ func (t *Crosswords) ReadGraphics() []graphics.PlacedImage { return t.graphics }
 // deleteKittyImages: clears placements + store data by image id.
 func (t *Crosswords) deleteKittyImages(imageID uint32) {
 	changed := false
+	if t.kittyImplicit != nil {
+		delete(t.kittyImplicit, imageID)
+	}
 	if len(t.graphics) > 0 {
 		target := graphics.NewGraphicID(graphics.KittyImageKey(imageID))
 		out := make([]graphics.PlacedImage, 0, len(t.graphics))
@@ -484,7 +509,7 @@ func (t *Crosswords) deleteKittyImages(imageID uint32) {
 				changed = true
 			}
 		}
-		t.kittyPendingImages = out
+		t.kittyPendingImages = compactSlice(out)
 	}
 	if changed {
 		t.markFullyDamaged()
@@ -520,6 +545,7 @@ func (t *Crosswords) clearKittyStoreData() {
 	changed := len(t.kittyImages) > 0 || len(t.kittyPendingImages) > 0 || t.kittyAnimations != nil
 	t.kittyImages = nil
 	t.kittyImageNumbers = nil
+	t.kittyImplicit = nil
 	t.kittyTextureContents = nil
 	t.kittyPendingImages = nil
 	t.kittyAnimations = nil // every animation dies with its image's data
@@ -537,10 +563,9 @@ func (t *Crosswords) dropAllKittyPlacements() {
 	if changed {
 		out := make([]graphics.PlacedImage, 0, len(t.graphics))
 		for _, p := range t.graphics {
-			if p.ID.Get() >= uint64(1)<<32 {
-				continue // kitty direct placement — dropping
+			if isAtlasPlacement(p) {
+				out = append(out, p)
 			}
-			out = append(out, p)
 		}
 		t.graphics = out
 		t.syncPlacementLedger()
@@ -555,6 +580,7 @@ func (t *Crosswords) dropAllKittyPlacements() {
 	}
 	// Lowercase d=a kills only placements; d=A takes the pixel store too.
 	if changed {
+		t.reapAnonymousKittyImages()
 		t.markFullyDamaged()
 	}
 }
@@ -563,6 +589,7 @@ func (t *Crosswords) dropAllKittyPlacements() {
 func (t *Crosswords) deleteKittyImageOrPlacement(imageID, placementID uint32) {
 	if placementID != 0 {
 		t.dropKittyVirtualPlacement(uint64(imageID)<<32 | uint64(placementID))
+		t.reapAnonymousKittyImages()
 		return
 	}
 	t.deleteKittyImages(imageID)

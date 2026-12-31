@@ -1,6 +1,6 @@
 package crosswords
 
-// ghostty_scrollback_parity_test.go — upstream scrollback limit family; the bytes axis is treated as semantically equivalent under a zero cap, verdict in the VT roadmap.
+// ghostty_scrollback_parity_test.go — upstream scrollback limit family; the bytes axis is treated as semantically equivalent under a zero cap, verdict in docs/serow-vt-roadmap.md.
 
 import (
 	"testing"

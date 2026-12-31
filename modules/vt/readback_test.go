@@ -2,6 +2,7 @@ package vt
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -507,19 +508,115 @@ func TestSetColorSchemeReportThroughSurface(t *testing.T) {
 // TestGlyphQuery_SystemProbe: the surface-installed Glyph Protocol probe contributes §5.2's `system` bit through the APC reply stream; without a probe the reply keeps the glossary-only empty floor.
 func TestGlyphQuery_SystemProbe(t *testing.T) {
 	s, r := newReadbackSurface(t)
-	s.SetGlyphSystemProbe(func(rr rune) bool { return rr == 0xE0B0 })
-	s.Inject([]byte("\x1b_25a1;q;cp=e0b0\x1b\\"))
-	if got := r.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=e0b0;status=system\x1b\\")) {
+	s.SetGlyphSystemProbe(func(rr rune) bool { return rr == 0x100000 })
+	s.Inject([]byte("\x1b_25a1;q;cp=100000\x1b\\"))
+	if got := r.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=100000;status=system\x1b\\")) {
 		t.Errorf("probed q reply=%q want system coverage", got)
 	}
 	r.buf.Reset()
-	s.Inject([]byte("\x1b_25a1;q;cp=e0a1\x1b\\"))
-	if got := r.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=e0a1;status=\x1b\\")) {
+	s.Inject([]byte("\x1b_25a1;q;cp=100001\x1b\\"))
+	if got := r.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=100001;status=\x1b\\")) {
 		t.Errorf("probe-miss q reply=%q want empty coverage", got)
 	}
 	s2, r2 := newReadbackSurface(t)
-	s2.Inject([]byte("\x1b_25a1;q;cp=e0b0\x1b\\"))
-	if got := r2.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=e0b0;status=\x1b\\")) {
+	s2.Inject([]byte("\x1b_25a1;q;cp=100000\x1b\\"))
+	if got := r2.output(); !bytes.Equal(got, []byte("\x1b_25a1;q;cp=100000;status=\x1b\\")) {
 		t.Errorf("probe-less q reply=%q want glossary-only floor", got)
+	}
+}
+
+func TestResize2048RearmAfterDisableReportsGeometry(t *testing.T) {
+	rec := &replyRecorder{}
+	s := newTestSurfaceWith(t, rec, 80, 24, 1000)
+	s.SetCellSize(9, 18, 720, 432, 1)
+	s.Inject([]byte("\x1b[?2048h"))
+	if got := sinkAll(rec); got != "\x1b[48;24;80;432;720t" {
+		t.Fatalf("enable report = %q", got)
+	}
+	rec.clear()
+	s.Resize(80, 24, 720, 432) // latch the current report
+	if got := sinkAll(rec); got != "\x1b[48;24;80;432;720t" {
+		t.Fatalf("same-size resize report = %q", got)
+	}
+	rec.clear()
+
+	s.Inject([]byte("\x1b[?2048l"))
+	rec.clear()
+	s.Resize(40, 12, 360, 216) // mode off: silent, geometry changes
+	if got := sinkAll(rec); got != "" {
+		t.Fatalf("disarmed resize reported: %q", got)
+	}
+	s.Inject([]byte("\x1b[?2048h"))
+	if got := sinkAll(rec); got != "\x1b[48;12;40;216;360t" {
+		t.Fatalf("re-enable report = %q, want new geometry", got)
+	}
+	rec.clear()
+	s.Resize(80, 24, 720, 432) // back to the pre-disable geometry must report again
+	if got := sinkAll(rec); got != "\x1b[48;24;80;432;720t" {
+		t.Fatalf("post-rearm resize report = %q, want the pre-disable geometry report", got)
+	}
+}
+
+func TestResizeReportsDeviceGridPixels(t *testing.T) {
+	rec := &replyRecorder{}
+	s := newTestSurfaceWith(t, rec, 80, 24, 100)
+	s.SetCellSize(9, 18, 720, 432, 2)
+	rec.clear()
+	s.Resize(60, 20, 900, 540)
+	s.Inject([]byte("\x1b[14t\x1b[16t"))
+	if got := sinkAll(rec); got != "\x1b[4;720;1080t\x1b[6;36;18t" {
+		t.Fatalf("14t/16t after Resize = %q, want device grid 720x1080 and cell 36x18", got)
+	}
+}
+
+func TestCreateSurfaceRejectsZeroCells(t *testing.T) {
+	e := NewEngine(nil)
+	for _, desc := range []*SurfaceDesc{{}, {Cols: 80}, {Rows: 24}} {
+		if _, err := e.CreateSurface(desc); err == nil {
+			t.Fatalf("CreateSurface(%+v) succeeded, want zero-cell error", desc)
+		}
+	}
+	if _, err := e.CreateSurface(nil); err != nil {
+		t.Fatalf("CreateSurface(nil) = %v, want default surface", err)
+	}
+}
+
+func TestCreateSurfaceRejectsOversizedCells(t *testing.T) {
+	e := NewEngine(nil)
+	if _, err := e.CreateSurface(&SurfaceDesc{Cols: 0xffff, Rows: 0xffff}); !errors.Is(err, errSurfaceTooLarge) {
+		t.Fatalf("oversized surface err = %v, want errSurfaceTooLarge", err)
+	}
+	s, err := e.CreateSurface(&SurfaceDesc{Cols: 20, Rows: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Resize(0xffff, 0xffff, 0, 0)
+	if cols, rows := s.Dims(); cols != 20 || rows != 4 {
+		t.Fatalf("oversized Resize applied %dx%d, want 20x4", cols, rows)
+	}
+}
+
+// TestResizeTrimsHistoryWithinCellBudget pins that resize still applies with large scrollback: history is trimmed to fit the reflow cell budget instead of rejecting the resize.
+func TestResizeTrimsHistoryWithinCellBudget(t *testing.T) {
+	old := maxSurfaceCells
+	maxSurfaceCells = 1000
+	t.Cleanup(func() { maxSurfaceCells = old })
+
+	e := NewEngine(nil)
+	s, err := e.CreateSurface(&SurfaceDesc{Cols: 10, Rows: 2, Scrollback: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Inject(bytes.Repeat([]byte("\n"), 150))
+	_, before, _ := s.ViewportScroll()
+	if before < 100 {
+		t.Fatalf("setup history=%d, want >= 100", before)
+	}
+	s.Resize(20, 2, 0, 0)
+	if cols, rows := s.Dims(); cols != 20 || rows != 2 {
+		t.Fatalf("Resize applied %dx%d, want 20x2", cols, rows)
+	}
+	if _, after, _ := s.ViewportScroll(); after > 48 {
+		t.Fatalf("history after resize=%d, want <= 48", after)
 	}
 }

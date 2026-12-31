@@ -61,3 +61,20 @@ func TestApcRawAccumulatorHardCap(t *testing.T) {
 		t.Fatalf("want the second overflow recorded, got %d unknowns: %+v", len(spy.unknowns), spy.unknowns)
 	}
 }
+
+// TestApcAccumulatorReleasesLargeBacking pins the APC retention cap: a huge body releases its scratch backing on reset.
+func TestApcAccumulatorReleasesLargeBacking(t *testing.T) {
+	term := newTerm(4, 20, 0)
+	term.ApcStart()
+	term.ApcPutSlice(bytes.Repeat([]byte{'A'}, apcRetainCap+1))
+	term.ApcAbort()
+	if term.apcBuf != nil {
+		t.Fatalf("oversized APC backing retained cap=%d", cap(term.apcBuf))
+	}
+	term.ApcStart()
+	term.ApcPutSlice([]byte("Gx;"))
+	term.ApcAbort()
+	if cap(term.apcBuf) == 0 {
+		t.Fatal("small APC backing released")
+	}
+}

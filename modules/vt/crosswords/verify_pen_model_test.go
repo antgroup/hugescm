@@ -1,6 +1,6 @@
 package crosswords
 
-// Bounded model check of lazy-pen lifecycle and screen-swap link carry.
+// Bounded model check of lazy-pen lifecycle and screen-swap link drop.
 
 import (
 	"fmt"
@@ -26,10 +26,10 @@ const (
 )
 
 var (
-	penRedStyle    = grid.Style{FG: grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}}
+	penRedStyle    = grid.Style{FG: grid.NamedColorOf(grid.NamedRed)}
 	penBoldBGStyle = grid.Style{
 		Flags: grid.FlagBold,
-		BG:    grid.Color{Kind: grid.ColorSpec, R: 3, G: 4, B: 5},
+		BG:    grid.RGBColor(3, 4, 5),
 	}
 )
 
@@ -69,13 +69,13 @@ var penOps = []penOp{
 	}},
 	{name: "47h", str: "\x1b[?47h", model: func(m *penModel) {
 		if !m.onAlt {
-			m.alt.pen, m.alt.link = m.pri.pen, m.pri.link // carry (the F4 copy)
+			m.alt.pen, m.alt.link = m.pri.pen, "" // pen carries; ghostty copies the cursor hyperlink=false
 			m.onAlt = true
 		}
 	}},
 	{name: "47l", str: "\x1b[?47l", model: func(m *penModel) {
 		if m.onAlt {
-			m.pri.pen, m.pri.link = m.alt.pen, m.alt.link // carry back
+			m.pri.pen, m.pri.link = m.alt.pen, "" // same: no link rides back
 			m.onAlt = false
 		}
 	}},
@@ -150,9 +150,10 @@ func penGridDigest(g *grid.Grid) string {
 		uint64(*g.SavedCursorTemplate()), g.CursorPos(), g.CursorShouldWrap())
 	for l := 0; l < g.ScreenLines(); l++ {
 		row := g.Raw().Row(grid.Line(l))
-		for col := 0; col < g.Columns() && col < len(row.Inner); col++ {
+		cells := row.All()
+		for col := 0; col < g.Columns() && col < len(cells); col++ {
 			const nib = "0123456789abcdef"
-			c := uint64(row.Inner[col])
+			c := uint64(cells[col])
 			out += string([]byte{nib[c>>60&0xf], nib[c>>56&0xf], nib[c>>4&0xf], nib[c&0xf]})
 		}
 		out += ";"
@@ -167,7 +168,7 @@ func penGridDigest(g *grid.Grid) string {
 			if ext.Hyperlink != nil {
 				out += ext.Hyperlink.URI()
 			}
-			for _, z := range ext.Zerowidth {
+			for _, z := range ext.ZeroWidth {
 				out += fmt.Sprintf("z%U", z)
 			}
 		}

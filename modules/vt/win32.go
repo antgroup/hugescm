@@ -46,15 +46,15 @@ func Win32KeyFor(k Key, mods Modifiers) (Win32Key, bool) {
 	return Win32Key{Vk: vk, Scan: win32Scan(k)}, true
 }
 
-// encodeWin32 returns the record bytes and whether the event was handled.
-func encodeWin32(event *KeyEvent) ([]byte, bool) {
+// appendWin32 appends the record bytes and reports whether the event was handled.
+func appendWin32(dst []byte, event *KeyEvent) ([]byte, bool) {
 	// Composed text and multi-key text go through as plain text.
 	if event.Win32.Vk == 0 && event.Action != KeyRelease && event.Text != "" && !isKeyText(event) {
-		return []byte(event.Text), true
+		return append(dst, event.Text...), true
 	}
 	if event.Key.Kind == KeyNone && event.Win32.Vk == 0 {
 		if event.Action != KeyRelease && event.Text != "" {
-			return []byte(event.Text), true
+			return append(dst, event.Text...), true
 		}
 		return nil, true
 	}
@@ -64,16 +64,25 @@ func encodeWin32(event *KeyEvent) ([]byte, bool) {
 		ident, ok = Win32KeyFor(event.Key, event.Mods)
 		if !ok {
 			if event.Action != KeyRelease && event.Text != "" {
-				return []byte(event.Text), true
+				return append(dst, event.Text...), true
 			}
 			return nil, true
 		}
 	}
-	return win32Records(event, ident), true
+	if dst == nil {
+		return win32Records(event, ident), true
+	}
+	return appendWin32Records(dst, event, ident), true
 }
 
 // win32Records renders one record per UTF-16 unit of the key's character.
 func win32Records(event *KeyEvent, ident Win32Key) []byte {
+	var buf [96]byte
+	return appendWin32Records(buf[:0:cap(buf)], event, ident)
+}
+
+// appendWin32Records appends the records to dst.
+func appendWin32Records(dst []byte, event *KeyEvent, ident Win32Key) []byte {
 	down := event.Action != KeyRelease
 	navVK, nav, numLock := win32Nav(event)
 	vk := ident.Vk
@@ -98,8 +107,7 @@ func win32Records(event *KeyEvent, ident Win32Key) []byte {
 		n = 2
 	}
 
-	var buf [96]byte
-	out := buf[:0]
+	out := dst
 	for i := range n {
 		out = append(out, 0x1b, '[')
 		out = strconv.AppendUint(out, uint64(vk), 10)

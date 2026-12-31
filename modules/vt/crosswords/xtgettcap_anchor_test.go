@@ -26,17 +26,17 @@ func TestCapAnchorDirectColor(t *testing.T) {
 	term, _, _ := newSpyTerm(2, 8, 0)
 	feed(term, "\x1b[48;2;10;20;30;38;5;196;4:3;58;2;1;2;3m")
 	st := term.grid.PenStyle()
-	if st.BG != (grid.Color{Kind: grid.ColorSpec, R: 10, G: 20, B: 30}) {
+	if st.BG != (grid.RGBColor(10, 20, 30)) {
 		t.Fatalf("48;2 bg = %+v", st.BG)
 	}
-	if st.FG != (grid.Color{Kind: grid.ColorIndexed, Index: 196}) {
+	if st.FG != (grid.IndexedColor(196)) {
 		t.Fatalf("38;5 fg = %+v", st.FG)
 	}
 	// Su/Smulx (4:3 curl) and Setulc (58) ride the same template.
 	if st.Flags&grid.FlagUndercurl == 0 {
 		t.Fatal("4:3 did not set FlagUndercurl")
 	}
-	if st.UnderlineColor != (grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}) {
+	if st.UnderlineColor != (grid.RGBColor(1, 2, 3)) {
 		t.Fatalf("58 underline color = %+v", st.UnderlineColor)
 	}
 }

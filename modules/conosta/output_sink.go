@@ -36,6 +36,8 @@ type outputSink struct {
 	onTitle func(string)
 	// pendingRender defers a model repaint until the parser is back at ground.
 	pendingRender func() []byte
+	// modes tracks application private modes and reasserts host transport modes after resets.
+	modes *outputModeScanner
 
 	verbose        bool         // Options.Verbose → wcp.out byte trace
 	buf            []byte       // VT output accumulator (≤ flushThreshold)
@@ -120,8 +122,12 @@ func (s *outputSink) writeOut(b []byte) error {
 		return nil
 	}
 	wasAlt := s.host.altActive()
-	s.buf = append(s.buf, b...)
-	s.applyModel(b)
+	wire := b
+	if s.modes != nil {
+		wire = s.modes.transform(b)
+	}
+	s.buf = append(s.buf, wire...)
+	s.applyModel(wire)
 	if wasAlt && !s.host.altActive() && s.host.altExit() {
 		s.requestRender(s.host.renderActive)
 	}
@@ -166,7 +172,9 @@ func (s *outputSink) flushRender() {
 }
 
 // emitVT forwards a console-API→VT bridge sequence to the front-end, best-effort and teardown-safe.
-func (s *outputSink) emitVT(seq []byte) { //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func (s *outputSink) emitVT(seq []byte) {
 	if len(seq) == 0 {
 		return
 	}
@@ -179,7 +187,9 @@ func (s *outputSink) emitVT(seq []byte) { //nolint:unused // used by windows-onl
 }
 
 // emitConsumer queues bytes for the wire without feeding the model (presentation already applied).
-func (s *outputSink) emitConsumer(seq []byte) { //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func (s *outputSink) emitConsumer(seq []byte) {
 	if len(seq) == 0 {
 		return
 	}

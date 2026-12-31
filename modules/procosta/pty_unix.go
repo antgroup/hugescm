@@ -75,7 +75,7 @@ func startIn(c Command, cg *cgroup) (*terminal, error) {
 		return fail(StageTerminal, name, err)
 	}
 	slave := os.NewFile(uintptr(sfd), name)
-	defer slave.Close() //nolint:errcheck // best-effort close
+	defer slave.Close() // nolint:errcheck // best-effort cleanup
 	if err := setWinsize(sfd, c.Size); err != nil {
 		return fail(StageTerminal, name, err)
 	}
@@ -130,6 +130,73 @@ func (t *terminal) watch() {
 }
 
 func (t *terminal) pid() int { return t.proc.Pid }
+
+// handoffFD returns the master descriptor without changing its close-on-exec flag.
+func (t *terminal) handoffFD() (int, error) {
+	rc, err := t.master.SyscallConn()
+	if err != nil {
+		return -1, err
+	}
+	var fd int
+	if err := rc.Control(func(f uintptr) { fd = int(f) }); err != nil {
+		return -1, err
+	}
+	return fd, nil
+}
+
+// setCloseOnExec toggles FD_CLOEXEC on the master descriptor.
+func (t *terminal) setCloseOnExec(on bool) error {
+	rc, err := t.master.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ferr error
+	if err := rc.Control(func(f uintptr) {
+		flags, e := unix.FcntlInt(f, unix.F_GETFD, 0)
+		if e != nil {
+			ferr = e
+			return
+		}
+		if on {
+			flags |= unix.FD_CLOEXEC
+		} else {
+			flags &^= unix.FD_CLOEXEC
+		}
+		_, ferr = unix.FcntlInt(f, unix.F_SETFD, flags)
+	}); err != nil {
+		return err
+	}
+	return ferr
+}
+
+// adoptTerminal wraps an inherited master descriptor and existing child pid.
+func adoptTerminal(fd, pid int) (*Terminal, error) {
+	if fd < 0 || pid <= 0 {
+		return nil, errors.New("pty: adopt needs a master fd and pid")
+	}
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+		return nil, err
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		return nil, err
+	}
+	master := os.NewFile(uintptr(fd), "/dev/ptmx")
+	if master == nil {
+		return nil, errors.New("pty: adopt invalid fd")
+	}
+	if err := master.SetDeadline(time.Time{}); err != nil {
+		_ = master.Close()
+		return nil, fmt.Errorf("terminal is not pollable: %w", err)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		_ = master.Close()
+		return nil, err
+	}
+	t := &terminal{master: master, proc: proc, done: make(chan struct{})}
+	go t.watch()
+	return &Terminal{impl: t}, nil
+}
 
 func (t *terminal) read(p []byte) (int, error) {
 	n, err := t.master.Read(p)

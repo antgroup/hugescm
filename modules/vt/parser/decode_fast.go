@@ -1,6 +1,6 @@
 package parser
 
-import "github.com/antgroup/hugescm/modules/vt/utf8simd"
+import "github.com/antgroup/hugescm/modules/vt/runeconv"
 
 // forceScalarUTF8 lets tests A/B the SIMD kernel against the scalar decoder.
 var forceScalarUTF8 bool
@@ -22,12 +22,12 @@ func (pr *Parser) decodeCodepointsFast(src []byte) bool {
 // appendValidRunes selects the scalar decoder for A/B runs, else the arch SIMD kernel.
 func appendValidRunes(dst []rune, b []byte) ([]rune, bool) {
 	if forceScalarUTF8 {
-		return utf8simd.AppendValidRunesScalar(dst, b)
+		return runeconv.AppendValidRunesScalar(dst, b)
 	}
-	return utf8simd.AppendValidRunes(dst, b)
+	return runeconv.AppendValidRunes(dst, b)
 }
 
 // appendValidRunesScalar keeps the scalar reference reachable from parser tests.
 func appendValidRunesScalar(dst []rune, b []byte) ([]rune, bool) {
-	return utf8simd.AppendValidRunesScalar(dst, b)
+	return runeconv.AppendValidRunesScalar(dst, b)
 }

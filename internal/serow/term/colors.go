@@ -42,7 +42,14 @@ func (tv *View) ColorSlotResolver(slot int) *crosswords.ColorRGB {
 	return tv.Theme.ColorSlot(slot)
 }
 
-// specialColorResolver answers OSC 5/13..19 color queries.
+// specialColorResolver answers OSC 5/13..19 and OSC 21 special color queries.
 func (tv *View) specialColorResolver(kind crosswords.SpecialColor) *crosswords.ColorRGB {
+	if kind == crosswords.SpecialVisualBell {
+		c := tv.BellColor()
+		if c.A == 0 {
+			c = tv.Theme.ANSI[1]
+		}
+		return &crosswords.ColorRGB{R: c.R, G: c.G, B: c.B}
+	}
 	return tv.Theme.SpecialColor(kind)
 }

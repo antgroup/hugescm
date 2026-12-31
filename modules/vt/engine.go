@@ -1,12 +1,18 @@
 package vt
 
 import (
+	"errors"
 	"sync/atomic"
 
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
 )
 
 // engine.go is the top of the pull-model embedder API: Engine, Surface, SurfaceDelegate.
+
+// maxSurfaceCells bounds one live grid's cell count against absurd host dimensions; var so tests can shrink it.
+var maxSurfaceCells uint64 = 32 << 20
+
+var errSurfaceTooLarge = errors.New("vt: surface dimensions exceed cell budget")
 
 // SurfaceID is the stable identifier an Engine assigns per Surface; the host receives it back on callbacks.
 type SurfaceID uint64
@@ -43,10 +49,32 @@ type ProgressAction struct {
 
 func (ProgressAction) isAction() {}
 
+// PointerShapeAction is OSC 22: the active screen's effective pointer shape changed.
+type PointerShapeAction struct {
+	Shape crosswords.PointerShape
+}
+
+func (PointerShapeAction) isAction() {}
+
 // MouseShiftCaptureAction is XTSHIFTESCAPE (`CSI > s`); the host decides what shift-escape means.
 type MouseShiftCaptureAction struct {
 	On bool
 }
+
+// ResizeWindowAction is a program resize request (CSI 8 ; rows ; cols t or DECCOLM); 0 keeps that dimension and hosts may ignore it.
+type ResizeWindowAction struct {
+	Rows    int
+	Columns int
+}
+
+func (ResizeWindowAction) isAction() {}
+
+// WindowVisibilityAction is XTWINOPS CSI 1 t (show/de-iconify) or CSI 2 t (hide/iconify); hosts may ignore it.
+type WindowVisibilityAction struct {
+	Visible bool
+}
+
+func (WindowVisibilityAction) isAction() {}
 
 func (MouseShiftCaptureAction) isAction() {}
 
@@ -63,6 +91,30 @@ type CommandExitAction struct {
 }
 
 func (CommandExitAction) isAction() {}
+
+// CommandStartedAction is OSC 133 ;C with the reported command line and optional expanded form.
+type CommandStartedAction struct {
+	Command  string
+	Expanded string
+}
+
+func (CommandStartedAction) isAction() {}
+
+// UserVarAction is OSC 1337 SetUserVar; Set false means removed.
+type UserVarAction struct {
+	Name  string
+	Value string
+	Set   bool
+}
+
+func (UserVarAction) isAction() {}
+
+// ShellStatusAction carries the full OSC 133 shell state after every marker change.
+type ShellStatusAction struct {
+	Status ShellStatus
+}
+
+func (ShellStatusAction) isAction() {}
 
 // DesktopNotificationAction is OSC 9 / OSC 777;notify; hosts without a toast surface log it.
 type DesktopNotificationAction struct {
@@ -112,7 +164,22 @@ type ProgramResumeAction struct {
 
 func (ProgramResumeAction) isAction() {}
 
-// SpecialColorAction is an OSC 5 / 13..19 set or reset feeding host-side theme config.
+// TransferAskAction is OSC 5113 asking the host to allow or deny a transfer session; answer with [Surface.AnswerTransfer].
+type TransferAskAction struct {
+	Request TransferRequest
+}
+
+func (TransferAskAction) isAction() {}
+
+// TransferDoneAction reports that an OSC 5113 transfer session ended; OK says whether it completed.
+type TransferDoneAction struct {
+	ID string
+	OK bool
+}
+
+func (TransferDoneAction) isAction() {}
+
+// SpecialColorAction is an OSC 5 / 13..19 / 4 alias / 21 special set or reset feeding host-side theme config.
 type SpecialColorAction struct {
 	Kind  crosswords.SpecialColor
 	Set   bool
@@ -146,25 +213,20 @@ func (DefaultSurfaceDelegate) Output(SurfaceID, []byte)                        {
 
 // SurfaceDesc is the construction spec an Engine turns into a Surface.
 type SurfaceDesc struct {
-	Shell       string   // "" = the host/user default shell (Phase-3 resolves)
-	Args        []string // extra args to the shell
-	WorkingDir  string   // "" = the host process's cwd
-	Cols        uint16   // cell columns (cols-first here; Surface stores & swaps to rows-first)
-	Rows        uint16   // cell rows
-	PixelWidth  uint16   // grid pixel width (kitty image math in Phase-4; unused by pkg/vt otherwise)
-	PixelHeight uint16   // grid pixel height
-	Scrollback  int      // history-line cap (0 = no scrollback)
+	Cols       uint16 // cell columns (cols-first here; Surface stores & swaps to rows-first)
+	Rows       uint16 // cell rows
+	Scrollback int    // history-line cap (0 = no scrollback)
 	// CursorShape is the initial cursor glyph; zero value is CursorShapeBlock. Blink is renderer-side.
 	CursorShape CursorShape
+	// CopyVisibleOnly omits SGR 8 concealed cells from copied selections.
+	CopyVisibleOnly bool
 }
 
-// DefaultSurfaceDesc is the default construction spec: 80×24 cells, 720×432 px, 10 000-line scrollback.
+// DefaultSurfaceDesc is the default construction spec: 80×24 cells, 10 000-line scrollback.
 var DefaultSurfaceDesc = SurfaceDesc{
-	Cols:        80,
-	Rows:        24,
-	PixelWidth:  720,
-	PixelHeight: 432,
-	Scrollback:  10000,
+	Cols:       80,
+	Rows:       24,
+	Scrollback: 10000,
 }
 
 // Engine shares one [SurfaceDelegate] across its Surfaces; closing one is a host decision.
@@ -189,6 +251,12 @@ func (e *Engine) Delegate() SurfaceDelegate { return e.delegate }
 func (e *Engine) CreateSurface(desc *SurfaceDesc) (*Surface, error) {
 	if desc == nil {
 		desc = &DefaultSurfaceDesc
+	}
+	if desc.Cols == 0 || desc.Rows == 0 {
+		return nil, errors.New("vt: surface descriptor must have non-zero columns and rows")
+	}
+	if uint64(desc.Cols)*uint64(desc.Rows) > maxSurfaceCells {
+		return nil, errSurfaceTooLarge
 	}
 	id := SurfaceID(e.nextSurfaceID.Add(1))
 	return newSurface(e, id, desc)

@@ -37,13 +37,13 @@ func historyCellHasText(g *grid.Grid, cell grid.Cell) bool {
 		return !cell.BGOnlyColor().IsDefault()
 	}
 	ex := g.ExtrasContent(cell.ExtrasID())
-	if ex != nil && ex.TextBlock.Scale != 0 {
-		return ex.TextBlock.Text != ""
+	if ex != nil && ex.Block().Scale != 0 {
+		return ex.Block().Text != ""
 	}
 	if ch := cell.Char(); ch != 0 && ch != ' ' {
 		return true
 	}
-	if ex != nil && len(ex.Zerowidth) > 0 {
+	if ex != nil && len(ex.ZeroWidth) > 0 {
 		return true
 	}
 	pen := historyPen(g, cell)
@@ -58,9 +58,9 @@ func appendHistoryCell(b *strings.Builder, g *grid.Grid, cell grid.Cell) {
 		return
 	}
 	ex := g.ExtrasContent(cell.ExtrasID())
-	if ex != nil && ex.TextBlock.Scale != 0 {
-		b.WriteString(ex.TextBlock.Text)
-		for _, zr := range ex.Zerowidth {
+	if ex != nil && ex.Block().Scale != 0 {
+		b.WriteString(ex.Block().Text)
+		for _, zr := range ex.ZeroWidth {
 			b.WriteRune(zr)
 		}
 		return
@@ -71,19 +71,19 @@ func appendHistoryCell(b *strings.Builder, g *grid.Grid, cell grid.Cell) {
 		b.WriteRune(r)
 	}
 	if ex != nil {
-		for _, zr := range ex.Zerowidth {
+		for _, zr := range ex.ZeroWidth {
 			b.WriteRune(zr)
 		}
 	}
 }
 
 // appendHistoryRow writes one row's glyphs, trimming trailing blanks and returning to the default pen.
-func appendHistoryRow(b *strings.Builder, g *grid.Grid, row *grid.Row, cols int) {
-	if row == nil {
+func appendHistoryRow(b *strings.Builder, g *grid.Grid, row grid.RowRef, cols int) {
+	if !row.Valid() {
 		return
 	}
 	last := -1
-	for c := 0; c < cols && c < len(row.Inner); c++ {
+	for c := 0; c < cols && c < row.Len(); c++ {
 		cell := row.At(grid.Column(c))
 		if historyCellSkipped(cell) {
 			continue
@@ -96,7 +96,7 @@ func appendHistoryRow(b *strings.Builder, g *grid.Grid, row *grid.Row, cols int)
 		return
 	}
 	pen := sgrStyle{}
-	for c := 0; c <= last && c < cols && c < len(row.Inner); c++ {
+	for c := 0; c <= last && c < cols && c < row.Len(); c++ {
 		cell := row.At(grid.Column(c))
 		if historyCellSkipped(cell) {
 			continue
@@ -151,9 +151,9 @@ func sgrColor(c grid.Color, fg bool) string {
 	if fg {
 		def = "39"
 	}
-	switch c.Kind {
+	switch c.Kind() {
 	case grid.ColorNamed:
-		n := c.Named
+		n := c.Named()
 		if n <= 7 {
 			if fg {
 				return strconv.Itoa(30 + int(n))
@@ -172,20 +172,23 @@ func sgrColor(c grid.Color, fg bool) string {
 		return def
 	case grid.ColorIndexed:
 		if fg {
-			return "38;5;" + strconv.Itoa(int(c.Index))
+			return "38;5;" + strconv.Itoa(int(c.Index()))
 		}
-		return "48;5;" + strconv.Itoa(int(c.Index))
+		return "48;5;" + strconv.Itoa(int(c.Index()))
 	case grid.ColorSpec:
 		if fg {
-			return "38;2;" + strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
+			return "38;2;" + strconv.Itoa(int(c.R())) + ";" + strconv.Itoa(int(c.G())) + ";" + strconv.Itoa(int(c.B()))
 		}
-		return "48;2;" + strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
+		return "48;2;" + strconv.Itoa(int(c.R())) + ";" + strconv.Itoa(int(c.G())) + ";" + strconv.Itoa(int(c.B()))
 	}
 	return def
 }
 
 // HistorySGR returns the grid's display as ANSI text, oldest line first, up to maxLines lines and maxBytes bytes (0 = no cap); only newlines and SGR escapes are emitted.
 func (s *Surface) HistorySGR(maxLines, maxBytes int) string {
+	if s.reent.detect("HistorySGR") {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -210,14 +213,14 @@ func (s *Surface) HistorySGR(maxLines, maxBytes int) string {
 	bot = last
 	var b strings.Builder
 	var row strings.Builder
-	prevRow := (*grid.Row)(nil)
+	var prevRow grid.RowRef
 	for line := top; line <= bot; line++ {
 		row.Reset()
 		histRow := g.Row(line)
 		appendHistoryRow(&row, g, histRow, cols)
 		// A hard row ends its line; a soft wrap joins the next.
 		sep := ""
-		if line > top && (histRow == nil || prevRow == nil || !rowContinuesToNext(prevRow, cols)) {
+		if line > top && (!histRow.Valid() || !prevRow.Valid() || !rowContinuesToNext(prevRow, cols)) {
 			sep = "\n"
 		}
 		if maxBytes > 0 && b.Len()+row.Len()+len(sep) > maxBytes {
@@ -231,7 +234,7 @@ func (s *Surface) HistorySGR(maxLines, maxBytes int) string {
 }
 
 // historyRowHasText reports whether a row replays any bytes.
-func historyRowHasText(g *grid.Grid, row *grid.Row, cols int) bool {
+func historyRowHasText(g *grid.Grid, row grid.RowRef, cols int) bool {
 	var b strings.Builder
 	appendHistoryRow(&b, g, row, cols)
 	return b.Len() > 0

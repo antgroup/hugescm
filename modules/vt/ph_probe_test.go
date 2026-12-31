@@ -23,13 +23,13 @@ func TestPlaceholderCellModel(t *testing.T) {
 		if c.C != 0x10EEEE {
 			t.Fatalf("cell(0,%d) C=%U want U+10EEEE", col, c.C)
 		}
-		if c.Extra == nil || len(c.Extra.Zerowidth) == 0 {
+		if c.Extra == nil || len([]rune(c.Extra.ZeroWidth)) == 0 {
 			t.Fatalf("cell(0,%d) lost its zerowidth marks (Extra=%v)", col, c.Extra)
 		}
-		if c.UnderlineColor.Kind == 0 {
+		if c.UnderlineColor.Kind() == 0 {
 			t.Fatalf("cell(0,%d) UnderlineColor unresolved (want the SGR 58 RGB)", col)
 		}
-		if c.FG.Kind == 0 {
+		if c.FG.Kind() == 0 {
 			t.Fatalf("cell(0,%d) FG unresolved (want the SGR 38 RGB)", col)
 		}
 		if c.Flags&grid.FlagUnderline == 0 {
@@ -48,7 +48,7 @@ func TestPlaceholderCellModel(t *testing.T) {
 		t.Fatalf("cell(0,3) C=%q want Y", c.C)
 	}
 	// After the run the SGR state must not reach undeclared cells.
-	if c := rs.Cell(0, 4); c.C != 0 || c.FG.Kind != 0 {
-		t.Fatalf("cell(0,4) C=%U fg-kind=%d, want untouched default", c.C, c.FG.Kind)
+	if c := rs.Cell(0, 4); c.C != 0 || c.FG.Kind() != 0 {
+		t.Fatalf("cell(0,4) C=%U fg-kind=%d, want untouched default", c.C, c.FG.Kind())
 	}
 }

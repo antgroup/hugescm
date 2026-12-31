@@ -9,7 +9,7 @@ const (
 	wideShift   = 21
 	wideMask    = 0b11 << wideShift
 	markShift   = 23
-	markMask    = 0x7F << markShift // 7 bits: 6 markers + 1 spare
+	markMask    = 0x7F << markShift // 7 bits: 7 markers
 	tagShift    = 30
 	tagMask     = 0b11 << tagShift
 	styleShift  = 32
@@ -55,16 +55,16 @@ func BackgroundCell(color Color) Cell { return bgOnlyCell(color) }
 
 // bgOnlyCell returns the zero cell for a default color (a bg-only cell with no color IS the zero cell).
 func bgOnlyCell(color Color) Cell {
-	switch color.Kind {
+	switch color.Kind() {
 	case ColorIndexed:
-		return Cell(uint64(tagBgIndexed)<<tagShift | uint64(color.Index)<<styleShift)
+		return Cell(uint64(tagBgIndexed)<<tagShift | uint64(color.Index())<<styleShift)
 	case ColorSpec:
 		return Cell(uint64(tagBgRgb)<<tagShift |
-			uint64(color.R)<<styleShift |
-			uint64(color.G)<<(styleShift+8) |
-			uint64(color.B)<<extrasShift)
+			uint64(color.R())<<styleShift |
+			uint64(color.G())<<(styleShift+8) |
+			uint64(color.B())<<extrasShift)
 	case ColorNamed:
-		return Cell(uint64(tagBgNamed)<<tagShift | uint64(color.Named)<<styleShift)
+		return Cell(uint64(tagBgNamed)<<tagShift | uint64(color.Named())<<styleShift)
 	}
 	return 0
 }
@@ -95,25 +95,20 @@ func (c Cell) ContentTag() contentTag { return contentTag((c & tagMask) >> tagSh
 
 // IsBGOnly reports a bg-only fill (no codepoint payload; bg rides inline).
 func (c Cell) IsBGOnly() bool {
-	t := contentTag((c & tagMask) >> tagShift)
-	return t == tagBgIndexed || t == tagBgRgb || t == tagBgNamed
+	return c&tagMask != 0
 }
 
 // BGOnlyColor decodes a bg-only cell's color (invalid for Text cells).
 func (c Cell) BGOnlyColor() Color {
 	switch c.ContentTag() {
 	case tagBgIndexed:
-		return Color{Kind: ColorIndexed, Index: uint8(c >> styleShift)}
+		return IndexedColor(uint8(c >> styleShift))
 	case tagBgRgb:
-		return Color{Kind: ColorSpec,
-			R: uint8(c >> styleShift),
-			G: uint8(c >> (styleShift + 8)),
-			B: uint8(c >> extrasShift),
-		}
+		return RGBColor(uint8(c>>styleShift), uint8(c>>(styleShift+8)), uint8(c>>extrasShift))
 	case tagBgNamed:
-		return Color{Kind: ColorNamed, Named: NamedColor(c >> styleShift)}
+		return NamedColorOf(NamedColor(c >> styleShift))
 	}
-	return Color{}
+	return Color(0)
 }
 
 // WithChar returns the cell with the codepoint replaced, tag left intact.
@@ -160,6 +155,8 @@ const (
 	FlagTextBlockRow = 1 << 15
 	// FlagTextBlockBelow marks an OSC 66 block cell in a continuation row; the block's first row lies above (walk up over these, then left over row cells).
 	FlagTextBlockBelow = 1 << 16
+	// FlagSemanticNonOutput marks an OSC 133 prompt/input cell (command-output boundaries skip it).
+	FlagSemanticNonOutput = 1 << 17
 )
 
 // Has reports whether all the flagged bits are set.
@@ -315,16 +312,51 @@ func (n NamedColor) ToDim() NamedColor {
 	return n
 }
 
-// Color is a terminal color: default, named, indexed, or direct RGB.
-type Color struct {
-	Kind    ColorKind
-	Index   uint8      // ColorIndexed
-	R, G, B uint8      // ColorSpec
-	Named   NamedColor // ColorNamed
+// Color packs a terminal color into a uint32: 2-bit kind in the low bits, payload above.
+type Color uint32
+
+const (
+	colorKindMask    = Color(0x3)
+	colorIndexShift  = 2
+	colorSpecRShift  = 2
+	colorSpecGShift  = 10
+	colorSpecBShift  = 18
+	colorPayloadMask = Color(1<<26 - 1)
+)
+
+// Kind returns the color's discriminant.
+func (c Color) Kind() ColorKind { return ColorKind(c & colorKindMask) }
+
+// Index returns the palette index of a ColorIndexed value.
+func (c Color) Index() uint8 { return uint8(c >> colorIndexShift) }
+
+// R returns the red channel of a ColorSpec value.
+func (c Color) R() uint8 { return uint8(c >> colorSpecRShift) }
+
+// G returns the green channel of a ColorSpec value.
+func (c Color) G() uint8 { return uint8(c >> colorSpecGShift) }
+
+// B returns the blue channel of a ColorSpec value.
+func (c Color) B() uint8 { return uint8(c >> colorSpecBShift) }
+
+// Named returns the slot of a ColorNamed value.
+func (c Color) Named() NamedColor { return NamedColor(c >> colorIndexShift) }
+
+// RGBColor builds a direct-color value.
+func RGBColor(r, g, b uint8) Color {
+	return Color(ColorSpec) | Color(r)<<colorSpecRShift | Color(g)<<colorSpecGShift | Color(b)<<colorSpecBShift
+}
+
+// IndexedColor builds a palette-indexed color.
+func IndexedColor(index uint8) Color { return Color(ColorIndexed) | Color(index)<<colorIndexShift }
+
+// NamedColorOf builds a named-slot color.
+func NamedColorOf(named NamedColor) Color {
+	return Color(ColorNamed) | Color(named)<<colorIndexShift
 }
 
 // IsDefault reports whether co is the context-default color.
-func (co Color) IsDefault() bool { return co.Kind == ColorDefault }
+func (co Color) IsDefault() bool { return co.Kind() == ColorDefault }
 
 // RenderCell is the render-start snapshot; the contract with pkg/render/terminal.
 type RenderCell struct {
@@ -332,11 +364,11 @@ type RenderCell struct {
 	FG             Color
 	BG             Color
 	UnderlineColor Color
-	Flags          CellFlags
-	Wide           Wide
 	Extra          *CellExtra
 	// Block locates the OSC 66 text block owning this cell; Role none = outside any block.
 	Block BlockRef
+	Flags CellFlags
+	Wide  Wide
 }
 
 // BlockRole is the OSC 66 text-block role a snapshot cell plays (RenderCell mirror of the block markers).
@@ -355,12 +387,13 @@ const (
 
 // BlockRef back-references the OSC 66 text block owning a snapshot cell.
 type BlockRef struct {
+	// Line/Col are the lead's viewport coordinates, self-referential on the lead; Line < 0 marks a follower whose lead left the snapshot (fail closed).
+	Line int32
+	Col  uint16
 	Role BlockRole
-	// Line/Col are the lead's viewport coordinates, self-referential on the lead; Line < 0 marks a follower whose lead left the snapshot (fail closed), int32 for deep scrollback.
-	Line, Col int32
 }
 
-// IsBlockLead reports the anchor cell of an OSC 66 text block; the params ride Extra.TextBlock.
+// IsBlockLead reports the anchor cell of an OSC 66 text block; the params ride Extra.Block().
 func (rc RenderCell) IsBlockLead() bool { return rc.Block.Role == BlockLead }
 
 // IsBlockFollower reports a block cell that renders no glyph and no decoration of its own.
@@ -384,14 +417,28 @@ func (rc RenderCell) IsSpacer() bool { return rc.Wide == WideSpacer }
 func (rc RenderCell) IsLeadingSpacer() bool { return rc.Wide == WideLeadingSpacer }
 
 // IsEmpty reports a blank: any non-tab char, style, extras, wide state, or wrapline disqualifies.
-func (rc Cell) IsEmpty() bool {
-	if ch := rc.Char(); ch != 0 && ch != '\t' {
+func (c Cell) IsEmpty() bool {
+	if ch := c.Char(); ch != 0 && ch != '\t' {
 		return false
 	}
-	return rc.StyleID() == 0 &&
-		rc.ExtrasID() == 0 &&
-		rc.Wide() == WideNarrow &&
-		rc.Marks()&FlagWrapLine == 0
+	if c.IsBGOnly() {
+		return false
+	}
+	return c.StyleID() == 0 &&
+		c.ExtrasID() == 0 &&
+		c.Wide() == WideNarrow &&
+		c.Marks()&FlagWrapLine == 0
+}
+
+// IsFill reports a narrow, unmarked character-less fill cell that reflow trims and grow extends.
+func (c Cell) IsFill() bool {
+	if c.Marks() != 0 || c.Wide() != WideNarrow {
+		return false
+	}
+	if c.IsBGOnly() {
+		return true
+	}
+	return c.Char() == 0 && c.ExtrasID() == 0
 }
 
 // IsWide reports whether the cell is the first cell of a double-wide char.
@@ -434,6 +481,23 @@ func (c Cell) HasTextBlockRow() bool { return c.Marks()&FlagTextBlockRow != 0 }
 
 // HasTextBlockBelow reports an OSC 66 block cell in a continuation row.
 func (c Cell) HasTextBlockBelow() bool { return c.Marks()&FlagTextBlockBelow != 0 }
+
+// SemanticNonOutput reports an OSC 133 prompt/input cell.
+func (c Cell) SemanticNonOutput() bool { return c.Marks()&FlagSemanticNonOutput != 0 }
+
+// RebuildMarks is the mark subset preserved when a wide/blank cell is rebuilt in place.
+func (c Cell) RebuildMarks() CellMark {
+	return c.Marks() & (FlagWrapLine | FlagSemanticNonOutput)
+}
+
+// SetSemanticNonOutput sets or clears the OSC 133 non-output cell marker.
+func (c *Cell) SetSemanticNonOutput(on bool) {
+	if on {
+		*c = c.AddMarks(FlagSemanticNonOutput)
+	} else {
+		*c = c.WithMarks(c.Marks() &^ FlagSemanticNonOutput)
+	}
+}
 
 // HasExtra reports whether the cell carries extras (grapheme/hyperlink data).
 func (c Cell) HasExtra() bool { return c.ExtrasID() != 0 }

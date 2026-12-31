@@ -113,7 +113,7 @@ func (tv *View) View() ui.Element {
 			s.Focused(s.BorderWidth(tv.chrome.HairlineW), s.BorderColor(tv.chrome.HairlineStrong)),
 			s.Dynamic(func() s.Attr {
 				if tv.bell.Get() {
-					return s.Of(s.BorderWidth(tv.chrome.HairlineW), s.BorderColor(tv.chrome.AccentBorder))
+					return s.Of(s.BorderWidth(tv.chrome.HairlineW), s.BorderColor(tv.BellColor()))
 				}
 				return s.Attr{}
 			}),
@@ -297,6 +297,13 @@ func (tv *View) FontFor(run Run) ui.Font {
 // draw paints the snapshot straight onto the window painter in DIPs.
 func (tv *View) draw(p *ui.Painter, r ui.Rect) {
 	rs := tv.RS
+	now := time.Now()
+	if deadline, pending := tv.Surf.SyncPending(); pending && !now.Before(deadline) {
+		tv.Surf.FlushSync()
+	}
+	if due, ok := tv.Surf.NextAnimationDue(); ok && !due.After(now) {
+		tv.Surf.AdvanceAnimations(now)
+	}
 	rs.Update()
 	tv.LastRect = r
 
@@ -347,6 +354,33 @@ func (tv *View) draw(p *ui.Painter, r ui.Rect) {
 	tv.drawStickyCommand(p, r, rs)
 	tv.paintScrollbar(p, r)
 	tv.drawDNDRing(p, r)
+	tv.scheduleFrame(p)
+}
+
+// scheduleFrame wakes the canvas for the next ?2026 sync deadline or kitty animation due.
+func (tv *View) scheduleFrame(p *ui.Painter) {
+	if tv.Surf == nil {
+		return
+	}
+	now := time.Now()
+	var next time.Duration
+	add := func(d time.Duration) {
+		if d <= 0 {
+			d = time.Millisecond
+		}
+		if next == 0 || d < next {
+			next = d
+		}
+	}
+	if deadline, pending := tv.Surf.SyncPending(); pending {
+		add(deadline.Sub(now))
+	}
+	if due, ok := tv.Surf.NextAnimationDue(); ok {
+		add(due.Sub(now))
+	}
+	if next > 0 {
+		p.RepaintAfter(next)
+	}
 }
 
 // overlayDraws resolves the frame's overlay draw sites, including the
@@ -598,72 +632,6 @@ func (tv *View) paintSelection(p *ui.Painter, rs *vt.RenderState, lines int, r u
 	}
 }
 
-// paintCursor paints the cursor in the terminal's current shape and phase.
-func (tv *View) paintCursor(p *ui.Painter, rs *vt.RenderState, lines int, r ui.Rect) {
-	if !rs.CursorVisible() {
-		return
-	}
-	// The RenderState's cursor shape is the live truth.
-	shape := rs.CursorShape()
-	on := true
-	if tv.cursorBlink {
-		now := p.Now()
-		on = now.UnixMilli()%1060 < 530
-		// Only flip frames request a repaint, scheduled at the flip's own time.
-		if on != tv.blinkOn || !tv.blinkSet {
-			tv.blinkOn, tv.blinkSet = on, true
-			ms := now.UnixMilli() % 1060
-			if on {
-				p.RepaintAfter(time.Duration(1060-ms) * time.Millisecond) // the off flip
-			} else {
-				p.RepaintAfter(time.Duration(530-ms) * time.Millisecond) // the on flip
-			}
-		}
-	}
-	if !on {
-		return
-	}
-	cl, cc := rs.Cursor()
-	if cl < 0 || cc < 0 || cl >= lines || cc >= rs.Columns() {
-		return
-	}
-	cw, ch := tv.CellDipW, tv.CellDipH
-	// The caret cell and the canvas origin it was painted at, read next
-	// frame by TextCaret: the platform wants window DIPs, not cell ones.
-	tv.curCol, tv.curLine, tv.curW, tv.curH = cc, cl, cw, ch
-	tv.curX, tv.curY = r.X, r.Y
-	tv.curSeen = true
-	x := r.X + float32(cc)*cw
-	y := r.Y + float32(cl)*ch
-	// OSC 12 precedes the theme's cursor, matching resolveColor's precedence.
-	cur := PaletteSpecial(rs, tv.Theme.Cursor, grid.NamedCursor)
-	if !tv.focused {
-		cur = cur.Alpha(0.5) // dimmed: the keyboard is elsewhere
-	}
-	rw, rh := CursorRect(shape, cw, ch, tv.LastScale)
-	switch shape {
-	case vt.CursorShapeBeam:
-		p.Fill(ui.Rect{X: x, Y: y, W: rw, H: rh}, cur, 0)
-	case vt.CursorShapeUnderline:
-		p.Fill(ui.Rect{X: x, Y: y + ch - rh, W: rw, H: rh}, cur, 0)
-	default:
-		p.Fill(ui.Rect{X: x, Y: y, W: rw, H: rh}, cur, 0)
-	}
-}
-
-// CursorRect computes the cursor's DIP rect for a cell.
-func CursorRect(shape vt.CursorShape, cw, ch, scale float32) (w, h float32) {
-	bar := max(float32(1), cw*0.12)
-	line := max(float32(1), ch*0.12)
-	switch shape {
-	case vt.CursorShapeBeam:
-		return bar, ch
-	case vt.CursorShapeUnderline:
-		return cw, line
-	}
-	return cw, ch
-}
-
 // drawTextBlocks paints one row's OSC 66 blocks at their scaled faces.
 func (tv *View) drawTextBlocks(p *ui.Painter, row []grid.RenderCell, y float32, r ui.Rect, rs *vt.RenderState) {
 	for col, cell := range row {
@@ -671,7 +639,7 @@ func (tv *View) drawTextBlocks(p *ui.Painter, row []grid.RenderCell, y float32, 
 			cell.Extra.TextBlock.Scale == 0 {
 			continue
 		}
-		tb := cell.Extra.TextBlock
+		tb := cell.Extra.Block()
 		w, h := textBlockCells(tv, tb, col)
 		if w <= 0 || h <= 0 {
 			continue
@@ -719,18 +687,18 @@ func (tv *View) ResolveCellFg(cell grid.RenderCell, rs *vt.RenderState) s.Color 
 	c := cell.FG
 	if cell.Flags&grid.FlagBold != 0 {
 		switch {
-		case tv.BoldColor == "bright" && c.Kind == grid.ColorNamed && c.Named < 8:
+		case tv.BoldColor == "bright" && c.Kind() == grid.ColorNamed && c.Named() < 8:
 			// Legacy bold-is-bright steps a named 0-7 slot to its 8-15 sibling.
-			c.Named += 8
+			c = grid.NamedColorOf(c.Named() + 8)
 		case tv.BoldHexOK && c.IsDefault():
 			// A fixed bold ink wins as picked, with no contrast pass.
 			return tv.BoldHex
 		}
 	}
 	fg := tv.ResolveColor(c, true, rs)
-	if tv.Theme.TrueOptActive() && c.Kind == grid.ColorSpec {
+	if tv.Theme.TrueOptActive() && c.Kind() == grid.ColorSpec {
 		bg := tv.ResolveColor(cell.BG, false, rs)
-		if nudged, ok := tv.Theme.AdaptTruecolorFg(fg, bg, cell.BG.Kind != grid.ColorDefault); ok {
+		if nudged, ok := tv.Theme.AdaptTruecolorFg(fg, bg, cell.BG.Kind() != grid.ColorDefault); ok {
 			fg = nudged
 		}
 	}

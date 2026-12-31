@@ -2,73 +2,29 @@ package parser
 
 import (
 	"bytes"
+	"encoding/binary"
+	"math/bits"
 	"unicode/utf8"
 	"unsafe"
 )
 
-// errorLenTruncated marks an incomplete UTF-8 tail: buffer and retry.
-const errorLenTruncated = -1
-
 // decodeChunk bounds decodeBuf growth per chunk; never splits UTF-8.
 const decodeChunk = 4096
 
-// validateUTF8 drives reassembly: (validUpTo, errorLen, ok) or truncated.
-func validateUTF8(b []byte) (validUpTo, errorLen int, ok bool) {
+// validUTF8Prefix returns the length of the longest valid UTF-8 prefix of b.
+func validUTF8Prefix(b []byte) (int, bool) {
 	if utf8.Valid(b) {
-		return len(b), 0, true
+		return len(b), true
 	}
 	i := 0
 	for i < len(b) {
 		r, size := utf8.DecodeRune(b[i:])
 		if r == utf8.RuneError && size == 1 {
-			return i, computeErrorLenLocal(b, i), false
+			return i, false
 		}
 		i += size
 	}
-	return len(b), 0, true
-}
-
-// computeErrorLenLocal mirrors pkg/vt.computeErrorLen; parser stays leaf.
-func computeErrorLenLocal(b []byte, validUpTo int) int {
-	if validUpTo >= len(b) {
-		return errorLenTruncated
-	}
-	lead := b[validUpTo]
-
-	var expectedLen int
-	switch {
-	case lead <= 0x7F:
-		return 1
-	case lead <= 0xBF:
-		return 1
-	case lead <= 0xC1:
-		return 1
-	case lead <= 0xDF:
-		expectedLen = 2
-	case lead <= 0xEF:
-		expectedLen = 3
-	case lead <= 0xF4:
-		expectedLen = 4
-	default:
-		return 1
-	}
-
-	remaining := len(b) - validUpTo
-	if remaining < expectedLen {
-		for i := 1; i < remaining; i++ {
-			if b[validUpTo+i]&0xC0 != 0x80 {
-				return i
-			}
-		}
-		return errorLenTruncated
-	}
-
-	for i := 1; i < expectedLen; i++ {
-		if b[validUpTo+i]&0xC0 != 0x80 {
-			return i
-		}
-	}
-	return expectedLen
+	return len(b), true
 }
 
 // bytesIndexByteEsc finds next ESC; IndexByte is memchr-backed assembly.
@@ -86,39 +42,37 @@ func (pr *Parser) stashPartial(partial []byte) {
 func (pr *Parser) advancePartialUTF8(p Perform, bytes []byte) int {
 	oldBytes := pr.partialUTF8Len
 	toCopy := len(bytes)
-	if room := len(pr.partialUTF8) - oldBytes; toCopy > room {
-		toCopy = room
+	if maxVal := len(pr.partialUTF8) - oldBytes; toCopy > maxVal {
+		toCopy = maxVal
 	}
 	copy(pr.partialUTF8[oldBytes:oldBytes+toCopy], bytes[:toCopy])
 	pr.partialUTF8Len += toCopy
 
 	buf := pr.partialUTF8[:pr.partialUTF8Len]
-	validUpTo, errorLen, ok := validateUTF8(buf)
-	if ok {
-		// Whole buffer valid: dispatch first codepoint, loop re-parses rest.
-		_, size := utf8.DecodeRune(buf)
+	r, size := utf8.DecodeRune(buf)
+	if r != utf8.RuneError || size > 1 {
+		// Complete valid rune: dispatch it; copy may spill past the stash.
 		pr.decodeCodepoints(buf[:size])
 		dispatchCodepoints(p, pr.decodeBuf)
 		pr.partialUTF8Len = 0
 		return size - oldBytes
 	}
-	if validUpTo > 0 {
-		// Dispatch every complete codepoint; copy may spill past the stash.
-		pr.decodeCodepoints(buf[:validUpTo])
-		dispatchCodepoints(p, pr.decodeBuf)
-		pr.partialUTF8Len = 0
-		return validUpTo - oldBytes
-	}
-	switch errorLen {
-	case errorLenTruncated:
-		// Still incomplete — wait for more bytes (consume what we copied).
+	sub := maximalSubpart(buf)
+	if sub == len(buf) && sub < utf8ExpectedLen(buf[0]) {
+		// Still a valid prefix of a longer sequence — wait for more bytes.
 		return toCopy
-	default:
-		// Definite invalid: emit one U+FFFD like steady-state MSP, drop stash.
-		dispatchCodepoints(p, []rune{replacementRune})
-		pr.partialUTF8Len = 0
-		return errorLen - oldBytes
 	}
+	// Definite invalid: one U+FFFD (or lone C1) for the maximal subpart, drop the stash.
+	if sub == 1 && buf[0] >= 0x80 && buf[0] <= 0x9F {
+		p.Execute(buf[0])
+	} else {
+		dispatchCodepoints(p, replacementRunes)
+	}
+	pr.partialUTF8Len = 0
+	if sub > oldBytes {
+		return sub - oldBytes
+	}
+	return 0
 }
 
 // advanceGround consumes ground in one stop-class pass; peel gates stash.
@@ -145,7 +99,15 @@ func (pr *Parser) advanceGround(p Perform, bytes []byte) int {
 		}
 		stop := i
 		if x := bytes[i]; x >= 0x20 && x <= 0x7E {
-			stop += findNonPrintable(bytes[i:])
+			if rem := numBytes - i; rem >= 8 {
+				if mask := swarNonPrintableMask(binary.LittleEndian.Uint64(bytes[i:])); mask != 0 {
+					stop = i + bits.TrailingZeros64(mask)/8
+				} else {
+					stop = i + 8 + findNonPrintableAfterWord(bytes[i+8:])
+				}
+			} else {
+				stop = i + swarFindNonPrintable(bytes[i:])
+			}
 		}
 		if armed && stop >= peel {
 			// Scan hit peel cut: print run whole, stash, end like old flow.
@@ -215,8 +177,31 @@ func (pr *Parser) advanceGround(p Perform, bytes []byte) int {
 func (pr *Parser) decodeGroundRun(p Perform, bytes []byte, j, peel int, armed bool) int {
 	numBytes := len(bytes)
 	windowEnd := min(j+decodeChunk, numBytes)
-	if e := bytesIndexByteEsc(bytes[j:windowEnd]); e >= 0 {
+	e := -1
+	if windowEnd-j >= 8 {
+		w := binary.LittleEndian.Uint64(bytes[j:])
+		x := w ^ 0x1b1b1b1b1b1b1b1b
+		if mask := (x - 0x0101010101010101) & ^x & 0x8080808080808080; mask != 0 {
+			e = bits.TrailingZeros64(mask) / 8
+		} else if off := bytesIndexByteEsc(bytes[j+8 : windowEnd]); off >= 0 {
+			e = 8 + off
+		}
+	} else if off := bytesIndexByteEsc(bytes[j:windowEnd]); off >= 0 {
+		e = off
+	}
+	if e >= 0 {
 		// ESC inside window: [j, j+e) is the old decode span, no backoff.
+		if e <= 4 {
+			if r, size := utf8.DecodeRune(bytes[j : j+e]); size == e && (r != utf8.RuneError || e == 3) &&
+				r >= 0x20 && r != 0x7F && (r < 0x80 || r > 0x9F) {
+				if cap(pr.decodeBuf) == 0 {
+					pr.decodeBuf = make([]rune, 0, 20)
+				}
+				pr.decodeBuf = append(pr.decodeBuf[:0], r)
+				p.PrintSlice(pr.decodeBuf)
+				return j + e
+			}
+		}
 		pr.decodeCodepoints(bytes[j : j+e])
 		dispatchCodepoints(p, pr.decodeBuf)
 		return j + e
@@ -271,7 +256,7 @@ func (pr *Parser) decodeCodepointsSlow(src []byte) {
 
 	consumed := 0
 	for consumed < len(src) {
-		validUpTo, _, ok := validateUTF8(src[consumed:])
+		validUpTo, ok := validUTF8Prefix(src[consumed:])
 		if ok {
 			// Whole rest valid — append every rune and return.
 			pr.decodeBuf = appendRunesTo(pr.decodeBuf, src[consumed:])

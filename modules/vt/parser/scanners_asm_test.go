@@ -45,6 +45,9 @@ func TestFindNonPrintableMatchesSWAR(t *testing.T) {
 		if got, want := findNonPrintable(buf), swarFindNonPrintable(buf); got != want {
 			t.Fatalf("random n %d: got %d want %d buf %x", n, got, want, buf)
 		}
+		if got, want := findNonPrintableAfterWord(buf), swarFindNonPrintable(buf); got != want {
+			t.Fatalf("afterword n %d: got %d want %d buf %x", n, got, want, buf)
+		}
 	}
 }
 

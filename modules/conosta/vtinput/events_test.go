@@ -126,6 +126,39 @@ func TestSGRMouseModifiersAndWheel(t *testing.T) {
 	}
 }
 
+func TestVTInputPassesThroughKeySequences(t *testing.T) {
+	p := New()
+	p.SetVTInput(true)
+	if keys := p.Feed([]byte("\x1b[A")); len(keys) != 0 {
+		t.Fatalf("VT-input arrow leaked legacy keys: %+v", keys)
+	}
+	if got := textUnits(p.FeedEvents([]byte("\x1b[A"))); got != "\x1b[A" {
+		t.Fatalf("VT-input arrow text = %q, want raw CSI A", got)
+	}
+	p2 := New()
+	p2.SetVTInput(true)
+	if got := textUnits(p2.FeedEvents([]byte("\x1b[1;5C"))); got != "\x1b[1;5C" {
+		t.Fatalf("VT-input modified arrow text = %q", got)
+	}
+	p3 := New()
+	p3.SetVTInput(true)
+	if got := textUnits(p3.FeedEvents([]byte("\x1bOP"))); got != "\x1bOP" {
+		t.Fatalf("VT-input SS3 text = %q", got)
+	}
+	p4 := New()
+	p4.SetVTInput(true)
+	if got := textUnits(p4.FeedEvents([]byte("\x1b[5I"))); got != "\x1b[5I" {
+		t.Fatalf("VT-input CHT text = %q", got)
+	}
+}
+
+func TestWin32RecordCarriesFlag(t *testing.T) {
+	events := New().FeedEvents([]byte("\x1b[65;50;97;1;0;1_"))
+	if len(events) != 1 || events[0].Kind != EventKey || !events[0].Win32 || events[0].Char != 'a' {
+		t.Fatalf("win32 event = %+v, want one flagged key", events)
+	}
+}
+
 func TestEscCharAltKeyAndVTInputText(t *testing.T) {
 	// Default: ESC+char is Alt+char (letter keys carry their VK, like OpenConsole).
 	alt := New().Feed([]byte("\x1ba"))

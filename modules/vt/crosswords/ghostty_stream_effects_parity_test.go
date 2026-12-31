@@ -8,7 +8,7 @@ import (
 	"github.com/antgroup/hugescm/modules/vt/parser"
 )
 
-// ghostty_stream_effects_parity_test.go — deltas against the upstream stream_terminal.zig (vt-1.0.0) OSC/color-query/semantic-prompt/effect-callback family; roster and NB verdicts in the VT roadmap.
+// ghostty_stream_effects_parity_test.go — deltas against the upstream stream_terminal.zig (vt-1.0.0) OSC/color-query/semantic-prompt/effect-callback family; roster and NB verdicts in docs/serow-vt-roadmap.md.
 
 // titleCountDelegate adds a call count on top of spyDelegate, pinning "each effect fires exactly once / nothing fires without a delegate".
 type titleCountDelegate struct {
@@ -102,26 +102,26 @@ func TestGhosttyPaletteColorDamageFlag(t *testing.T) {
 	}
 }
 
-// Upstream "kitty color protocol set/reset palette" — NB: OSC 21 is not wired (verdict in osc_color.go), lands as unknownSeq, palette untouched.
-func TestGhosttyKittyColorProtocolNotWired(t *testing.T) {
+// Upstream "kitty color protocol set/reset palette" — OSC 21 is wired: palette slots and foreground/background/cursor set/reset/query through the existing color paths, no unknown fan-out.
+func TestGhosttyKittyColorProtocolWired(t *testing.T) {
 	term, spy, pty := newSpyTerm(2, 10, 0)
-	feed(term, "\x1b]21;5=rgb:ff/00/ff\x1b\\")
-	feed(term, "\x1b]21;7=\x1b\\")
+	feed(term, "\x1b]21;5=rgb:ff/00/ff;7=#aabbcc;7=\x1b\\")
 	feed(term, "\x1b]21;foreground=rgb:12/34/56\x1b\\")
 	feed(term, "\x1b]21;foreground=?\x1b\\")
-	if got := pty.String(); got != "" {
-		t.Fatalf("OSC 21 must not answer: %q", got)
+	if got, want := pty.String(), "\x1b]21;foreground=rgb:12/34/56\x1b\\"; got != want {
+		t.Fatalf("OSC 21 query reply=%q want %q", got, want)
 	}
-	if len(spy.unknowns) != 4 {
-		t.Fatalf("OSC 21 fan-out=%d, want 4 (the whole family lands as unknownSeq)", len(spy.unknowns))
+	if len(spy.unknowns) != 0 {
+		t.Fatalf("OSC 21 fan-out=%d, want 0 (handled family)", len(spy.unknowns))
 	}
-	for slot, want := range map[int]ColorRGB{5: {0xff, 0, 0xff}, 7: {0xaa, 0xbb, 0xcc}} {
-		if c := term.ReadPaletteColor(slot); c != nil && *c == want {
-			t.Fatalf("OSC 21 polluted palette[%d]: %v", slot, *c)
-		}
+	if c := term.ReadPaletteColor(5); c == nil || *c != (ColorRGB{0xff, 0, 0xff}) {
+		t.Fatalf("palette[5]=%v", c)
 	}
-	if c := term.ReadPaletteColor(int(grid.NamedForeground)); c != nil {
-		t.Fatalf("OSC 21 polluted the fg slot: %v", *c)
+	if c := term.ReadPaletteColor(7); c != nil {
+		t.Fatalf("palette[7] reset left %v", c)
+	}
+	if c := term.ReadPaletteColor(int(grid.NamedForeground)); c == nil || *c != (ColorRGB{0x12, 0x34, 0x56}) {
+		t.Fatalf("foreground=%v", c)
 	}
 }
 
@@ -133,28 +133,28 @@ func TestGhosttySemanticPromptFreshLine(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 0 {
 		t.Fatalf("133;L did not fresh-line: (%d,%d), want (1,0) (upstream fresh line)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("133;L mark=%v, want None (fresh line is layout-only)", mark)
 	}
 	feed(term, "\x1b[H\x1b]133;A\x07")
 	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
 		t.Fatalf("133;A at column 0 moved the cursor: (%d,%d), want (0,0)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("133;A mark=%v, want Prompt (k absent)", mark)
 	}
 	feed(term, "\x1b[1;6H\x1b]133;A\x07x")
 	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 1 {
 		t.Fatalf("133;A fresh line: (%d,%d), want (1,1) (the fresh line first, then the x)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("133;A after fresh line mark=%v, want Prompt on the landed row", mark)
 	}
 	feed(term, "\x1b[H\x1b]133;N\x07")
 	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 0 {
 		t.Fatalf("133;N at column 0 moved the cursor: (%d,%d), want (0,0) (upstream N ≡ A)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("column-0 N mark=%v, want Prompt (N ≡ A)", mark)
 	}
 }
@@ -163,11 +163,11 @@ func TestGhosttySemanticPromptFreshLine(t *testing.T) {
 func TestGhosttySemanticPromptCursorStates(t *testing.T) {
 	term, _, _ := newSpyTerm(4, 10, 0)
 	feed(term, "\x1b]133;B\x07\x1b]133;C\x07\x1b]133;I\x07")
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("B/C/I set mark %v, want None (NB: upstream input/output cursor states)", mark)
 	}
 	feed(term, "\n")
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("LF changed the line mark: %v", mark)
 	}
 }
@@ -180,24 +180,24 @@ func TestGhosttySemanticPromptStartKinds(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 5 {
 		t.Fatalf("133;P moved the cursor: (%d,%d), want (0,5)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("133;P mark=%v, want Prompt", mark)
 	}
 	feed(term, "\x1b]133;P;k=r\x07")
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("k=r mark=%v, want Prompt (NB: upstream right prompt)", mark)
 	}
 	feed(term, "\x1b[2;1H\x1b]133;P;k=c\x07")
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptContinuation {
 		t.Fatalf("k=c mark=%v, want Continuation", mark)
 	}
 	feed(term, "\x1b[3;1H\x1b]133;P;k=x\x07")
-	if mark := term.grid.Row(2).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(2).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("k=x mark=%v, want Prompt (unknown kinds fold into primary)", mark)
 	}
 	// Cmdline options are ignored (the line-mark model stores no command line).
 	feed(term, "\x1b[4;1H\x1b]133;C;cmdline_url=ls%20-la\x07\x1b]133;C;cmdline='echo hi'\x07")
-	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(3).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("C with options set mark %v, want None (NB: upstream output_start + command capture)", mark)
 	}
 	// D;-2 passes through; the Lx/Z rejection shapes stay silent.
@@ -345,16 +345,24 @@ func TestGhosttyWindowTitleCancelledOSC(t *testing.T) {
 	}
 }
 
-// Upstream "resize_window effect callback" — NB: basco has no resize-request seam (SetSize is host-driven), the whole CSI 8t family drains silently.
-func TestGhosttyResizeWindowRequestDrains(t *testing.T) {
-	term, _, _ := newSpyTerm(24, 80, 0)
-	feed(term, "\x1b[8;30;100t")
-	feed(term, "\x1b[8;;120t")
+// Upstream "resize_window effect callback": CSI 8t reports {rows,cols} to the host without changing the grid.
+func TestGhosttyResizeWindowRequest(t *testing.T) {
+	term, spy, _ := newSpyTerm(24, 80, 0)
+	feed(term, "\x1b[8;30;100t\x1b[8;;120t\x1b[8;10t\x1b[8;1;2;3t")
 	if got := term.grid.ScreenLines(); got != 24 {
-		t.Fatalf("CSI 8t changed the line count: %d, want 24 (NB: upstream reports a ResizeWindow effect)", got)
+		t.Fatalf("CSI 8t changed the line count: %d, want 24", got)
 	}
 	if got := term.grid.Columns(); got != 80 {
 		t.Fatalf("CSI 8t changed the column count: %d, want 80", got)
+	}
+	want := []ResizeRequest{{Rows: 30, Columns: 100}, {Rows: 0, Columns: 120}, {Rows: 10, Columns: 0}}
+	if len(spy.resizes) != len(want) {
+		t.Fatalf("resize requests = %+v, want %+v", spy.resizes, want)
+	}
+	for i := range want {
+		if spy.resizes[i] != want[i] {
+			t.Fatalf("resize[%d] = %+v, want %+v", i, spy.resizes[i], want[i])
+		}
 	}
 }
 
@@ -399,15 +407,15 @@ func TestGhosttySemanticPromptFlowContinuations(t *testing.T) {
 	term, _, _ := newSpyTerm(4, 10, 0)
 	// Prompt flow: the wrapped row inherits a continuation mark (ghostty marks under content != output at LF, prompt-only at the wrap seam — serow marks both at non-output).
 	feed(term, "\x1b[H\x1b]133;A\x07abcdefghijklmno")
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptContinuation {
 		t.Fatalf("flowed wrap mark=%v, want Continuation", mark)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("prompt row mark=%v, want Prompt before testWrite", mark)
 	}
 	// Input flow: LF marks the landed row.
 	feed(term, "\x1b]133;B\x07\r\nx")
-	if mark := term.grid.Row(2).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+	if mark := term.grid.Row(2).SemanticPrompt(); mark != grid.SemanticPromptContinuation {
 		t.Fatalf("input LF mark=%v, want Continuation", mark)
 	}
 	// 133;I terminates at the next LF: the flow resets to output and the LF marks nothing.
@@ -415,17 +423,17 @@ func TestGhosttySemanticPromptFlowContinuations(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Row != 3 || pos.Col != 4 {
 		t.Fatalf("after I-LF cursor=(%d,%d), want (3,4)", pos.Row, pos.Col)
 	}
-	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(3).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("post-I LF mark=%v, want None (the flow reset)", mark)
 	}
 	// Output flow (133;C un-prompts a col-0 marked prompt row — the fish heuristic).
 	feed(term, "\x1b[H\x1b]133;A\x07\x1b]133;C\x07")
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("133;C un-prompt mark=%v, want None", mark)
 	}
-	// The same C away from column 0 leaves the prompt mark (upstream checks x == 0).
-	feed(term, "\x1b[4;2H\x1b]133;A\x07\x1b[4;2H\x1b]133;C\x07")
-	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	// A C away from column 0 keeps the prompt mark while the row still holds prompt/input cells.
+	feed(term, "\x1b[4;1H\x1b]133;A\x07$ \x1b[4;2H\x1b]133;C\x07")
+	if mark := term.grid.Row(3).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("133;C at col>0 mark=%v, want Prompt kept", mark)
 	}
 }
@@ -444,7 +452,7 @@ func TestGhosttySemanticPromptLKeepsFlow(t *testing.T) {
 
 	term2 := newTerm(4, 20, 0)
 	feed(term2, "\x1b]133;L\x07\n")
-	if mark := term2.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term2.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("LF after 133;L mark=%v, want None (L leaves the flow untouched)", mark)
 	}
 }

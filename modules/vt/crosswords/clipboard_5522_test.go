@@ -68,7 +68,7 @@ func TestKittyClipMetadataParse(t *testing.T) {
 	}
 }
 
-func TestKittyClipSanitizeId(t *testing.T) {
+func TestKittyClipSanitizeID(t *testing.T) {
 	if got := sanitizeKittyClipId("*42*"); got != "42" {
 		t.Errorf("sanitize *42* = %q, want 42", got)
 	}

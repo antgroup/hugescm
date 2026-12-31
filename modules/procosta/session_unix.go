@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/antgroup/hugescm/modules/shellint"
 )
 
 // setWinsize sets the PTY window size.
@@ -23,13 +25,72 @@ func (s *Session) setWinsize(cols, rows, cellW, cellH uint16) error {
 	return t.Resize(Size{
 		Cols:   cols,
 		Rows:   rows,
-		XPixel: cols * cellW, // text-area px (TIOCGWINSZ: 14t = rows*cellH × cols*cellW)
+		XPixel: cols * cellW,
 		YPixel: rows * cellH,
 	})
 }
 
 // startSession spawns the shell in a new PTY, returning the terminal, a receive-only done channel, the resolved shell, pid, and exit-code accessor.
-func (m *Manager) startSession(_ context.Context, shell, cwd string, args []string, env []string, cols, rows uint16, _ startOptions) (startResult, error) {
+// Adopt wraps an inherited PTY master and live child pid as a Manager session.
+func (m *Manager) Adopt(token string, fd, pid int, cols, rows uint16, title string) (*Session, error) {
+	if token == "" {
+		token = NewToken()
+	}
+	if fd < 0 || pid <= 0 {
+		return nil, errors.New("pty: adopt needs a master fd and pid")
+	}
+	term, err := adoptTerminal(fd, pid)
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	var exitCode atomic.Int32
+	exitCode.Store(-1)
+	go func() {
+		defer close(done)
+		st, _ := term.Wait()
+		code := int32(st.Code)
+		if st.Signal != 0 {
+			code = int32(128 + int(st.Signal))
+		}
+		exitCode.Store(code)
+	}()
+	session := &Session{
+		id:       token,
+		cols:     cols,
+		rows:     rows,
+		title:    title,
+		ptmx:     term,
+		done:     done,
+		pid:      pid,
+		reapExit: func() int { return int(exitCode.Load()) },
+	}
+	session.startProcWatch()
+	m.mu.Lock()
+	m.sessions[token] = session
+	m.mu.Unlock()
+	return session, nil
+}
+
+// HandoffFD returns the PTY master descriptor for an exec handoff.
+func (s *Session) HandoffFD() (int, error) {
+	t, ok := s.ptmx.(*Terminal)
+	if !ok {
+		return -1, errors.ErrUnsupported
+	}
+	return t.impl.handoffFD()
+}
+
+// SetHandoffCloseOnExec toggles FD_CLOEXEC on the PTY master descriptor.
+func (s *Session) SetHandoffCloseOnExec(on bool) error {
+	t, ok := s.ptmx.(*Terminal)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return t.impl.setCloseOnExec(on)
+}
+
+func (m *Manager) startSession(_ context.Context, shell, cwd string, args []string, env []string, cols, rows uint16, so startOptions) (startResult, error) {
 	if shell == "" {
 		shell = findShell()
 	}
@@ -53,6 +114,11 @@ func (m *Manager) startSession(_ context.Context, shell, cwd string, args []stri
 		argv = shellArgs(shell)
 	}
 	fullEnv := mergeEnv(env) // inherited + basco defaults + profile env, deduped
+	if so.shellDir != "" {
+		if injectedArgs, injectedEnv, ok := shellint.Inject(shell, argv, fullEnv, so.shellDir); ok {
+			argv, fullEnv = injectedArgs, injectedEnv
+		}
+	}
 
 	// no cell-px yet (measured post-spawn); procosta Args is the full argv, so argv0 rides along
 	term, err := Start(Command{

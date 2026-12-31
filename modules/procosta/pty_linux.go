@@ -98,7 +98,7 @@ func killIf(pid int, cond func() bool) error {
 		}
 		return ignoreGone(unix.Kill(pid, unix.SIGKILL))
 	}
-	defer unix.Close(fd) //nolint:errcheck // best-effort close
+	defer unix.Close(fd) // nolint:errcheck // best-effort cleanup
 	if !cond() {
 		return nil
 	}

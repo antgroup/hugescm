@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"log/slog"
 	"strconv"
 )
@@ -420,6 +421,10 @@ func (pr *Parser) resetParams() {
 // actionCsiDispatch finalizes and dispatches; param pushed before.
 func (pr *Parser) actionCsiDispatch(p Perform, b byte) {
 	pr.finalizeParam()
+	pr.dispatchCSI(p, b)
+}
+
+func (pr *Parser) dispatchCSI(p Perform, b byte) {
 	p.CsiDispatch(&pr.params, pr.intermediates(), pr.ignoring, rune(b))
 	pr.state = stateGround
 }
@@ -491,8 +496,36 @@ func (pr *Parser) actionParamnext(b byte) {
 	pr.paramHasDigits = true
 }
 
-// actionOscPutParam records one OSC parameter span and advances the slot.
+// actionOscPutParam splits at an OSC ';' unless the payload family keeps semicolons verbatim.
 func (pr *Parser) actionOscPutParam() {
+	if pr.oscPayloadVerbatim() {
+		pr.oscRaw.push(';')
+		return
+	}
+	pr.pushOscParam()
+}
+
+// oscPayloadVerbatim reports whether a ';' belongs to the last param instead of splitting (rio/ghostty free-text families).
+func (pr *Parser) oscPayloadVerbatim() bool {
+	param := func(i int) []byte {
+		r := pr.oscParams[i]
+		return pr.oscRaw.slice(r.start, r.end)
+	}
+	switch pr.oscNumParams {
+	case 1:
+		p := param(0)
+		return bytes.Equal(p, []byte("0")) || bytes.Equal(p, []byte("2")) || bytes.Equal(p, []byte("7"))
+	case 2:
+		return bytes.Equal(param(0), []byte("8")) ||
+			(bytes.Equal(param(0), []byte("9")) && !bytes.Equal(param(1), []byte("4")))
+	case 3:
+		return bytes.Equal(param(0), []byte("777")) && bytes.Equal(param(1), []byte("notify"))
+	}
+	return false
+}
+
+// pushOscParam records one OSC parameter span and advances the slot.
+func (pr *Parser) pushOscParam() {
 	idx := pr.oscRaw.len()
 	paramIdx := pr.oscNumParams
 	switch {
@@ -512,15 +545,19 @@ func (pr *Parser) actionOscPut(b byte) { pr.oscRaw.push(b) }
 
 // oscEnd finalizes trailing param, dispatches; b is the terminator.
 func (pr *Parser) oscEnd(p Perform, b byte) {
-	pr.actionOscPutParam()
+	pr.pushOscParam()
 	pr.oscDispatch(p, b)
-	pr.oscRaw.clear()
+	if pr.oscRaw.clear() && !pr.inOscDispatch {
+		clear(pr.oscParamBuf)
+	}
 	pr.oscNumParams = 0
 }
 
 // oscAbort cancels the accumulator without dispatch (CAN/SUB drops).
 func (pr *Parser) oscAbort() {
-	pr.oscRaw.clear()
+	if pr.oscRaw.clear() && !pr.inOscDispatch {
+		clear(pr.oscParamBuf)
+	}
 	pr.oscNumParams = 0
 }
 

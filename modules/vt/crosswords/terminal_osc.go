@@ -3,6 +3,7 @@ package crosswords
 import (
 	"bytes"
 	"encoding/base64"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/vt/grid"
@@ -43,6 +44,7 @@ func (t *Crosswords) paletteClear(index int) {
 
 // OscDispatch routes params[0] to a typed parser then handler; color family lives in osc_color.go.
 func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
+	t.clearPendingPrepend()
 	if len(params) == 0 || len(params[0]) == 0 {
 		return
 	}
@@ -53,23 +55,36 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 
 	switch string(params[0]) {
 	case "0", "2": // Set window title.
-		if len(params) == 2 {
-			// Unchanged title short-circuits before the Join/string materialization.
-			if string(bytes.TrimSpace(params[1])) == t.title {
-				return
-			}
+		if len(params) == 2 && string(params[1]) == t.title {
+			return
 		}
 		if title, ok := parseTitle(params); ok {
 			t.setTitle(title)
 		}
-	case "4": // Set/query a palette color.
+	case "4": // Set/query a palette color; 256..260 alias the special attribute colors.
 		if entries, ok := parsePaletteEntries(params); ok {
 			for _, e := range entries {
+				if e.index >= 256 {
+					kind := SpecialColor(e.index - 256)
+					switch e.spec {
+					case colorSet:
+						t.setSpecialColor(kind, e.rgb)
+					case colorQuery:
+						c := t.specialColorGet(kind)
+						if c == nil {
+							c = t.delegate.OnSpecialColorQuery(kind)
+						}
+						if c != nil {
+							t.writeColorReply("4;"+itoaU16(e.index), *c, terminator)
+						}
+					}
+					continue
+				}
 				switch e.spec {
 				case colorSet:
 					t.setColor(int(e.index), e.rgb)
 				case colorQuery:
-					t.dynamicColorSequence("4;"+itoaU16(uint16(e.index)), int(e.index), terminator)
+					t.dynamicColorSequence("4;"+itoaU16(e.index), int(e.index), terminator)
 				}
 			}
 		}
@@ -83,8 +98,9 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 		}
 	case "8": // Hyperlink (OSC 8).
 		if len(params) > 2 {
-			hl, _ := parseHyperlink(params[1], params[2])
-			t.setHyperlink(hl)
+			if hl, ok := parseHyperlink(params[1], params[2]); ok {
+				t.setHyperlink(hl)
+			}
 		}
 	case "9": // OSC 9;4 progress / OSC 9;9 cwd / else desktop notification.
 		if len(params) >= 3 && string(params[1]) == "9" {
@@ -106,22 +122,44 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 			t.desktopNotification("", lossyString(bytes.Join(params[1:], []byte(";"))))
 		}
 	case "133": // Semantic prompt zone (shell integration).
-		// OSC 133;D = command finished; exit code fans out via OnCommandExit (-1 when absent); the flow returns to output like end_command.
-		if len(params) >= 2 && len(params[1]) > 0 && params[1][0] == 'D' {
-			code, hasCode := parseOSCExitCode(params[2:])
-			if !hasCode {
-				code = -1
-			}
-			t.osc133 = osc133Flow{kind: osc133Output, seen: true}
-			t.recordCommandExit(code, hasCode)
-			t.delegate.OnCommandExit(code)
+		if len(params) < 2 || len(params[1]) != 1 {
 			return
 		}
-		if len(params) < 2 || len(params[1]) == 0 {
+		// OSC 133;D = command finished; exit code fans out via OnCommandExit (-1 when absent); the flow returns to output like end_command.
+		if params[1][0] == 'D' {
+			code := -1
+			codeOK := false
+			if len(params) >= 3 {
+				if n, err := strconv.Atoi(string(params[2])); err == nil {
+					code, codeOK = n, true
+				}
+			}
+			t.osc133EndsReported = true
+			t.restoreOsc133Input()
+			if t.commandRunning {
+				t.commandLine = ""
+				t.commandLineExpanded = ""
+				t.commandRunning = false
+			}
+			t.commandExitShellStatus(len(params) >= 3, code, codeOK)
+			t.osc133 = osc133Flow{kind: osc133Output, seen: true}
+			t.recordCommandExit(code, codeOK)
+			t.delegate.OnCommandExit(code)
 			return
 		}
 		switch params[1][0] {
 		case 'A', 'N': // A = prompt start, N = the same with an implicit prior-command close (no aid tracking, ghostty's own reading).
+			if !t.osc133EndsReported {
+				t.restoreOsc133Input()
+			}
+			t.promptSpecialKey = false
+			t.promptClickEvents = 0
+			t.parsePromptOptions(params[2:])
+			if t.commandRunning {
+				t.commandLine = ""
+				t.commandLineExpanded = ""
+				t.commandRunning = false
+			}
 			// First a fresh line; then the col-0 unwrap drops the wrap the row above held so a resize cannot join the
 			// prompt onto that output (P omits it — shells repaint wrapped prompt rows with k-marked P).
 			t.promptFreshLine()
@@ -130,11 +168,11 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 			}
 			mark, ok := parseSemanticPromptKind(params)
 			if ok {
-				row := t.grid.Row(t.grid.CursorPos().Row)
-				row.SemanticPrompt = mark
+				rowLine := t.grid.CursorPos().Row
+				t.grid.Row(rowLine).SetSemanticPrompt(mark)
 				if mark == grid.SemanticPromptPrompt {
-					row.CommandLine = ""
-					row.CommandExitCode = 0
+					t.grid.SetRowCommandLine(rowLine, "")
+					t.grid.SetRowCommandExitCode(rowLine, 0)
 					t.programStatusPromptTick()
 				}
 				t.grid.PromptMetadataChanged()
@@ -145,29 +183,59 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 				t.osc133Redraw = mode
 			}
 			t.osc133 = osc133Flow{kind: osc133Prompt, seen: true}
+			t.setPromptShellStatus()
 		case 'P': // prompt-line repaint: k=c/k=s continue the prompt above, else a fresh prompt.
+			if !t.osc133EndsReported {
+				t.restoreOsc133Input()
+			}
 			mark, ok := parseSemanticPromptKind(params)
 			if ok {
-				t.grid.Row(t.grid.CursorPos().Row).SemanticPrompt = mark
-				t.grid.PromptMetadataChanged()
+				t.grid.Row(t.grid.CursorPos().Row).SetSemanticPrompt(mark)
 				if mark == grid.SemanticPromptPrompt {
 					t.programStatusPromptTick()
 				}
+				t.grid.PromptMetadataChanged()
 			}
 			t.osc133 = osc133Flow{kind: osc133Prompt, seen: true}
+			t.setPromptShellStatus()
 		case 'B': // input flow: soft wraps stop marking continuation rows until the next mark kind.
 			t.osc133 = osc133Flow{kind: osc133Input, seen: true}
+			t.setPromptShellStatus()
 		case 'I': // input flow terminating at the next LF: that LF resets the flow instead of marking.
 			t.osc133 = osc133Flow{kind: osc133Input, seen: true, clearEol: true}
+			t.setPromptShellStatus()
 		case 'L': // fresh line only (layout): it leaves the semantic content flow untouched, like upstream's fresh_line.
 			t.promptFreshLine()
 		case 'C':
-			cmdline := parseOSCCommandLine(params[2:])
-			if cmdline == "" {
-				cmdline = t.pendingCommand
+			// Output flow; a prompt-marked cursor row at column 0 un-prompts (the fish heuristic; ghostty's end_input_start_output).
+			t.saveOsc133Input()
+			t.commandRunning = true
+			rest := ""
+			if len(params) > 2 {
+				rest = lossyString(bytes.Join(params[2:], []byte(";")))
 			}
+			t.commandLine, t.commandLineExpanded, _ = commandLines(rest)
 			t.pendingCommand = ""
-			t.beginOutputCommand(cmdline)
+			t.delegate.OnCommandStarted(t.commandLine, t.commandLineExpanded)
+			t.osc133 = osc133Flow{kind: osc133Output, seen: true}
+			st := t.shellStatus
+			st.Phase = ShellRunning
+			t.updateShellStatus(st)
+			row := t.grid.CursorPos().Row
+			if t.grid.Row(row).SemanticPrompt() != grid.SemanticPromptNone {
+				if int(t.grid.CursorPos().Col) == 0 || t.rowAllSemanticOutput(row) {
+					t.grid.Row(row).SetSemanticPrompt(grid.SemanticPromptNone)
+					t.grid.PromptMetadataChanged()
+				}
+			}
+			if prompt, ok := t.promptStartAtOrAbove(row); ok {
+				t.grid.SetRowCommandStart(prompt.line, true)
+				if t.commandLine != "" {
+					t.grid.SetRowCommandLine(prompt.line, clampCommandLine(t.commandLine))
+					t.grid.SetRowCommandExitCode(prompt.line, 0)
+					t.grid.PromptMetadataChanged()
+				}
+			}
 		}
 	case "633": // VS Code shell integration: mirror the 133 prompt marks and keep 633;E's command line.
 		t.handleVSCodeOSC(params)
@@ -207,7 +275,7 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 				}
 				payload = append(payload, part...)
 			}
-			t.osc99Track(params[1], payload)
+			t.osc99Track(params[1], payload, terminator)
 		}
 	case "777": // rxvt notification: OSC 777 ;notify;<title>;<body>; both strings read lossy (rio #1983).
 		if len(params) >= 4 && string(params[1]) == "notify" {
@@ -225,11 +293,13 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 				t.applySpecialColorEntry(e, terminator)
 			}
 		}
-	case "22": // Mouse cursor icon — accepted for parser parity, never acted on.
-		if len(params) == 2 {
-			if icon, ok := parseMouseCursorIcon(params[1]); ok {
-				t.setMouseCursorIcon(icon)
-			}
+	case "21": // Kitty color protocol (osc21.go).
+		if reqs, ok := parseKittyColorRequests(joinOSCParams(params)); ok {
+			t.applyKittyColorRequests(reqs, terminator)
+		}
+	case "22": // Mouse pointer shape stack (pointer.go).
+		if len(params) >= 2 {
+			t.handlePointerOSC(params[1], terminator)
 		}
 	case "50": // OSC 50 CursorShape=N selector.
 		if shape, ok := parseCursorShape(params); ok {
@@ -253,7 +323,11 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 			}
 		} else {
 			for _, idx := range reset.indices {
-				t.resetColor(int(idx))
+				if idx >= 256 {
+					t.resetSpecialColor(SpecialColor(idx - 256))
+				} else {
+					t.resetColor(int(idx))
+				}
 			}
 		}
 	case "105": // Reset the special attribute colors (list or empty = all).
@@ -267,24 +341,27 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 				t.resetSpecialColor(k)
 			}
 		}
-	case "110": // Reset foreground.
-		t.resetColor(int(grid.NamedForeground))
-	case "111": // Reset background.
-		t.resetColor(int(grid.NamedBackground))
-	case "112": // Reset cursor color.
-		t.resetColor(int(grid.NamedCursor))
+	case "110": // Reset foreground; trailing body must be empty.
+		if oscEmptyBody(params) {
+			t.resetColor(int(grid.NamedForeground))
+		}
+	case "111": // Reset background; trailing body must be empty.
+		if oscEmptyBody(params) {
+			t.resetColor(int(grid.NamedBackground))
+		}
+	case "112": // Reset cursor color; trailing body must be empty.
+		if oscEmptyBody(params) {
+			t.resetColor(int(grid.NamedCursor))
+		}
 	case "113", "114", "115", "116", "117", "118", "119":
 		// Reset a pointer/tektronix/highlight color; the trailing body must be EMPTY.
 		code, ok := parseNumber(params[0])
-		if !ok || code < 113 || code > 119 {
+		if !ok || code < 113 || code > 119 || !oscEmptyBody(params) {
 			return
 		}
-		for _, p := range params[1:] {
-			if len(p) > 0 {
-				return
-			}
-		}
 		t.resetSpecialColor(SpecialColor(code - 105)) // 113..119 → the kinds behind OSC 13..19 (kinds 8..14)
+	case "5113": // kitty file transfer protocol; no-op unless the host enabled it.
+		t.handleFileTransfer(joinOSCParams(params))
 	case "7501": // Program Status Protocol (program_status.go).
 		// '?' is feature detection — the only bytes this protocol ever writes back.
 		body := joinOSCParams(params)
@@ -301,7 +378,11 @@ func (t *Crosswords) OscDispatch(params [][]byte, bellTerminated bool) {
 		}
 	case "7577": // Program Resume Protocol (program_resume.go): judge + fan; no grid effect.
 		t.applyProgramResume(joinOSCParams(params), len(terminator))
-	case "1337": // iTerm2: inline image only (File= + inline=1); every other payload (SetUserVar and friends) drops silently (no consumer, and a SetUserVar map would grow unbounded).
+	case "1337": // iTerm2 inline image or SetUserVar.
+		if len(params) >= 2 && bytes.HasPrefix(params[1], []byte("SetUserVar=")) {
+			t.setUserVars(bytes.Join(params[1:], []byte(";")))
+			return
+		}
 		if gd, move, ok := parseITerm2File(params); ok {
 			gd.ID = t.nextAtlasGraphicID()
 			t.placeInlineImage(gd, move)
@@ -324,6 +405,16 @@ func (t *Crosswords) setTitle(title string) {
 func (t *Crosswords) setCurrentDirectory(path string) {
 	t.currentDirectory = path
 	t.delegate.OnCwd(path)
+}
+
+// oscEmptyBody reports whether every parameter after the OSC number is empty.
+func oscEmptyBody(params [][]byte) bool {
+	for _, p := range params[1:] {
+		if len(p) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // joinOSCParams rebuilds the OSC body byte-identical to the wire; empty params keep their ';'.
@@ -466,15 +557,18 @@ func (t *Crosswords) clipboardLoad(kind byte, terminator string) {
 
 // setCursorShape is the OSC 50 path (not DECSCUSR): set the shape with no blink change and no event.
 func (t *Crosswords) setCursorShape(shape CursorShape) {
-	// DECSCUSR shape flip marks the cursor row dirty so the sprite swaps next draw.
-	if shape != t.cursorShape {
-		t.markLineDirty(int(t.grid.CursorPos().Row))
-	}
-	t.cursorShape = shape
+	t.showCursorStyle(shape, t.blinkingCursor)
 }
 
-// setMouseCursorIcon is the trait-default no-op: stored nowhere, parsed for parity.
-func (t *Crosswords) setMouseCursorIcon(_ string) {}
+// showCursorStyle sets the cursor's shape and blink, damaging the row only on change.
+func (t *Crosswords) showCursorStyle(shape CursorShape, blinking bool) {
+	if shape == t.cursorShape && blinking == t.blinkingCursor {
+		return
+	}
+	t.cursorShape = shape
+	t.blinkingCursor = blinking
+	t.damageCursor()
+}
 
 // lossyString maps invalid UTF-8 to U+FFFD; the copy must not alias the reused buffer.
 func lossyString(b []byte) string {
@@ -522,4 +616,20 @@ func lossyString(b []byte) string {
 		i += size
 	}
 	return string(out)
+}
+
+// rowAllSemanticOutput reports whether every cell on row has been overwritten by output.
+func (t *Crosswords) rowAllSemanticOutput(row grid.Line) bool {
+	r := t.grid.Row(row)
+	if !r.Valid() {
+		return true
+	}
+	cells := r.All()
+	cols := min(t.grid.Columns(), len(cells))
+	for i := range cols {
+		if cells[i].SemanticNonOutput() {
+			return false
+		}
+	}
+	return true
 }

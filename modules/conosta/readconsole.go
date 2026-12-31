@@ -4,6 +4,7 @@ package conosta
 
 import (
 	"log/slog"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/antgroup/hugescm/modules/conosta/cookevent"
@@ -57,47 +58,43 @@ func kindName(k parkKind) string {
 	}
 }
 
-// fillGetConsoleInput stages a GetConsoleInput reply [NumRecords][records×20] at body[headerSize]; Write.Size=sizeof(msg)+len.
-func fillGetConsoleInput(msg *ioMsg, records []byte, returned uint32) {
+// fillGetConsoleInput stages a GetConsoleInput reply [NumRecords][records×20] after the fixed descriptor.
+func (d *pipelessDriver) fillGetConsoleInput(msg *ioMsg, records []byte, returned uint32) {
 	const msgSize = int(unsafe.Sizeof(consoleGetConsoleInputMsg{}))
 	req := (*consoleGetConsoleInputMsg)(unsafe.Pointer(&msg.body[headerSize]))
 	req.NumRecords = returned
 	req.Flags = 0 // IN on the request, unused on the reply.
-	if len(records) > 0 {
-		copy(msg.body[headerSize+msgSize:], records)
-	}
-	sz := msgSize + len(records)
-	prepareCompletion(msg, statusSuccess, uintptr(sz))
-	msg.complete.Write.Data = uintptr(unsafe.Pointer(&msg.body[headerSize]))
-	msg.complete.Write.Size = uint32(sz)
+	d.deliverOutput(msg, msgSize, records, statusSuccess)
 }
 
-// maxGetConsoleInputRecords caps the reply at (OutputSize-msg)/20, clamped to the in-body capacity.
+// maxGetConsoleInputRecords caps the reply at (OutputSize-msg)/20; large replies go through WriteOutput.
 func maxGetConsoleInputRecords(msg *ioMsg) uint32 {
 	const descriptorSize = uint32(unsafe.Sizeof(consoleGetConsoleInputMsg{})) // 8
-	localCap := (uint32(ioMsgBodySize) - uint32(headerSize) - descriptorSize) / 20
 	if msg.descriptor.OutputSize <= descriptorSize {
 		return 0
 	}
-	clientCap := (msg.descriptor.OutputSize - descriptorSize) / 20
-	if clientCap < localCap {
-		return clientCap
-	}
-	return localCap
+	return (msg.descriptor.OutputSize - descriptorSize) / inputRecordSize
 }
 
 // parkGetConsoleInput services ReadConsoleInput/PeekConsoleInput: reply ready records, reply 0 on nowait-empty, or park.
 func (d *pipelessDriver) parkGetConsoleInput(pending *parkedRead, msg *ioMsg) {
+	if !d.requireInputHandle(msg) {
+		return
+	}
 	req, ok := bodyPtr[consoleGetConsoleInputMsg](msg, unsafe.Sizeof(consoleGetConsoleInputMsg{}))
 	if !ok {
 		prepareCompletion(msg, statusBufferTooSmall, 0)
+		return
+	}
+	if req.Flags&^(consoleReadNoRemove|consoleReadNoWait) != 0 {
+		prepareCompletion(msg, statusInvalidParameter, 0)
 		return
 	}
 	recordCap := maxGetConsoleInputRecords(msg)
 	if recordCap == 0 {
 		// Client buffer holds fewer than one record — a degenerate reply.
 		req.NumRecords = 0
-		fillGetConsoleInput(msg, nil, 0)
+		d.fillGetConsoleInput(msg, nil, 0)
 		return
 	}
 	ready := min(uint32(d.input.count()), recordCap)
@@ -109,13 +106,13 @@ func (d *pipelessDriver) parkGetConsoleInput(pending *parkedRead, msg *ioMsg) {
 		} else {
 			records = d.input.readRecords(int(ready)) // readRecords resets the event if drained
 		}
-		fillGetConsoleInput(msg, records, ready)
+		d.fillGetConsoleInput(msg, records, ready)
 		return // not parked — loop submit()s
 	}
 	if req.Flags&consoleReadNoWait != 0 {
 		// NOWAIT (PeekConsoleInput-style): return 0 immediately, do not block.
 		req.NumRecords = 0
-		fillGetConsoleInput(msg, nil, 0)
+		d.fillGetConsoleInput(msg, nil, 0)
 		return
 	}
 	// Park for the idle path, which drains vtIn then services this request.
@@ -185,15 +182,108 @@ func (d *pipelessDriver) serviceParkedCooked(pending *parkedRead, msg *ioMsg) {
 	if !pending.editor.Finished() {
 		return // more input needed; pending stays parked
 	}
-	var text []byte
 	if pending.editor.Done() {
 		// Alias expansion and command history happen at line finalization, like conhost's cooked read.
 		line := d.state.expandAlias(string(pending.editor.Line()))
 		d.state.addCommand(line)
-		text = encodeReadConsoleLine([]byte(line), pending.unicode, d.state.inputCodePage, pending.textCap)
+		d.completeCookedReply(pending, msg, line)
+	} else {
+		d.completeReadConsoleReply(msg, nil)
 	}
-	d.completeReadConsoleReply(msg, text)
 	pending.reset()
+}
+
+// encodeUnits encodes the longest prefix of UTF-16 units that fits limit bytes.
+func encodeUnits(units []uint16, unicode bool, cp uint32, limit uint32) ([]byte, int) {
+	if limit == 0 || len(units) == 0 {
+		return nil, 0
+	}
+	if unicode {
+		n := min(len(units), int(limit/2))
+		out := make([]byte, 2*n)
+		for i, u := range units[:n] {
+			out[2*i] = byte(u)
+			out[2*i+1] = byte(u >> 8)
+		}
+		return out, n
+	}
+	full := encodeOEM(cp, units)
+	if uint32(len(full)) <= limit {
+		return full, len(units)
+	}
+	lo, hi, best := 0, len(units), 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		var enc []byte
+		if mid > 0 {
+			enc = encodeOEM(cp, units[:mid])
+		}
+		if uint32(len(enc)) <= limit {
+			best, lo = mid, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == 0 {
+		return nil, 0
+	}
+	return encodeOEM(cp, units[:best]), best
+}
+
+// completeCookedReply splits an expanded line at the output capacity and queues the rest for the next ReadConsole.
+func (d *pipelessDriver) completeCookedReply(pending *parkedRead, msg *ioMsg, line string) {
+	units := utf16.Encode([]rune(line))
+	var queued []uint16
+	if idx := indexUnit(units, '\n'); idx >= 0 {
+		queued = append(queued, units[idx+1:]...)
+		units = units[:idx+1]
+	} else {
+		units = append(units, '\r', '\n')
+	}
+	if len(queued) > 0 && queued[len(queued)-1] != '\n' {
+		queued = append(queued, '\r', '\n')
+	}
+	data, consumed := encodeUnits(units, pending.unicode, d.state.inputCodePage, pending.textCap)
+	if consumed < len(units) {
+		rest := append([]uint16(nil), units[consumed:]...)
+		queued = append(rest, queued...)
+	}
+	d.state.pendingInput = queued
+	if d.verbose {
+		slog.Info("wcp.reply", "nbytes", len(data), "queued_units", len(queued))
+	}
+	const msgSize = int(unsafe.Sizeof(consoleReadConsoleMsg{}))
+	req := (*consoleReadConsoleMsg)(unsafe.Pointer(&msg.body[headerSize]))
+	req.ControlKeyState = 0
+	req.NumBytes = uint32(len(data))
+	d.deliverOutput(msg, msgSize, data, statusSuccess)
+	_ = d.comm.completeIO(&msg.complete) // best-effort; a failure surfaces as the next readIO error
+}
+
+// indexUnit returns the first index of target in units, or -1.
+func indexUnit(units []uint16, target uint16) int {
+	for i, u := range units {
+		if u == target {
+			return i
+		}
+	}
+	return -1
+}
+
+// consumePendingInput returns queued alias-expansion continuation before reading new input.
+func (d *pipelessDriver) consumePendingInput(msg *ioMsg, req *consoleReadConsoleMsg, bodySize int) bool {
+	if len(d.state.pendingInput) == 0 {
+		return false
+	}
+	units := d.state.pendingInput
+	capBytes := outputTailCap(msg, bodySize)
+	capBytes = max(capBytes, 0)
+	data, consumed := encodeUnits(units, req.Unicode != 0, d.state.inputCodePage, uint32(capBytes))
+	d.state.pendingInput = append([]uint16(nil), units[consumed:]...)
+	req.ControlKeyState = 0
+	req.NumBytes = uint32(len(data))
+	d.deliverOutput(msg, bodySize, data, statusSuccess)
+	return true
 }
 
 // completeReadConsoleAlerted ends a parked cooked read with STATUS_ALERTED after Ctrl-C, matching conhost.
@@ -220,16 +310,23 @@ func (d *pipelessDriver) serviceParkedGetConsoleInput(pending *parkedRead, msg *
 	} else {
 		records = d.input.readRecords(int(ready)) // resets the event if drained
 	}
-	fillGetConsoleInput(msg, records, ready)
+	d.fillGetConsoleInput(msg, records, ready)
 	_ = d.comm.completeIO(&msg.complete) // best-effort; a failure surfaces as the next readIO error
 	pending.reset()
 }
 
 // parkReadConsole stages a ReadConsole as pending (cooked via vtedit + echo, or raw); a too-small body falls back to BufferTooSmall and stays unparked.
 func (d *pipelessDriver) parkReadConsole(pending *parkedRead, msg *ioMsg) {
+	if !d.requireInputHandle(msg) {
+		return
+	}
 	req, ok := bodyPtr[consoleReadConsoleMsg](msg, unsafe.Sizeof(consoleReadConsoleMsg{}))
 	if !ok {
 		prepareCompletion(msg, statusBufferTooSmall, 0)
+		return
+	}
+	const bodySize = int(unsafe.Sizeof(consoleReadConsoleMsg{}))
+	if d.consumePendingInput(msg, req, bodySize) {
 		return
 	}
 	pending.id = msg.descriptor.Identifier
@@ -251,6 +348,27 @@ func (d *pipelessDriver) parkReadConsole(pending *parkedRead, msg *ioMsg) {
 			ProcessControlZ: req.ProcessControlZ != 0,
 			WakeupMask:      req.CtrlWakeupMask,
 		})
+		if req.Unicode != 0 && req.InitialNumBytes != 0 {
+			payload, err := d.payloadOf(msg, headerSize+bodySize)
+			if err != nil {
+				prepareCompletion(msg, statusInvalidParameter, 0)
+				return
+			}
+			exeBytes := int(req.ExeNameLength) * 2
+			if exeBytes <= len(payload) {
+				avail := (len(payload) - exeBytes) / 2
+				units := min(int(req.InitialNumBytes)/2, avail)
+				units = min(units, int(pending.textCap/2))
+				if units > 0 {
+					u16 := make([]uint16, units)
+					for i := range units {
+						off := exeBytes + 2*i
+						u16[i] = uint16(payload[off]) | uint16(payload[off+1])<<8
+					}
+					pending.editor.Assign([]byte(string(utf16.Decode(u16))))
+				}
+			}
+		}
 	} else {
 		pending.kind = parkReadConsoleRaw
 	}
@@ -267,13 +385,13 @@ func (d *pipelessDriver) finishPendingEOF(pending *parkedRead, msg *ioMsg) {
 	case parkReadConsoleRaw, parkReadConsoleCooked:
 		d.completeReadConsoleReply(msg, nil)
 	case parkGetConsoleInput:
-		fillGetConsoleInput(msg, nil, 0)
+		d.fillGetConsoleInput(msg, nil, 0)
 		_ = d.comm.completeIO(&msg.complete) // best-effort; a failure surfaces as the next readIO error
 	}
 	pending.reset()
 }
 
-// completeReadConsoleReply stages a ReadConsole reply and submits IOCTL_COMPLETE_IO; METHOD_NEITHER, so Write.Data points into ioMsg.body for the synchronous completeIO.
+// completeReadConsoleReply stages a ReadConsole reply and submits IOCTL_COMPLETE_IO.
 func (d *pipelessDriver) completeReadConsoleReply(msg *ioMsg, text []byte) {
 	if d.verbose {
 		slog.Info("wcp.reply", "nbytes", len(text))
@@ -282,12 +400,6 @@ func (d *pipelessDriver) completeReadConsoleReply(msg *ioMsg, text []byte) {
 	req := (*consoleReadConsoleMsg)(unsafe.Pointer(&msg.body[headerSize]))
 	req.ControlKeyState = 0
 	req.NumBytes = uint32(len(text))
-	if len(text) > 0 {
-		copy(msg.body[headerSize+msgSize:], text)
-	}
-	sz := msgSize + len(text)
-	prepareCompletion(msg, statusSuccess, uintptr(sz))
-	msg.complete.Write.Data = uintptr(unsafe.Pointer(&msg.body[headerSize]))
-	msg.complete.Write.Size = uint32(sz)
+	d.deliverOutput(msg, msgSize, text, statusSuccess)
 	_ = d.comm.completeIO(&msg.complete) // best-effort; a failure surfaces as the next readIO error
 }

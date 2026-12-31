@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -425,10 +426,84 @@ func appendB64Bytes(dst []byte, b []byte) []byte {
 	return base64.StdEncoding.AppendEncode(dst, b)
 }
 
-// kittyClipState: model OSC 5522 state, grants + in-flight write.
+// kittyClipState: model OSC 5522 state, grants + in-flight write + unread paste events.
 type kittyClipState struct {
 	grants kittyClipGrants
 	write  *kittyClipWriteState
+	pastes []kittyClipPaste
+}
+
+// kittyClipPaste is one unread paste event held for its one-time password.
+type kittyClipPaste struct {
+	password string
+	target   KittyClipLocation
+	data     []KittyClipContent
+}
+
+const kittyClipMaxPastes = 4
+
+// PasteEvent stores one paste event and returns the OSC 5522 packets announcing it.
+func (t *Crosswords) PasteEvent(target KittyClipLocation, data []KittyClipContent, oneTimePassword string) []byte {
+	copied := make([]KittyClipContent, len(data))
+	mimes := make([]string, len(data))
+	for i, c := range data {
+		copied[i] = KittyClipContent{Mime: c.Mime, Data: append([]byte(nil), c.Data...)}
+		mimes[i] = c.Mime
+	}
+	if len(t.kittyClip.pastes) >= kittyClipMaxPastes {
+		copy(t.kittyClip.pastes, t.kittyClip.pastes[1:])
+		t.kittyClip.pastes[len(t.kittyClip.pastes)-1] = kittyClipPaste{}
+		t.kittyClip.pastes = t.kittyClip.pastes[:len(t.kittyClip.pastes)-1]
+	}
+	t.kittyClip.pastes = append(t.kittyClip.pastes, kittyClipPaste{
+		password: oneTimePassword,
+		target:   target,
+		data:     copied,
+	})
+	payload := strings.Join(mimes, " ")
+	if payload != "" {
+		payload += "\n"
+	}
+	dst := KittyClipEncodeResponse(nil, &kittyClipResponse{
+		op:         KittyClipRead,
+		status:     KittyClipStatusOK,
+		primary:    target == KittyClipPrimary,
+		pw:         oneTimePassword,
+		terminator: "\x1b\\",
+	})
+	dst = KittyClipEncodeResponse(dst, &kittyClipResponse{
+		op:         KittyClipRead,
+		status:     KittyClipStatusDATA,
+		mime:       kittyClipTargetsMime,
+		pw:         oneTimePassword,
+		payload:    []byte(payload),
+		terminator: "\x1b\\",
+	})
+	return KittyClipEncodeResponse(dst, &kittyClipResponse{
+		op:         KittyClipRead,
+		status:     KittyClipStatusDONE,
+		pw:         oneTimePassword,
+		terminator: "\x1b\\",
+	})
+}
+
+// takeKittyClipPaste consumes the unread paste matching pw and target; a listing never takes one.
+func (t *Crosswords) takeKittyClipPaste(pw string, target KittyClipLocation, list bool, mimeCount int) *kittyClipPaste {
+	if pw == "" || (list && mimeCount == 0) {
+		return nil
+	}
+	for i := range t.kittyClip.pastes {
+		if t.kittyClip.pastes[i].password != pw || t.kittyClip.pastes[i].target != target {
+			continue
+		}
+		paste := t.kittyClip.pastes[i]
+		copy(t.kittyClip.pastes[i:], t.kittyClip.pastes[i+1:])
+		last := len(t.kittyClip.pastes) - 1
+		t.kittyClip.pastes[last] = kittyClipPaste{}
+		t.kittyClip.pastes = t.kittyClip.pastes[:last]
+		return &paste
+	}
+	return nil
 }
 
 // kittyClipDispatch: drops answer nothing, invalid classifies by raw op.
@@ -496,6 +571,24 @@ func (t *Crosswords) kittyClipRead(meta *kittyClipMetadata, payload []byte, term
 	if meta.name != "" {
 		pw = meta.pw
 	}
+	if paste := t.takeKittyClipPaste(pw, meta.loc, list, len(mimes)); paste != nil {
+		served := make([]KittyClipContent, 0, len(mimes))
+		for _, mime := range mimes {
+			for _, c := range paste.data {
+				if c.Mime == mime {
+					served = append(served, c)
+					break
+				}
+			}
+		}
+		t.writePTY(KittyClipEncodeReadSuccess(nil, &kittyClipReadSuccess{
+			primary:    meta.loc == KittyClipPrimary,
+			id:         meta.id,
+			contents:   served,
+			terminator: terminator,
+		}))
+		return
+	}
 	granted := !kittyClipReadPromptExempt(len(mimes)) &&
 		t.kittyClip.grants.use(pw, kittyClipGrantRead)
 
@@ -561,8 +654,7 @@ func (t *Crosswords) kittyClipData(meta *kittyClipMetadata, payload []byte, term
 		t.kittyClipCommit(w, terminator)
 		return
 	}
-	err := w.data(meta, payload)
-	switch {
+	switch err := w.data(meta, payload); {
 	case err == nil:
 	case errors.Is(err, errKittyClipTooLarge):
 		t.kittyClipFinish(w, KittyClipStatusEFBIG, terminator)

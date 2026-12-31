@@ -25,7 +25,7 @@ func TestSGRReset(t *testing.T) {
 	term := newTerm(2, 4, 0)
 	feed(term, "\x1b[1;31mA")
 	c := template(term)
-	if !c.Flags.Has(grid.FlagBold) || c.FG != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}) {
+	if !c.Flags.Has(grid.FlagBold) || c.FG != (grid.NamedColorOf(grid.NamedRed)) {
 		t.Fatalf("after SGR 1;31m template=%+v", c)
 	}
 	feed(term, "\x1b[0m")
@@ -39,12 +39,12 @@ func TestSGRForegroundNamed256(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	// Semicolon 256-color: 38;5;42 → ColorIndexed 42.
 	feed(term, "\x1b[38;5;42m")
-	if c := template(term).FG; c.Kind != grid.ColorIndexed || c.Index != 42 {
+	if c := template(term).FG; c.Kind() != grid.ColorIndexed || c.Index() != 42 {
 		t.Fatalf("FG=%+v want Indexed{42}", c)
 	}
 	// Truecolor: 38;2;255;0;255 → ColorSpec.
 	feed(term, "\x1b[38;2;255;0;255m")
-	if c := template(term).FG; c != (grid.Color{Kind: grid.ColorSpec, R: 255, G: 0, B: 255}) {
+	if c := template(term).FG; c != (grid.RGBColor(255, 0, 255)) {
 		t.Fatalf("FG=%+v want Spec{255,0,255}", c)
 	}
 }
@@ -53,12 +53,12 @@ func TestSGRColonColor(t *testing.T) {
 	term := newTerm(1, 4, 0)
 	// Colon truecolor: 38:2:255:0:255 → same as semicolon.
 	feed(term, "\x1b[38:2:255:0:255m")
-	if c := template(term).FG; c != (grid.Color{Kind: grid.ColorSpec, R: 255, G: 0, B: 255}) {
+	if c := template(term).FG; c != (grid.RGBColor(255, 0, 255)) {
 		t.Fatalf("colon FG=%+v want Spec{255,0,255}", c)
 	}
 	// Colon 256: 38:5:9 → Indexed 9.
 	feed(term, "\x1b[38:5:9m")
-	if c := template(term).FG; c.Kind != grid.ColorIndexed || c.Index != 9 {
+	if c := template(term).FG; c.Kind() != grid.ColorIndexed || c.Index() != 9 {
 		t.Fatalf("colon256 FG=%+v want Indexed{9}", c)
 	}
 }
@@ -85,7 +85,7 @@ func TestSGRPrintCarriesStyle(t *testing.T) {
 	cell := term.grid.Row(0).At(0)
 	st := term.grid.StyleContent(cell.StyleID())
 	if cell.Char() != 'A' || !st.Flags.Has(grid.FlagUnderline) ||
-		st.FG != (grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}) {
+		st.FG != (grid.NamedColorOf(grid.NamedRed)) {
 		t.Fatalf("printed cell=%+v style=%+v want A red underlined", cell, st)
 	}
 }

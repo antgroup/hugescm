@@ -355,19 +355,19 @@ func (b *builder) build() {
 	b.IndexType, b.IndexSize = getIntType(imax)
 }
 
-func maxValue(n *node, limit uint64) uint64 {
+func maxValue(n *node, maxVal uint64) uint64 {
 	if n == nil {
-		return limit
+		return maxVal
 	}
 	for _, c := range n.children {
-		limit = maxValue(c, limit)
+		maxVal = maxValue(c, maxVal)
 	}
 	for _, v := range n.values {
-		if limit < v {
-			limit = v
+		if maxVal < v {
+			maxVal = v
 		}
 	}
-	return limit
+	return maxVal
 }
 
 func getIntType(v uint64) (string, int) {

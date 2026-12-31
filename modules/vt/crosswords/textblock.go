@@ -180,10 +180,10 @@ func (t *Crosswords) gateBlocksForPrint(w int) {
 func (t *Crosswords) writeTextBlock(tb grid.TextBlock, lead grid.Pos, w, h int) bool {
 	tmpl := t.cellTemplate()
 	base := tmpl.WithoutChar()
-	leadExt := grid.CellExtra{TextBlock: tb}
+	leadExt := grid.CellExtra{TextBlock: &tb}
 	if old := t.grid.ExtrasContent(tmpl.ExtrasID()); old != nil {
 		leadExt = grid.CloneCellExtra(*old)
-		leadExt.TextBlock = tb
+		leadExt.TextBlock = &tb
 	}
 	var leadRune rune
 	for _, r := range tb.Text {
@@ -258,7 +258,7 @@ func (t *Crosswords) eraseTextBlockAt(g *grid.Grid, lead grid.Pos, blank grid.Ce
 				*cell = cell.AddMarks(grid.FlagWrapLine)
 			}
 		}
-		g.Row(grid.Line(int32(r))).Dirty = true
+		g.Row(grid.Line(int32(r))).SetDirty(true)
 	}
 	return true
 }
@@ -274,10 +274,10 @@ func textBlockAt(g *grid.Grid, p grid.Pos) (grid.TextBlock, bool) {
 		return grid.TextBlock{}, false
 	}
 	e := g.ExtrasContent(id)
-	if e == nil || e.TextBlock.Scale == 0 {
+	if e == nil || e.Block().Scale == 0 {
 		return grid.TextBlock{}, false
 	}
-	return e.TextBlock, true
+	return e.Block(), true
 }
 
 // TextBlockExtent resolves a block's on-grid column width and row height.

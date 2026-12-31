@@ -45,7 +45,7 @@ func TestTitleFor_WithCwd(t *testing.T) {
 		t.Skip("no home dir available to bind title-contraction assertions against")
 	}
 
-	if got, want := titleFor("/bin/zsh", home), "zsh — ~"; !sameTitle(got, want) {
+	if got, want := titleFor("/bin/zsh", home), "zsh ~"; !sameTitle(got, want) {
 		t.Fatalf("titleFor(/bin/zsh, home) = %q, want %q", got, want)
 	}
 	if got, want := titleFor("/bin/zsh", filepath.Join(home, "basco-definitely-not-real-xyz123")), "zsh"; !sameTitle(got, want) {

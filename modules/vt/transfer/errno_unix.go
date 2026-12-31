@@ -1,0 +1,87 @@
+//go:build unix
+
+package transfer
+
+import "syscall"
+
+func errnoName(err syscall.Errno) string {
+	switch err {
+	case syscall.EPERM:
+		return "EPERM"
+	case syscall.ENOENT:
+		return "ENOENT"
+	case syscall.ESRCH:
+		return "ESRCH"
+	case syscall.EINTR:
+		return "EINTR"
+	case syscall.EIO:
+		return "EIO"
+	case syscall.ENXIO:
+		return "ENXIO"
+	case syscall.E2BIG:
+		return "E2BIG"
+	case syscall.ENOEXEC:
+		return "ENOEXEC"
+	case syscall.EBADF:
+		return "EBADF"
+	case syscall.ECHILD:
+		return "ECHILD"
+	case syscall.EAGAIN:
+		return "EAGAIN"
+	case syscall.ENOMEM:
+		return "ENOMEM"
+	case syscall.EACCES:
+		return "EACCES"
+	case syscall.EFAULT:
+		return "EFAULT"
+	case syscall.EBUSY:
+		return "EBUSY"
+	case syscall.EEXIST:
+		return "EEXIST"
+	case syscall.EXDEV:
+		return "EXDEV"
+	case syscall.ENODEV:
+		return "ENODEV"
+	case syscall.ENOTDIR:
+		return "ENOTDIR"
+	case syscall.EISDIR:
+		return "EISDIR"
+	case syscall.EINVAL:
+		return "EINVAL"
+	case syscall.ENFILE:
+		return "ENFILE"
+	case syscall.EMFILE:
+		return "EMFILE"
+	case syscall.ENOTTY:
+		return "ENOTTY"
+	case syscall.ETXTBSY:
+		return "ETXTBSY"
+	case syscall.EFBIG:
+		return "EFBIG"
+	case syscall.ENOSPC:
+		return "ENOSPC"
+	case syscall.ESPIPE:
+		return "ESPIPE"
+	case syscall.EROFS:
+		return "EROFS"
+	case syscall.EMLINK:
+		return "EMLINK"
+	case syscall.EPIPE:
+		return "EPIPE"
+	case syscall.EDOM:
+		return "EDOM"
+	case syscall.ERANGE:
+		return "ERANGE"
+	case syscall.ENAMETOOLONG:
+		return "ENAMETOOLONG"
+	case syscall.ENOSYS:
+		return "ENOSYS"
+	case syscall.ENOTEMPTY:
+		return "ENOTEMPTY"
+	case syscall.ELOOP:
+		return "ELOOP"
+	case syscall.EOVERFLOW:
+		return "EOVERFLOW"
+	}
+	return "EFAIL"
+}

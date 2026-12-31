@@ -241,6 +241,17 @@ func graphemeWidth[T ~string | ~[]byte](s T, options Options) int {
 	return 1
 }
 
+// EmojiVSBase reports whether r has a valid emoji variation sequence (FE0E/FE0F)
+// in emoji-variation-sequences.txt. A selector on any other base is ignored.
+func EmojiVSBase(r rune) bool {
+	return property(lookupRune(r)).is(_VS16_Eligible)
+}
+
+// EmojiModifierBase reports whether r accepts a skin tone modifier (UTS #51).
+func EmojiModifierBase(r rune) bool {
+	return property(lookupRune(r)).is(_Emoji_Modifier_Base)
+}
+
 func asciiWidth(b byte) int {
 	if b <= 0x1F || b == 0x7F {
 		return 0

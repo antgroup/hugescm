@@ -76,8 +76,8 @@ type Dimensions interface {
 	HistorySize() int
 }
 
-// LineGridClamp clamps the line to a boundary within d.
-func LineGridClamp(l Line, d Dimensions, b Boundary) Line {
+// Clamp clamps the line to a boundary within d.
+func (l Line) Clamp(d Dimensions, b Boundary) Line {
 	switch b {
 	case BoundaryCursor:
 		return clampLine(l, 0, d.BottommostLine())
@@ -108,8 +108,8 @@ func clampLine(l, lo, hi Line) Line {
 	return l
 }
 
-// GridClamp clamps the position to a boundary within d: Cursor pins negative rows to (0,0), both Cursor and Grid pin over-bottom rows to (bottommost, lastColumn), Grid pins over-top rows to (topmost, 0), None delegates the row to LineGridClamp.
-func (p Pos) GridClamp(d Dimensions, b Boundary) Pos {
+// Clamp clamps the position to a boundary within d: Cursor pins negative rows to (0,0), both Cursor and Grid pin over-bottom rows to (bottommost, lastColumn), Grid pins over-top rows to (topmost, 0), None delegates the row to [Line.Clamp].
+func (p Pos) Clamp(d Dimensions, b Boundary) Pos {
 	lastColumn := d.LastColumn()
 	if p.Col > lastColumn {
 		p.Col = lastColumn
@@ -131,7 +131,7 @@ func (p Pos) GridClamp(d Dimensions, b Boundary) Pos {
 		}
 		return p
 	case BoundaryNone:
-		return NewPos(LineGridClamp(p.Row, d, b), p.Col)
+		return NewPos(p.Row.Clamp(d, b), p.Col)
 	}
 	return p
 }
@@ -141,7 +141,7 @@ func (p Pos) Add(d Dimensions, b Boundary, rhs int) Pos {
 	cols := d.Columns()
 	p.Row += Line((rhs + int(p.Col)) / cols)
 	p.Col = Column((int(p.Col) + rhs) % cols)
-	return p.GridClamp(d, b)
+	return p.Clamp(d, b)
 }
 
 // Sub moves the position backward by rhs cells, unwrapping across columns and retreating the row, clamped by the boundary.
@@ -150,5 +150,5 @@ func (p Pos) Sub(d Dimensions, b Boundary, rhs int) Pos {
 	lineChanges := (rhs + cols - 1 - int(p.Col)) / cols
 	p.Row -= Line(lineChanges)
 	p.Col = Column((cols + int(p.Col) - rhs%cols) % cols)
-	return p.GridClamp(d, b)
+	return p.Clamp(d, b)
 }

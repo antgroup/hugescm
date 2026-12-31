@@ -15,13 +15,8 @@ func oscCwd(payload string) (string, bool) {
 	return parseCurrentDirectory([]byte(payload))
 }
 
-// hostCwd maps an OSC 7 POSIX expectation onto the host grammar (Windows drops the leading slash).
-func hostCwd(p string) string {
-	if runtime.GOOS == "windows" {
-		return strings.TrimPrefix(p, "/")
-	}
-	return p
-}
+// hostCwd keeps rooted paths rooted on every target (only /C:/ drops its slash).
+func hostCwd(p string) string { return p }
 
 // bareCwd makes an OSC 9;9 absolute path valid on the host (Windows needs a drive).
 func bareCwd(p string) string {
@@ -51,19 +46,21 @@ func TestOSCCurrentDirectoryFromFileURL(t *testing.T) {
 }
 
 func TestOSCCurrentDirectoryHostnames(t *testing.T) {
-	local := localHostname()
-	if local == "" {
+	names := localHostnames()
+	if len(names) == 0 {
 		t.Skip("no hostname available on this host")
 	}
-	// Own hostname: either case, FQDN root dot — all accepted.
-	if got, ok := oscCwd("file://" + local + "/tmp"); !ok || got != hostCwd("/tmp") {
-		t.Fatalf("local %q: got (%q,%v)", local, got, ok)
-	}
-	if got, ok := oscCwd("file://" + strings.ToUpper(local) + "/tmp"); !ok || got != hostCwd("/tmp") {
-		t.Fatalf("uppercase local: got (%q,%v)", got, ok)
-	}
-	if got, ok := oscCwd("file://" + local + "./tmp"); !ok || got != hostCwd("/tmp") {
-		t.Fatalf("FQDN-root-dot local: got (%q,%v)", got, ok)
+	for _, local := range names {
+		// Own hostname: either case, FQDN root dot — all accepted.
+		if got, ok := oscCwd("file://" + local + "/tmp"); !ok || got != hostCwd("/tmp") {
+			t.Fatalf("local %q: got (%q,%v)", local, got, ok)
+		}
+		if got, ok := oscCwd("file://" + strings.ToUpper(local) + "/tmp"); !ok || got != hostCwd("/tmp") {
+			t.Fatalf("uppercase local %q: got (%q,%v)", local, got, ok)
+		}
+		if got, ok := oscCwd("file://" + local + "./tmp"); !ok || got != hostCwd("/tmp") {
+			t.Fatalf("FQDN-root-dot local %q: got (%q,%v)", local, got, ok)
+		}
 	}
 }
 
@@ -77,12 +74,47 @@ func TestOSCCurrentDirectoryRejectsRemoteHost(t *testing.T) {
 func TestOSCCurrentDirectoryRejectsNonFilePayloads(t *testing.T) {
 	for _, in := range []string{
 		"http://example.com/home/user", // not a file scheme
-		"/home/user",                   // bare path, no scheme
+		"home/user",                    // relative path
 		"",                             // empty
 		"file://localhost",             // no path component
 	} {
 		if _, ok := oscCwd(in); ok {
 			t.Fatalf("%q accepted; want rejected", in)
+		}
+	}
+}
+
+func TestOSCCurrentDirectoryAcceptsBareAndKittyShellCwd(t *testing.T) {
+	if got, ok := oscCwd(bareCwd("/home/user")); !ok || got != bareCwd("/home/user") {
+		t.Fatalf("bare absolute path: got (%q,%v)", got, ok)
+	}
+	// A bare path is taken verbatim: ? and # are path bytes, not URL syntax.
+	if got, ok := oscCwd("/home/a?b#c"); !ok || got != "/home/a?b#c" {
+		t.Fatalf("bare path query bytes: got (%q,%v)", got, ok)
+	}
+	// kitty-shell-cwd:// carries the path raw (no percent-decoding, no query strip).
+	if got, ok := oscCwd("kitty-shell-cwd:///home/a%20b?x"); !ok || got != "/home/a%20b?x" {
+		t.Fatalf("kitty-shell-cwd: got (%q,%v)", got, ok)
+	}
+	if _, ok := oscCwd("kitty-shell-cwd://not-this-machine.invalid/tmp"); ok {
+		t.Fatal("kitty-shell-cwd remote host accepted; want rejected")
+	}
+	// A file URL decodes an escaped host before the local check.
+	if got, ok := oscCwd("file://%6cocalhost/home/user"); !ok || got != hostCwd("/home/user") {
+		t.Fatalf("percent-encoded localhost: got (%q,%v)", got, ok)
+	}
+}
+
+func TestOSCCurrentDirectoryRejectsShares(t *testing.T) {
+	for _, in := range []string{
+		"//server/share",
+		`\\server\share`,
+		"file:////server/share",
+		"file:///%2F%2Fserver/share",
+		"kitty-shell-cwd:////server/share",
+	} {
+		if _, ok := oscCwd(in); ok {
+			t.Fatalf("%q accepted; want share rejected", in)
 		}
 	}
 }
@@ -215,15 +247,26 @@ func TestOSCParsePaletteEntries(t *testing.T) {
 	if entries, ok := parsePaletteEntries([][]byte{[]byte("4"), []byte("0"), []byte("#fff")}); !ok || len(entries) != 1 {
 		t.Fatalf("odd 1-entry list rejected: entries=%+v ok=%v", entries, ok)
 	}
-	// Even total count (one index with no spec) is malformed.
-	if _, ok := parsePaletteEntries([][]byte{[]byte("4"), []byte("0"), []byte("#fff"), []byte("1")}); ok {
-		t.Fatal("even-count palette list accepted; want rejected")
+	// Trailing lone index keeps the valid prefix (ghostty tokenizer stops at the missing pair).
+	entries, ok = parsePaletteEntries([][]byte{[]byte("4"), []byte("0"), []byte("#fff"), []byte("1")})
+	if !ok || len(entries) != 1 || entries[0].index != 0 {
+		t.Fatalf("trailing lone index: entries=%+v ok=%v", entries, ok)
 	}
-	// Pairs independent: bad index/spec drops own pair, siblings survive.
+	// A bad pair ends the list, keeping the valid prefix (ghostty/xterm).
 	params = [][]byte{[]byte("4"), []byte("300"), []byte("#abc"), []byte("1"), []byte("bogus"), []byte("2"), []byte("?")}
 	entries, ok = parsePaletteEntries(params)
-	if !ok || len(entries) != 1 || entries[0].index != 2 || entries[0].spec != colorQuery {
-		t.Fatalf("pair independence broken: entries=%+v ok=%v", entries, ok)
+	if !ok || len(entries) != 0 {
+		t.Fatalf("bad leading pair prefix: entries=%+v ok=%v", entries, ok)
+	}
+	params = [][]byte{[]byte("4"), []byte("0"), []byte("#abc"), []byte("1"), []byte("bogus"), []byte("2"), []byte("?")}
+	entries, ok = parsePaletteEntries(params)
+	if !ok || len(entries) != 1 || entries[0].index != 0 {
+		t.Fatalf("bad pair stopped wrong: entries=%+v ok=%v", entries, ok)
+	}
+	// Empty segments are skipped like ghostty's tokenizer.
+	entries, ok = parsePaletteEntries([][]byte{[]byte("4"), []byte(""), []byte("1"), []byte("#fff")})
+	if !ok || len(entries) != 1 || entries[0].index != 1 {
+		t.Fatalf("empty segment: entries=%+v ok=%v", entries, ok)
 	}
 }
 
@@ -265,10 +308,13 @@ func TestOSCParseHyperlink(t *testing.T) {
 	if !strings.HasSuffix(hl.ID(), "_basco") {
 		t.Fatalf("auto id=%q want _basco suffix", hl.ID())
 	}
-	// Empty URI → clear (nil, true).
-	hl, ok = parseHyperlink([]byte("id=1"), []byte(""))
-	if !ok || hl != nil {
-		t.Fatalf("empty URI: hl=%+v ok=%v want nil,true", hl, ok)
+	// Empty URI with an id is ignored, not a close (ghostty/rio).
+	if hl, ok = parseHyperlink([]byte("id=1"), []byte("")); ok || hl != nil {
+		t.Fatalf("empty URI with id: hl=%+v ok=%v want nil,false", hl, ok)
+	}
+	// Empty URI without an id clears (nil, true).
+	if hl, ok = parseHyperlink([]byte("render=fold"), []byte("")); !ok || hl != nil {
+		t.Fatalf("empty URI close: hl=%+v ok=%v want nil,true", hl, ok)
 	}
 }
 
@@ -364,6 +410,8 @@ type spyDelegate struct {
 	dnd              []DND72Event
 	progress         ProgressReport
 	prog             bool
+	pointer          PointerShape
+	pointerSet       bool
 	storeK           ClipboardKind
 	storeT           string
 	loadK            ClipboardKind
@@ -373,6 +421,7 @@ type spyDelegate struct {
 	kittyReadReqs    []KittyClipReadRequest
 	kittyReadReply   func(KittyClipReadReply)
 	shiftEscape      []bool
+	resizes          []ResizeRequest
 	colorIdx         int
 	colorRGB         *ColorRGB
 	colorQueryIdx    int
@@ -385,12 +434,24 @@ type spyDelegate struct {
 	specialQueryM map[SpecialColor]*ColorRGB
 	cmdExitSeen   bool
 	cmdExitCode   int
+	cmdStarted    []cmdStart
+	userVars      []userVarEvent
+	shellStatuses []ShellStatus
 	unknowns      []unknownSeqRecord
 	// OSC 7501: LAST snapshot fanned (psCalls counts fan-outs).
 	ps      []ProgramStatusRecord
 	psCalls int
 	// OSC 7577: every fanned judged report, in order.
 	prr []ProgramResumeRead
+	// XTWINOPS 1t/2t window visibility requests, in order.
+	visibility []bool
+}
+
+type cmdStart struct{ cmdline, expanded string }
+
+type userVarEvent struct {
+	name, value string
+	set         bool
 }
 
 // unknownSeqRecord is one OnUnknownSequence capture (kind + the identity).
@@ -406,7 +467,10 @@ func (s *spyDelegate) OnDesktopNotification(title, body string)   { s.notifyT = 
 func (s *spyDelegate) OnOSC99Notification(n OSC99Notification)    { s.osc99 = append(s.osc99, n) }
 func (s *spyDelegate) OnKittyDnd(e DND72Event)                    { s.dnd = append(s.dnd, e) }
 func (s *spyDelegate) OnProgress(r ProgressReport)                { s.progress = r; s.prog = true }
+func (s *spyDelegate) OnPointerShape(shape PointerShape)          { s.pointer = shape; s.pointerSet = true }
 func (s *spyDelegate) OnMouseShiftCapture(on bool)                { s.shiftEscape = append(s.shiftEscape, on) }
+func (s *spyDelegate) OnResizeWindow(req ResizeRequest)           { s.resizes = append(s.resizes, req) }
+func (s *spyDelegate) OnWindowVisibility(visible bool)            { s.visibility = append(s.visibility, visible) }
 func (s *spyDelegate) OnClipboardStore(k ClipboardKind, t string) { s.storeK = k; s.storeT = t }
 func (s *spyDelegate) OnClipboardLoad(k ClipboardKind, reply func(string)) {
 	s.loadK = k
@@ -427,6 +491,16 @@ func (s *spyDelegate) OnColorQuery(i int) *ColorRGB {
 	return nil // no host theme in this spy; override path tested separately
 }
 func (s *spyDelegate) OnCommandExit(code int) { s.cmdExitSeen = true; s.cmdExitCode = code }
+func (s *spyDelegate) OnCommandStarted(cmdline, expanded string) {
+	s.cmdStarted = append(s.cmdStarted, cmdStart{cmdline, expanded})
+}
+func (s *spyDelegate) OnUserVar(name, value string, set bool) {
+	s.userVars = append(s.userVars, userVarEvent{name, value, set})
+}
+
+func (s *spyDelegate) OnShellStatus(st ShellStatus) { s.shellStatuses = append(s.shellStatuses, st) }
+
+func (s *spyDelegate) OnTransfer(action TransferAction) {}
 
 func (s *spyDelegate) OnUnknownSequence(kind UnknownSeqKind, name string) {
 	s.unknowns = append(s.unknowns, unknownSeqRecord{kind, name})
@@ -691,20 +765,20 @@ func TestOSCSemanticPrompt(t *testing.T) {
 	term, _, _ := newSpyTerm(3, 4, 0)
 	// 133;A marks the cursor row (row 0) as a prompt.
 	feed(term, "\x1b]133;A\x07")
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("row0 mark=%v want Prompt", mark)
 	}
 	// Advance a line; mark row 1 continuation (LF advances the row).
 	feed(term, "\n\x1b]133;P;k=c\x07")
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptContinuation {
 		t.Fatalf("row1 mark=%v want Continuation", mark)
 	}
 	// A non-A/P subcommand (B) carries no mark; row 2 stays None.
 	feed(term, "\x1b]133;B\x07")
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptContinuation {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptContinuation {
 		t.Fatalf("B subcommand clobbered row1: %v", mark)
 	}
-	if mark := term.grid.Row(2).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(2).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("row2 mark=%v want None", mark)
 	}
 }
@@ -723,7 +797,7 @@ func TestOSC133CommandExit(t *testing.T) {
 	}
 
 	// D carries no row mark: row 0 stays None.
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("D clobbered row0 mark=%v want None", mark)
 	}
 

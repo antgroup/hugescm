@@ -15,4 +15,6 @@ const (
 	LinePromptEnd          LineFlag = 1 << 8
 	LineUserMark           LineFlag = 1 << 9
 	LineWrap               LineFlag = 1 << 10
+	// lineCommandStart rides RowBuf's lineFlags so RowBuf keeps its 48-byte layout.
+	lineCommandStart LineFlag = 1 << 15
 )

@@ -1,4 +1,5 @@
-// The xterm special (OSC 5, reset 105) + dynamic (OSC 10..19, reset 113..119) color families: set stores, queries reply mirroring the request, reset clears; one RGB grammar (X11 names refused), strict decimal indices, a bad token ends set/query keeping the valid prefix, reset lists skip bad tokens, an empty reset body resets the whole family. Deliberately above ghostty's parse-and-drop: every kind kept, queries answered, resets applied; OSC 21 not wired.
+// The xterm special (OSC 5, reset 105) + dynamic (OSC 10..19, reset 113..119) color families, plus the OSC 4 256..260 special aliases and OSC 21 kitty names: set stores, queries reply mirroring the request, reset clears; one RGB grammar (X11 names refused for xterm OSCs), strict decimal indices, a bad token ends set/query keeping the valid prefix, reset lists skip bad tokens, an empty reset body resets the whole family. Deliberately above ghostty's parse-and-drop: every kind kept, queries answered, resets applied.
+
 package crosswords
 
 import (
@@ -8,9 +9,9 @@ import (
 )
 
 // specialColorSlots is the width of the special/dynamic override table — one slot per [SpecialColor]; a nil slot defers to the host theme, and the array lives by value on [Crosswords] so nothing allocates lazily.
-const specialColorSlots = int(SpecialHighlightForeground) + 1
+const specialColorSlots = int(SpecialSecondTransparentBackground) + 1
 
-// SpecialColor is the xterm special + dynamic color family — the program-settable colors OUTSIDE the 256-color palette. OSC 4;256+N (the OSC 4 alias) is not done. 10/11/12 stay in the per-grid palette (the three colors the grid resolves); the host decides what the pointer/tektronix colors mean and maps the highlight pair onto the selection overlay.
+// SpecialColor is the xterm special + dynamic color family — the program-settable colors OUTSIDE the 256-color palette. 10/11/12 stay in the per-grid palette (the three colors the grid resolves); the host decides what the pointer/tektronix/kitty-only colors mean and maps the highlight pair onto the selection overlay.
 type SpecialColor uint8
 
 const (
@@ -36,6 +37,11 @@ const (
 	SpecialHighlightBackground SpecialColor = 12 // OSC 17 — selection BG
 	SpecialTekCursor           SpecialColor = 13 // OSC 18 — Tektronix cursor
 	SpecialHighlightForeground SpecialColor = 14 // OSC 19 — selection FG
+
+	// Kitty OSC 21-only keys; stored and answered here, the host decides rendering.
+	SpecialCursorText                  SpecialColor = 15 // OSC 21 cursor_text
+	SpecialVisualBell                  SpecialColor = 16 // OSC 21 visual_bell
+	SpecialSecondTransparentBackground SpecialColor = 17 // OSC 21 second_transparent_background
 )
 
 // oscSetCode is the OSC number a set/query of this color arrives on: the special attribute colors share OSC 5 (the index digit discriminates), the dynamic colors carry 10..19.
@@ -132,7 +138,7 @@ func parseDynamicEntries(params [][]byte) ([]specialColorEntry, bool) {
 			e.spec, e.rgb = colorSet, rgb
 		}
 		out = append(out, e)
-		kind = kind + 1
+		kind = (kind + 1)
 	}
 	return out, true
 }

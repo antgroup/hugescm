@@ -17,46 +17,18 @@ const styleSweepHighWater = 32768
 // styleKey packs a Style into two words for one 16-byte hash and compare.
 type styleKey [2]uint64
 
-func packColor(c Color) uint64 {
-	out := uint64(c.Kind) & 3
-	switch c.Kind {
-	case ColorSpec:
-		out |= uint64(c.R)<<2 | uint64(c.G)<<10 | uint64(c.B)<<18
-	case ColorIndexed:
-		out |= uint64(c.Index) << 2
-	case ColorNamed:
-		out |= uint64(c.Named) << 2
-	}
-	return out
-}
-
-func unpackColor(w uint64) Color {
-	c := Color{Kind: ColorKind(w & 3)}
-	switch c.Kind {
-	case ColorSpec:
-		c.R = byte(w >> 2)
-		c.G = byte(w >> 10)
-		c.B = byte(w >> 18)
-	case ColorIndexed:
-		c.Index = byte(w >> 2)
-	case ColorNamed:
-		c.Named = NamedColor(w >> 2)
-	}
-	return c
-}
-
 func packStyle(s Style) styleKey {
 	return styleKey{
-		packColor(s.FG) | packColor(s.BG)<<26,
-		packColor(s.UnderlineColor) | uint64(s.Flags)<<26,
+		uint64(s.FG&colorPayloadMask) | uint64(s.BG&colorPayloadMask)<<26,
+		uint64(s.UnderlineColor&colorPayloadMask) | uint64(s.Flags)<<26,
 	}
 }
 
 func unpackStyle(k styleKey) Style {
 	return Style{
-		FG:             unpackColor(k[0] & (1<<26 - 1)),
-		BG:             unpackColor(k[0] >> 26),
-		UnderlineColor: unpackColor(k[1] & (1<<26 - 1)),
+		FG:             Color(k[0]) & colorPayloadMask,
+		BG:             Color(k[0]>>26) & colorPayloadMask,
+		UnderlineColor: Color(k[1]) & colorPayloadMask,
 		Flags:          CellFlags(k[1] >> 26),
 	}
 }
@@ -64,9 +36,7 @@ func unpackStyle(k styleKey) Style {
 // StyleTable: Grid-owned slot table for Cell.Style; index 0 = default.
 type StyleTable struct {
 	slots []Style
-	// keys is packStyle(slots[id]); allocated on the first occupied-slot probe.
-	keys []styleKey
-	// index is the open-addressed id table (0 = empty).
+	// index is the open-addressed table: low 16 bits id (0 = empty), high 16 bits a hash fingerprint.
 	index []uint32
 	free  []uint32
 	// novelSinceSweep: interning misses since last sweep, cap failures included.
@@ -81,7 +51,6 @@ type StyleTable struct {
 const styleCacheSize = 256
 
 type styleCacheEntry struct {
-	key styleKey
 	id  uint32
 	gen uint32
 }
@@ -96,8 +65,8 @@ func styleHash(k styleKey) uint64 {
 
 // styleDefault matches the packed-key zero without touching the 26-byte struct.
 func styleDefault(s Style) bool {
-	return s.FG.Kind == ColorDefault && s.BG.Kind == ColorDefault &&
-		s.UnderlineColor.Kind == ColorDefault && s.Flags == 0
+	return s.FG.Kind() == ColorDefault && s.BG.Kind() == ColorDefault &&
+		s.UnderlineColor.Kind() == ColorDefault && s.Flags == 0
 }
 
 // Alloc interns the style value by content; id 0 = default style.
@@ -111,22 +80,29 @@ func (st *StyleTable) Alloc(s Style) uint32 {
 	key := packStyle(s)
 	h := styleHash(key)
 	slot := &st.cache[h>>32&(styleCacheSize-1)]
-	if slot.gen == st.gen && slot.key == key {
-		return slot.id
+	if slot.gen == st.gen {
+		if slot.id == 0 {
+			return 0
+		}
+		if int(slot.id) < len(st.slots) && packStyle(st.slots[slot.id]) == key {
+			return slot.id
+		}
 	}
-	id := st.allocKey(s, key)
-	*slot = styleCacheEntry{key: key, id: id, gen: st.gen}
+	id := st.allocKey(s, key, h)
+	if id != 0 {
+		*slot = styleCacheEntry{id: id, gen: st.gen}
+	}
 	return id
 }
 
-func (st *StyleTable) allocKey(s Style, key styleKey) uint32 {
-	if id, ok := st.lookupKey(key); ok {
+func (st *StyleTable) allocKey(s Style, key styleKey, h uint64) uint32 {
+	if id, ok := st.lookupStyle(key, h); ok {
 		return id
 	}
 	// count the miss before free-pop and cap check; recovery keeps coming.
 	st.novelSinceSweep++
 	if st.slots == nil {
-		st.slots = make([]Style, 1) // slot 0 = default-style sentinel
+		st.slots = make([]Style, 1, 8) // slot 0 = default-style sentinel
 	}
 	if len(st.slots) > maxTableIDs {
 		// 16-bit id space full after caller's pressure reclaim: drop new content.
@@ -137,79 +113,47 @@ func (st *StyleTable) allocKey(s Style, key styleKey) uint32 {
 		id := st.free[n-1]
 		st.free = st.free[:n-1]
 		st.slots[id] = s
-		if st.keys != nil {
-			st.keys[id] = key
-		}
-		st.insertIndex(id, key)
+		st.insertIndex(uint16(id), h)
 		return id
 	}
 	id := uint32(len(st.slots))
 	st.slots = append(st.slots, s)
-	if st.keys != nil {
-		st.keys = append(st.keys, key)
-		if len(st.slots) > styleKeyMirrorMax {
-			st.keys = nil
-		}
-	}
-	st.insertIndex(id, key)
+	st.insertIndex(uint16(id), h)
 	return id
-}
-
-// styleKeyMirrorMax caps the key mirror; past it probes repack the slot.
-const styleKeyMirrorMax = 1024
-
-// ensureKeys materializes the packed-key mirror after the first occupied probe.
-func (st *StyleTable) ensureKeys() {
-	if len(st.slots) > styleKeyMirrorMax {
-		return
-	}
-	st.keys = make([]styleKey, len(st.slots))
-	for id := 1; id < len(st.slots); id++ {
-		if st.slots[id] != (Style{}) {
-			st.keys[id] = packStyle(st.slots[id])
-		}
-	}
-}
-
-// keyAt returns the packed key for a live id, using the mirror when present.
-func (st *StyleTable) keyAt(id int) styleKey {
-	if st.keys != nil {
-		return st.keys[id]
-	}
-	return packStyle(st.slots[id])
 }
 
 // lookupKey resolves a packed key to its slot id.
 func (st *StyleTable) lookupKey(key styleKey) (uint32, bool) {
-	if len(st.index) == 0 {
+	return st.lookupStyle(key, styleHash(key))
+}
+
+// lookupStyle resolves a packed key using a precomputed hash; a 16-bit fingerprint filters misses before the slot compare.
+func (st *StyleTable) lookupStyle(key styleKey, h uint64) (uint32, bool) {
+	n := len(st.index)
+	if n == 0 {
 		return 0, false
 	}
-	mask := uint32(len(st.index) - 1)
-	for i := uint32(styleHash(key)) & mask; ; i = (i + 1) & mask {
-		id := st.index[i]
+	mask := uint32(n - 1)
+	fp := uint16(h >> 48)
+	for i := uint32(h) & mask; ; i = (i + 1) & mask {
+		e := st.index[i]
+		id := uint16(e)
 		if id == 0 {
 			return 0, false
 		}
-		if st.keys == nil {
-			st.ensureKeys()
-		}
-		if st.keys != nil {
-			if st.keys[id] == key {
-				return id, true
-			}
-		} else if packStyle(st.slots[id]) == key {
-			return id, true
+		if uint16(e>>16) == fp && packStyle(st.slots[id]) == key {
+			return uint32(id), true
 		}
 	}
 }
 
-func (st *StyleTable) insertIndex(id uint32, key styleKey) {
+func (st *StyleTable) insertIndex(id uint16, h uint64) {
 	mask := uint32(len(st.index) - 1)
-	i := uint32(styleHash(key)) & mask
-	for st.index[i] != 0 {
+	i := uint32(h) & mask
+	for st.index[i]&0xFFFF != 0 {
 		i = (i + 1) & mask
 	}
-	st.index[i] = id
+	st.index[i] = uint32(id) | uint32(uint16(h>>48))<<16
 }
 
 // ensureIndex grows the probe table to hold live+1 entries at load <= 1/2.
@@ -224,7 +168,8 @@ func (st *StyleTable) ensureIndex(live int) {
 	st.index = make([]uint32, size)
 	for id := 1; id < len(st.slots); id++ {
 		if st.slots[id] != (Style{}) {
-			st.insertIndex(uint32(id), st.keyAt(id))
+			key := packStyle(st.slots[id])
+			st.insertIndex(uint16(id), styleHash(key))
 		}
 	}
 }
@@ -246,7 +191,8 @@ func (st *StyleTable) rebuildIndex() {
 	}
 	for id := 1; id < len(st.slots); id++ {
 		if st.slots[id] != (Style{}) {
-			st.insertIndex(uint32(id), st.keyAt(id))
+			key := packStyle(st.slots[id])
+			st.insertIndex(uint16(id), styleHash(key))
 		}
 	}
 }
@@ -286,9 +232,6 @@ func (st *StyleTable) SweepUnmarked(live []bool, minNovel int) {
 			continue
 		}
 		st.slots[id] = zero
-		if st.keys != nil {
-			st.keys[id] = styleKey{}
-		}
 		st.free = append(st.free, uint32(id))
 		freed++
 	}
@@ -302,9 +245,6 @@ func (st *StyleTable) SweepUnmarked(live []bool, minNovel int) {
 	for len(st.slots) > 1 && st.slots[len(st.slots)-1] == (Style{}) {
 		st.free = st.free[:len(st.free)-1]
 		st.slots = st.slots[:len(st.slots)-1]
-		if st.keys != nil {
-			st.keys = st.keys[:len(st.keys)-1]
-		}
 	}
 	st.gen++
 	if st.gen == 0 {
@@ -328,10 +268,10 @@ func (st *StyleTable) Load(slots []Style) {
 		slots = []Style{{}}
 	}
 	st.slots = slots
-	st.keys = nil
 	st.index = nil
 	st.free = nil
 	st.gen = 0
 	st.novelSinceSweep = 0
+	st.cache = [styleCacheSize]styleCacheEntry{}
 	st.ensureIndex(len(slots) - 1)
 }

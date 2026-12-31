@@ -110,7 +110,7 @@ func TestBufferViewResizeColumns(t *testing.T) {
 	g.Resize(false, 3, 8, PromptRedrawOff)
 	v := g.Buffer(0, 8)
 	row := v.Row(4, false)
-	if row == nil || row.Len() != 8 {
+	if !row.Valid() || row.Len() != 8 {
 		t.Fatalf("below row after resize = %v len, want 8", row)
 	}
 	if c, ok := v.Cell(0, 4); !ok || c.Char() != 'z' {
@@ -245,5 +245,87 @@ func TestBufferViewWidePairCrossesWindowBoundary(t *testing.T) {
 	}
 	if c, ok := v.Cell(6, 0); !ok || c.Wide() != WideSpacer {
 		t.Fatalf("spacer after shrink = %v, %v; want WideSpacer", c.Wide(), ok)
+	}
+}
+
+// TestOverflowParkSkipsMatchingFillTail pins non-reflow shrink skipping fill overflow that grow extends,
+// while still parking non-fill and mismatched cells.
+func TestOverflowParkSkipsMatchingFillTail(t *testing.T) {
+	g := New(3, 6, 10)
+	fill := BackgroundCell(NamedColorOf(1))
+	other := BackgroundCell(NamedColorOf(2))
+	r0 := g.Row(Line(0))
+	r0.Put(Column(0), MakeCell('a', 0, 0, 0, WideNarrow))
+	for c := 1; c < 6; c++ {
+		r0.Put(Column(c), fill)
+	}
+	r1 := g.Row(Line(1))
+	for c := 4; c < 6; c++ {
+		r1.Put(Column(c), other)
+	}
+	r1.Put(Column(4), fill)
+	r2 := g.Row(Line(2))
+	r2.Put(Column(5), MakeCell('x', 0, 0, 0, WideNarrow))
+
+	g.Resize(false, 3, 5, PromptRedrawOff)
+	if len(g.right) != 2 {
+		t.Fatalf("right store = %d entries, want 2 (only mismatched/content overflow)", len(g.right))
+	}
+	g.Resize(false, 3, 6, PromptRedrawOff)
+	if len(g.right) != 0 {
+		t.Fatalf("right store after grow = %d entries, want 0", len(g.right))
+	}
+	if got := g.Row(Line(0)).At(Column(5)); got != fill {
+		t.Fatalf("row0 fill restore = %+v, want fill", got)
+	}
+	if got := g.Row(Line(1)).At(Column(5)); got != other {
+		t.Fatalf("row1 overflow restore = %+v, want other fill", got)
+	}
+	if got := g.Row(Line(2)).At(Column(5)); got != MakeCell('x', 0, 0, 0, WideNarrow) {
+		t.Fatalf("row2 overflow restore = %+v, want x", got)
+	}
+}
+
+// TestOverflowParkKeepsZeroGapsBehindFill pins exact non-reflow restore when zeros sit behind a filled boundary.
+func TestOverflowParkKeepsZeroGapsBehindFill(t *testing.T) {
+	g := New(2, 8, 10)
+	fill := BackgroundCell(NamedColorOf(1))
+	row := g.Row(Line(0))
+	row.Put(Column(0), MakeCell('a', 0, 0, 0, WideNarrow))
+	for c := 1; c < 4; c++ {
+		row.Put(Column(c), fill)
+	}
+	row.Put(Column(7), fill)
+	g.Resize(false, 2, 4, PromptRedrawOff)
+	if len(g.right) != 3 {
+		t.Fatalf("right store = %d entries, want 3 (zero gaps parked, matching fill recreated)", len(g.right))
+	}
+	g.Resize(false, 2, 8, PromptRedrawOff)
+	for c := 4; c < 7; c++ {
+		if got := g.Row(Line(0)).At(Column(c)); got != 0 {
+			t.Fatalf("row0 col %d = %+v, want zero", c, got)
+		}
+	}
+	if got := g.Row(Line(0)).At(Column(7)); got != fill {
+		t.Fatalf("row0 col 7 = %+v, want fill", got)
+	}
+}
+
+// TestWriteCharsShortWidths pins the defensive width guard: a widths slice shorter than chars must not panic; missing entries narrow.
+func TestWriteCharsShortWidths(t *testing.T) {
+	g := New(2, 4, 0)
+	if n := g.WriteChars(0, 0, []rune{'a', 'b'}, nil); n != 2 {
+		t.Fatalf("grid write n=%d, want 2", n)
+	}
+	if c := g.Row(0).At(0); c.Char() != 'a' || c.Wide() != WideNarrow {
+		t.Fatalf("grid cell 0 = %+v", c)
+	}
+	g2 := New(2, 4, 0)
+	v := g2.Buffer(0, 2).BufferWidth(4)
+	if _, n := v.WriteChars(0, 0, []rune{'a', '中'}, []uint8{1}); n != 2 {
+		t.Fatalf("buffer write n=%d, want 2", n)
+	}
+	if c := g2.Row(0).At(1); c.Char() != '中' || c.Wide() != WideNarrow {
+		t.Fatalf("buffer cell 1 = %+v (missing width must narrow)", c)
 	}
 }

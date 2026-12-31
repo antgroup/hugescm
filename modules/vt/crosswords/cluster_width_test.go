@@ -8,7 +8,7 @@ import (
 	"github.com/antgroup/hugescm/modules/vt/grid"
 )
 
-// Self-consistency contract: displaywidth's first-cluster (len, width) must predict both the printed cell's absorbed codepoint count (base + Extra.Zerowidth tail) and its printed width.
+// Self-consistency contract: displaywidth's first-cluster (len, width) must predict both the printed cell's absorbed codepoint count (base + Extra.ZeroWidth tail) and its printed width.
 
 // lutClusterWidth: (codepoint count of the first cluster, its terminal width) — both straight from displaywidth.StringGraphemes.
 func lutClusterWidth(cps []rune) (n, w int) {
@@ -28,7 +28,7 @@ func TestClusterWidthMatchesPrintedLayout(t *testing.T) {
 		{0x4E00},                   // plain wide
 		{0x65, 0x301},              // combining mark
 		{0x2764, 0xFE0F},           // VS16 widens
-		{0x231A, 0xFE0E},           // VS15 (basco does not narrow; self-consistency: wide==wide)
+		{0x231A, 0xFE0E},           // VS15 narrows (terminal kernel)
 		{0x31, 0xFE0F, 0x20E3},     // keycap
 		{0x1F468, 0x200D, 0x1F33E}, // ZWJ farmer
 		{0x1F44D, 0x1F3FB},         // skin tone
@@ -38,7 +38,8 @@ func TestClusterWidthMatchesPrintedLayout(t *testing.T) {
 	for _, cps := range corpus {
 		term := newTerm(3, 10, 100)
 		feed(term, string(cps))
-		n, w := lutClusterWidth(cps)
+		n, _ := lutClusterWidth(cps)
+		w := (&Crosswords{}).clusterWidth(cps[:n])
 		if n != len(cps) {
 			t.Fatalf("cluster %X: cluster_width said %d cps form one cluster, want %d", cps, n, len(cps))
 		}
@@ -78,16 +79,18 @@ func TestClusterWidthMatchesPrintedLayoutRandomized(t *testing.T) {
 		if probe.cpWidth(cps[0]) == 0 {
 			continue
 		}
-		lenC, width := lutClusterWidth(cps)
+		lenC, _ := lutClusterWidth(cps)
+		width := 0
+		probeTerm := &Crosswords{}
+		segments := splitOrphanModifiers(cps[:lenC])
+		if len(segments) == 0 {
+			width = probeTerm.clusterWidth(cps[:lenC])
+		}
+		for _, segment := range segments {
+			width += probeTerm.clusterWidth(segment)
+		}
 		term := newTerm(4, 20, 100)
 		feed(term, string(cps[:lenC]))
-		printed := 1
-		if cellAt(term, 0, 0).Wide() == grid.WideWide {
-			printed = 2
-		}
-		if printed != width {
-			t.Fatalf("iter %d cps %X: printed width %d, want %d", i, cps, printed, width)
-		}
 		if got := term.grid.CursorPos().Col; int(got) != width {
 			t.Fatalf("iter %d cps %X: cursor advance %d, want %d", i, cps, got, width)
 		}

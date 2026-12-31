@@ -1,9 +1,9 @@
-// Package graphics holds the terminal graphics value types produced by the image protocols (sixel, kitty, iTerm2) and the glyph protocol. The leaf both pkg/vt (the terminal core) and pkg/render (the
+// Package graphics holds the terminal graphics value types produced by the image protocols (sixel, kitty, iTerm2) and the glyph protocol. The leaf both modules/vt (the terminal core) and pkg/render (the
 // renderer) depend on, so the core can model an image WITHOUT pulling the render stack — the same split
 // rio made when it extracted its rio-graphics crate; the types are a 1:1 Go port of rio-graphics/src/lib.rs (reference at /home/admin/oss/raphamorim-rio; behavior parity matters — the
 // value layer is the seam protocols and the renderer agree on). DEPENDENCY RULE: graphics imports only
-// the standard library; it MUST NOT depend on pkg/gpu/pkg/render/pkg/vt — that is the whole point of the leaf (a renderer-agnostic core); the renderer converts graphics.Color at the boundary, vt emits
-// graphics.GraphicData without a render dep; `go list -deps ./pkg/graphics` asserts it. NOT YET HERE (the "fill protocols later" half): the sixel/kitty/iTerm2 PARSERS, the glyph-protocol decoder
+// the standard library; it MUST NOT depend on the render stack or modules/vt — that is the whole point of the leaf (a renderer-agnostic core); the renderer converts graphics.Color at the boundary, vt emits
+// graphics.GraphicData without a render dep; `go list -deps ./modules/graphics` asserts it. NOT YET HERE (the "fill protocols later" half): the sixel/kitty/iTerm2 PARSERS, the glyph-protocol decoder
 // (glyph/glyf_decode.rs / glyph_registry.rs) and the codec-dependent FromDynamicImage/Resized resize — this package is the CONTRACT those parsers will feed when they land.
 package graphics
 
@@ -61,9 +61,8 @@ func NewGraphicID(value uint64) GraphicID { return GraphicID(value) }
 // Get returns the inner u64.
 func (g GraphicID) Get() uint64 { return uint64(g) }
 
-// MAX_GRAPHIC_DIMENSIONS is the hard cap on a single graphic's pixel size (the
-// 4096² cap mirrors rio-graphics). A var (a [2]int) — read-only by convention.
-var MAX_GRAPHIC_DIMENSIONS = [2]int{4096, 4096}
+// MaxGraphicDimension is the hard cap on either axis of a single graphic's pixel size (the 4096² cap mirrors rio-graphics).
+const MaxGraphicDimension = 4096
 
 // KittyImageKey keys a kitty graphic by its protocol id verbatim. The full u32
 // space belongs to the client, so atlas (sixel/iTerm2) graphics live in a
@@ -344,8 +343,8 @@ func (g GraphicData) ComputeDisplayDimensions(cellW, cellH float64, viewW, viewH
 	if r.Height.Kind == ResizeAuto {
 		height = roundF(float64(g.Height) * float64(width) / float64(g.Width))
 	}
-	width = min(width, MAX_GRAPHIC_DIMENSIONS[0])
-	height = min(height, MAX_GRAPHIC_DIMENSIONS[1])
+	width = min(width, MaxGraphicDimension)
+	height = min(height, MaxGraphicDimension)
 	if r.PreserveAspectRatio {
 		scaleW := float64(width) / float64(g.Width)
 		scaleH := float64(height) / float64(g.Height)

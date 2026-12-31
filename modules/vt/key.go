@@ -1,8 +1,6 @@
 package vt
 
 import (
-	"strconv"
-
 	"github.com/antgroup/hugescm/modules/vt/crosswords"
 )
 
@@ -69,6 +67,17 @@ const (
 	NumpadEqual
 	NumpadComma
 	NumpadSeparator
+	NumpadLeft
+	NumpadRight
+	NumpadUp
+	NumpadDown
+	NumpadPageUp
+	NumpadPageDown
+	NumpadHome
+	NumpadEnd
+	NumpadInsert
+	NumpadDelete
+	NumpadBegin
 )
 
 // Key is a platform-agnostic key identity; constructed via
@@ -201,6 +210,10 @@ type KeyEvent struct {
 	Key          Key
 	Mods         Modifiers
 	ConsumedMods Modifiers // modifiers the platform already spent producing Text
+	// ShiftedKey is the key at the same position with shift held; 0 = unknown.
+	ShiftedKey rune
+	// BaseLayoutKey is the key at the same physical position on a US layout; 0 = unknown.
+	BaseLayoutKey rune
 	// Text is what the platform produced for this key, post-composition;
 	// empty when none.
 	Text      string
@@ -227,13 +240,18 @@ type EncodeContext struct {
 
 // Encode returns the bytes to send to the PTY, or nil to send nothing.
 func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
+	return AppendEncode(nil, event, ctx)
+}
+
+// AppendEncode appends the key encoding to dst (whose contents stay transient); nil means send nothing.
+func AppendEncode(dst []byte, event *KeyEvent, ctx *EncodeContext) []byte {
 	if event.Composing {
 		return nil
 	}
 
 	// Kitty flags take precedence; win32 records are the console's dual.
 	if ctx.Win32Input && ctx.Kitty.IsEmpty() {
-		if out, ok := encodeWin32(event); ok {
+		if out, ok := appendWin32(dst, event); ok {
 			return out
 		}
 	}
@@ -244,7 +262,7 @@ func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 			return nil
 		}
 		if event.Text != "" {
-			return []byte(event.Text)
+			return append(dst, event.Text...)
 		}
 		return nil
 	}
@@ -263,7 +281,7 @@ func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 			return nil
 		}
 		mods := event.Mods.Difference(event.ConsumedMods)
-		return encodeKitty(event, mods, ctx)
+		return encodeKitty(dst, event, mods, ctx)
 	}
 
 	// A modifier spent producing the text must not double as meta
@@ -276,8 +294,8 @@ func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 		eventTypes := ctx.Kitty.Has(KittyReportEventTypes) && event.Action != KeyPress
 		disambiguate := ctx.Kitty.Has(KittyDisambiguate) && needsDisambiguation(key, mods)
 
-		if all || eventTypes || disambiguate {
-			return encodeKitty(event, mods, ctx)
+		if all || eventTypes || disambiguate || (ctx.Kitty.Has(KittyDisambiguate) && key.Kind == KeyNumpad && text == "") {
+			return encodeKitty(dst, event, mods, ctx)
 		}
 	}
 
@@ -285,7 +303,7 @@ func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 	// fires when the program asked the unambiguous form.
 	if ctx.HasOtherKeys && ctx.ModifyOtherKeys >= 1 {
 		if key.Kind == KeyChar && (mods.Has(ModCtrl) || mods.Has(ModAlt)) {
-			return encodeModifyOtherKeys(uint32(key.Char), mods)
+			return encodeModifyOtherKeys(dst, uint32(key.Char), mods)
 		}
 	}
 
@@ -295,467 +313,8 @@ func Encode(event *KeyEvent, ctx *EncodeContext) []byte {
 		return nil
 	}
 
-	return encodeLegacy(key, mods, text, ctx)
-}
-
-// needsDisambiguation reports whether the legacy form loses
-// information the terminal asked to see.
-func needsDisambiguation(key Key, mods Modifiers) bool {
-	if mods.Has(ModCtrl) || mods.Has(ModAlt) {
-		return true
-	}
-	return key.Kind == KeyEscape
-}
-
-// encodeKitty encodes in kitty's form, assembling into caller-frame
-// scratch (the write lane copies). mods is what the mods param reports;
-// the alternates/text gates read event.Mods as physically held.
-func encodeKitty(event *KeyEvent, mods Modifiers, ctx *EncodeContext) []byte {
-	var buf [64]byte
-	out := buf[:0:cap(buf)]
-	out = append(out, 0x1b, '[')
-
-	if n, ok := tildeNumber(event.Key); ok {
-		out = strconv.AppendUint(out, uint64(n), 10)
-		out = pushModsAndEvent(out, mods, event.Action, ctx.Kitty)
-		out = append(out, '~')
+	if out, ok := baseLayoutLegacy(dst, event, mods, *ctx); ok {
 		return out
 	}
-
-	if final, _, ok := csiFinal(event.Key); ok {
-		// A modifier or event type needs the leading 1 so the params line up:
-		// `CSI 1 ; 5 A` rather than `CSI ; 5 A`.
-		hasParams := !mods.IsEmpty() || (ctx.Kitty.Has(KittyReportEventTypes) && event.Action != KeyPress)
-		if hasParams {
-			out = append(out, '1')
-		}
-		out = pushModsAndEvent(out, mods, event.Action, ctx.Kitty)
-		out = append(out, final)
-		return out
-	}
-
-	out = strconv.AppendUint(out, uint64(kittyCodepoint(event.Key)), 10)
-	if shifted, ok := alternateKey(event, ctx); ok {
-		out = append(out, ':')
-		out = strconv.AppendUint(out, uint64(shifted), 10)
-	}
-	// The text is the third parameter, so an unused modifier slot stays
-	// empty, as kitty and ghostty write it: `CSI 97 ; ; 97 u`.
-	modsEmitted := !mods.IsEmpty() || (ctx.Kitty.Has(KittyReportEventTypes) && event.Action != KeyPress)
-	out = pushModsAndEvent(out, mods, event.Action, ctx.Kitty)
-	if text := associatedText(event, ctx); text != "" {
-		out = append(out, ';')
-		if !modsEmitted {
-			out = append(out, ';')
-		}
-		first := true
-		for _, c := range text {
-			if isC0(c) {
-				continue
-			}
-			if !first {
-				out = append(out, ':')
-			}
-			first = false
-			out = strconv.AppendUint(out, uint64(c), 10)
-		}
-	}
-	return append(out, 'u')
+	return encodeLegacy(dst, key, mods, text, ctx)
 }
-
-// alternateKey is the shifted-key codepoint for report-alternate-keys: the
-// single character the platform produced when shift alone is what made it,
-// and it differs from the key itself. Alt or ctrl also down means the text
-// is not what shift makes. The base-layout key is not reported: the platform
-// hands over the key it saw, not the US-layout key in its place.
-func alternateKey(event *KeyEvent, ctx *EncodeContext) (uint32, bool) {
-	if !ctx.Kitty.Has(KittyReportAlternateKeys) || event.Key.Kind != KeyChar {
-		return 0, false
-	}
-	if !event.Mods.Has(ModShift) || event.Mods.Has(ModAlt) || event.Mods.Has(ModCtrl) {
-		return 0, false
-	}
-	chars := []rune(event.Text)
-	if len(chars) != 1 || chars[0] == event.Key.Char || isC0(chars[0]) {
-		return 0, false
-	}
-	return uint32(chars[0]), true
-}
-
-// associatedText is what the key typed for report-associated-text, which
-// only makes sense under report-all: never on release, never for a chord
-// (ctrl or super, or alt when it acts as meta), only for keys that type.
-// Control characters are skipped at write time.
-func associatedText(event *KeyEvent, ctx *EncodeContext) string {
-	if !ctx.Kitty.Has(KittyReportAssociatedText) || !ctx.Kitty.Has(KittyReportAllAsEsc) {
-		return ""
-	}
-	if event.Action == KeyRelease || event.Key.Kind != KeyChar {
-		return ""
-	}
-	if event.Mods.Has(ModCtrl) || event.Mods.Has(ModSuper) ||
-		(event.Mods.Has(ModAlt) && ctx.AltIsMeta) {
-		return ""
-	}
-	for _, c := range event.Text {
-		if !isC0(c) {
-			return event.Text
-		}
-	}
-	return ""
-}
-
-// isC0 reports whether r is a C0 control or DEL.
-func isC0(r rune) bool { return r < 0x20 || r == 0x7f }
-
-// pushModsAndEvent appends the shared modifier/event param pair.
-func pushModsAndEvent(b []byte, mods Modifiers, action KeyAction, kitty KittyFlags) []byte {
-	reportEvent := kitty.Has(KittyReportEventTypes) && action != KeyPress
-	if mods.IsEmpty() && !reportEvent {
-		return b
-	}
-	b = append(b, ';')
-	b = strconv.AppendUint(b, uint64(mods.param()), 10)
-	if reportEvent {
-		b = append(b, ':')
-		b = strconv.AppendUint(b, uint64(action.kittyEventParam()), 10)
-	}
-	return b
-}
-
-// encodeModifyOtherKeys is `CSI 27 ; mods ; codepoint ~`,
-// xterm's unambiguous form for a modified key.
-func encodeModifyOtherKeys(codepoint uint32, mods Modifiers) []byte {
-	var buf [32]byte
-	out := buf[:0:cap(buf)]
-	out = append(out, "\x1b[27;"...)
-	out = strconv.AppendUint(out, uint64(mods.param()), 10)
-	out = append(out, ';')
-	out = strconv.AppendUint(out, uint64(codepoint), 10)
-	return append(out, '~')
-}
-
-// ss3 marks when a key's unmodified form uses SS3 rather than CSI.
-type ss3 uint8
-
-const (
-	// ss3WhenAppCursor: only in application cursor mode
-	// (arrows and Home/End follow DECCKM).
-	ss3WhenAppCursor ss3 = iota
-	// ss3Always: F1..F4 are SS3 by convention, independent of DECCKM.
-	ss3Always
-)
-
-// encodeLegacy returns nil when legacy cannot express the key;
-// parametrized arms use caller scratch.
-func encodeLegacy(key Key, mods Modifiers, text string, ctx *EncodeContext) []byte {
-	// Any modifier takes the parameterised CSI form for keys that have one.
-	if final, ss, ok := csiFinal(key); ok {
-		if mods.IsEmpty() {
-			if ss == ss3Always || ctx.AppCursor {
-				return []byte{0x1b, 'O', final}
-			}
-			return []byte{0x1b, '[', final}
-		}
-		var buf [16]byte
-		out := buf[:0:cap(buf)]
-		out = append(out, "\x1b[1;"...)
-		out = strconv.AppendUint(out, uint64(mods.param()), 10)
-		return append(out, final)
-	}
-
-	if n, ok := tildeNumber(key); ok {
-		var buf [16]byte
-		out := buf[:0:cap(buf)]
-		out = append(out, "\x1b["...)
-		out = strconv.AppendUint(out, uint64(n), 10)
-		if !mods.IsEmpty() {
-			out = append(out, ';')
-			out = strconv.AppendUint(out, uint64(mods.param()), 10)
-		}
-		return append(out, '~')
-	}
-
-	alt := mods.Has(ModAlt)
-	ctrl := mods.Has(ModCtrl)
-
-	var base []byte
-	switch key.Kind {
-	case KeyEnter:
-		base = []byte{'\r'}
-	case KeyTab:
-		if mods.Has(ModShift) {
-			// Shift-Tab is back-tab, before any base is considered.
-			return []byte{0x1b, '[', 'Z'}
-		}
-		base = []byte{'\t'}
-	case KeyBackspace:
-		base = []byte{0x7f}
-	case KeyEscape:
-		base = []byte{0x1b}
-	case KeyNumpad:
-		switch key.Numpad {
-		case NumpadEnter:
-			base = []byte{'\r'}
-		case NumpadAdd:
-			base = []byte("+")
-		case NumpadSubtract:
-			base = []byte("-")
-		case NumpadMultiply:
-			base = []byte("*")
-		case NumpadDivide:
-			base = []byte("/")
-		default:
-			if ctrl {
-				return nil
-			}
-			if text != "" {
-				base = []byte(text)
-			} else if mods.Has(ModNumLock) && !mods.Has(ModShift) {
-				if ch := numLockOnChar(key.Numpad); ch != 0 {
-					base = []byte(string(ch))
-				}
-			}
-			if base == nil {
-				return nil
-			}
-		}
-	case KeyChar:
-		c := key.Char
-		switch {
-		case ctrl:
-			// A ctrl+key with no control byte sends nothing legacy can express.
-			b, ok := ctrlByte(c)
-			if !ok {
-				return nil
-			}
-			base = []byte{b}
-		case text != "":
-			// Prefer what the platform produced: it accounts for shift,
-			// the layout, and any dead key.
-			base = []byte(text)
-		default:
-			base = []byte(string(c))
-		}
-	default:
-		// Modifier-as-keys and arrow/fn keys are csiFinal/tildeNumber's;
-		// neither has a legacy base.
-		return nil
-	}
-
-	if alt && ctx.AltIsMeta {
-		out := make([]byte, 0, len(base)+1)
-		out = append(out, 0x1b)
-		out = append(out, base...)
-		return out
-	}
-	return base
-}
-
-// csiFinal returns the final byte of a key's legacy CSI form,
-// and whether that form uses SS3, if it has one.
-func csiFinal(key Key) (byte, ss3, bool) {
-	switch key.Kind {
-	case KeyUp:
-		return 'A', ss3WhenAppCursor, true
-	case KeyDown:
-		return 'B', ss3WhenAppCursor, true
-	case KeyRight:
-		return 'C', ss3WhenAppCursor, true
-	case KeyLeft:
-		return 'D', ss3WhenAppCursor, true
-	case KeyHome:
-		return 'H', ss3WhenAppCursor, true
-	case KeyEnd:
-		return 'F', ss3WhenAppCursor, true
-	case KeyF:
-		switch key.F {
-		case 1:
-			return 'P', ss3Always, true
-		case 2:
-			return 'Q', ss3Always, true
-		case 3:
-			return 'R', ss3Always, true
-		case 4:
-			return 'S', ss3Always, true
-		}
-	}
-	return 0, 0, false
-}
-
-// tildeNumber returns the number in a key's legacy `CSI n ~` form.
-func tildeNumber(key Key) (uint8, bool) {
-	switch key.Kind {
-	case KeyInsert:
-		return 2, true
-	case KeyDelete:
-		return 3, true
-	case KeyPageUp:
-		return 5, true
-	case KeyPageDown:
-		return 6, true
-	case KeyF:
-		switch key.F {
-		case 5:
-			return 15, true
-		case 6:
-			return 17, true
-		case 7:
-			return 18, true
-		case 8:
-			return 19, true
-		case 9:
-			return 20, true
-		case 10:
-			return 21, true
-		case 11:
-			return 23, true
-		case 12:
-			return 24, true
-		}
-	}
-	return 0, false
-}
-
-// kittyCodepoint returns the codepoint kitty identifies a key by;
-// others use the private range.
-func kittyCodepoint(key Key) uint32 {
-	switch key.Kind {
-	case KeyChar:
-		return uint32(key.Char)
-	case KeyEscape:
-		return 27
-	case KeyEnter:
-		return 13
-	case KeyTab:
-		return 9
-	case KeyBackspace:
-		return 127
-	case KeyInsert:
-		return 2
-	case KeyDelete:
-		return 3
-	case KeyLeft:
-		return 57417
-	case KeyRight:
-		return 57418
-	case KeyUp:
-		return 57419
-	case KeyDown:
-		return 57420
-	case KeyPageUp:
-		return 57421
-	case KeyPageDown:
-		return 57422
-	case KeyHome:
-		return 57423
-	case KeyEnd:
-		return 57424
-	case KeyF:
-		return uint32(57363 + int(key.F) - 1)
-	case KeyCapsLock:
-		return 57358
-	case KeyShiftLeft:
-		return 57441
-	case KeyShiftRight:
-		return 57447
-	case KeyControlLeft:
-		return 57442
-	case KeyControlRight:
-		return 57448
-	case KeyAltLeft:
-		return 57443
-	case KeyAltRight:
-		return 57449
-	case KeySuperLeft:
-		return 57444
-	case KeySuperRight:
-		return 57450
-	case KeyNumpad:
-		switch key.Numpad {
-		case Numpad0, Numpad1, Numpad2, Numpad3, Numpad4,
-			Numpad5, Numpad6, Numpad7, Numpad8, Numpad9:
-			return uint32(57399) + uint32(key.Numpad)
-		case NumpadDecimal:
-			return 57409
-		case NumpadDivide:
-			return 57410
-		case NumpadMultiply:
-			return 57411
-		case NumpadSubtract:
-			return 57412
-		case NumpadAdd:
-			return 57413
-		case NumpadEnter:
-			return 57414
-		case NumpadEqual:
-			return 57415
-		case NumpadComma, NumpadSeparator:
-			return 57416
-		}
-	}
-	return 0
-}
-
-// ctrlByte returns the control byte with ctrl held;
-// (0,false) when no conventional one exists.
-func ctrlByte(c rune) (byte, bool) {
-	switch c {
-	case ' ', '@':
-		return 0x00, true
-	case '[':
-		return 0x1b, true
-	case '\\':
-		return 0x1c, true
-	case ']':
-		return 0x1d, true
-	case '^':
-		return 0x1e, true
-	case '_':
-		return 0x1f, true
-	case '?':
-		return 0x7f, true
-	// ctrl+2 and ctrl+3..ctrl+8 alias the block above on most keyboards
-	// (where those symbols sit unshifted).
-	case '2':
-		return 0x00, true
-	case '3':
-		return 0x1b, true
-	case '4':
-		return 0x1c, true
-	case '5':
-		return 0x1d, true
-	case '6':
-		return 0x1e, true
-	case '7', '/':
-		return 0x1f, true
-	case '8':
-		return 0x7f, true
-	}
-	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-		return byte(c) & 0x1f, true
-	}
-	return 0, false
-}
-
-// param is the 1-based xterm modifier parameter, a deliberate
-// remap of [Modifiers] bit positions.
-func (m Modifiers) param() uint8 {
-	v := uint8(1)
-	if m.Has(ModShift) {
-		v += 1
-	}
-	if m.Has(ModAlt) {
-		v += 2
-	}
-	if m.Has(ModCtrl) {
-		v += 4
-	}
-	if m.Has(ModSuper) {
-		v += 8
-	}
-	return v
-}
-
-// Difference returns the modifiers in m not in other (`m &^ other`).
-func (m Modifiers) Difference(other Modifiers) Modifiers { return m &^ other }

@@ -6,13 +6,13 @@ import "testing"
 func TestMoveRectKeepsCellsLossless(t *testing.T) {
 	g := New(2, 6, 0)
 	row := g.Row(0)
-	style := g.StyleAlloc(Style{FG: Color{Kind: ColorIndexed, Index: 1}})
-	extras := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0301}})
+	style := g.StyleAlloc(Style{FG: IndexedColor(1)})
+	extras := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	a := MakeCell('a', style, 0, 0, WideNarrow)
 	b := MakeCell('e', 0, extras, FlagGrapheme, WideNarrow)
 	row.Put(0, a)
 	row.Put(1, b)
-	fill := MakeCell(' ', g.StyleAlloc(Style{BG: Color{Kind: ColorIndexed, Index: 4}}), 0, 0, WideNarrow)
+	fill := MakeCell(' ', g.StyleAlloc(Style{BG: IndexedColor(4)}), 0, 0, WideNarrow)
 
 	g.MoveRect(Rect{Left: 0, Top: 0, Right: 1, Bottom: 0}, Rect{Left: 3, Top: 0, Right: 4, Bottom: 0}, Rect{Left: 0, Top: 0, Right: 1, Bottom: 0}, fill)
 
@@ -25,10 +25,10 @@ func TestMoveRectKeepsCellsLossless(t *testing.T) {
 	if row.At(4) != b {
 		t.Fatalf("cell(4) = %+v, want the original cluster cell", row.At(4))
 	}
-	if ex := g.ExtrasContent(row.At(4).ExtrasID()); ex == nil || len(ex.Zerowidth) != 1 || ex.Zerowidth[0] != 0x0301 {
+	if ex := g.ExtrasContent(row.At(4).ExtrasID()); ex == nil || len([]rune(ex.ZeroWidth)) != 1 || []rune(ex.ZeroWidth)[0] != 0x0301 {
 		t.Fatalf("cluster extras lost: %+v", ex)
 	}
-	if fg := g.StyleContent(row.At(3).StyleID()).FG; fg.Kind != ColorIndexed || fg.Index != 1 {
+	if fg := g.StyleContent(row.At(3).StyleID()).FG; fg.Kind() != ColorIndexed || fg.Index() != 1 {
 		t.Fatalf("style lost: %+v", fg)
 	}
 }
@@ -58,19 +58,19 @@ func TestMoveRectFillsWithoutSource(t *testing.T) {
 func TestSetStyleRectKeepsContent(t *testing.T) {
 	g := New(1, 3, 0)
 	row := g.Row(0)
-	extras := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0301}})
+	extras := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	row.Put(0, MakeCell('e', 0, extras, FlagGrapheme, WideNarrow))
 	row.Put(1, MakeCell('中', 0, 0, 0, WideWide))
 	row.Put(2, MakeCell('中', 0, 0, 0, WideSpacer))
 
-	g.SetStyleRect(Rect{Left: 0, Top: 0, Right: 2, Bottom: 0}, Style{FG: Color{Kind: ColorIndexed, Index: 1}})
+	g.SetStyleRect(Rect{Left: 0, Top: 0, Right: 2, Bottom: 0}, Style{FG: IndexedColor(1)})
 	if row.At(0).Char() != 'e' || row.At(0).ExtrasID() == 0 || row.At(0).Marks()&FlagGrapheme == 0 {
 		t.Fatalf("cluster cell lost content: %+v", row.At(0))
 	}
 	if row.At(1).Wide() != WideWide || row.At(2).Wide() != WideSpacer || row.At(1).Char() != '中' {
 		t.Fatalf("wide pair lost: %+v / %+v", row.At(1), row.At(2))
 	}
-	if fg := g.StyleContent(row.At(0).StyleID()).FG; fg.Kind != ColorIndexed || fg.Index != 1 {
+	if fg := g.StyleContent(row.At(0).StyleID()).FG; fg.Kind() != ColorIndexed || fg.Index() != 1 {
 		t.Fatalf("style not applied: %+v", fg)
 	}
 }
@@ -80,8 +80,8 @@ func TestSetStyleRectKeepsContent(t *testing.T) {
 func TestWriteCharsKeepsStylesAndPairs(t *testing.T) {
 	g := New(2, 4, 0)
 	row := g.Row(0)
-	red := g.StyleAlloc(Style{FG: Color{Kind: ColorIndexed, Index: 1}})
-	extras := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0301}})
+	red := g.StyleAlloc(Style{FG: IndexedColor(1)})
+	extras := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	row.Put(0, MakeCell('e', red, extras, FlagGrapheme, WideNarrow))
 	row.Put(1, MakeCell('b', 0, 0, 0, WideNarrow))
 	row.Put(2, MakeCell('中', 0, 0, 0, WideWide))
@@ -132,8 +132,8 @@ func TestWriteCharsKeepsStylesAndPairs(t *testing.T) {
 func TestFillCharsPreservesStyles(t *testing.T) {
 	g := New(2, 5, 0)
 	row := g.Row(0)
-	red := g.StyleAlloc(Style{FG: Color{Kind: ColorIndexed, Index: 1}})
-	extras := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0301}})
+	red := g.StyleAlloc(Style{FG: IndexedColor(1)})
+	extras := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	row.Put(0, MakeCell('e', red, extras, FlagGrapheme, WideNarrow))
 	row.Put(1, MakeCell('b', 0, 0, 0, WideNarrow))
 	row.Put(2, MakeCell('c', red, 0, 0, WideNarrow))

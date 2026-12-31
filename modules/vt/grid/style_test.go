@@ -8,7 +8,7 @@ import (
 )
 
 func uniqueStyle(i int) Style {
-	return Style{FG: Color{Kind: ColorSpec, R: byte(i), G: byte(i >> 8), B: byte(i >> 16)}}
+	return Style{FG: RGBColor(byte(i), byte(i>>8), byte(i>>16))}
 }
 
 // TestStyleKeyRoundTrip pins the packed-key bijection: for each ColorKind only its own payload rides the key (stray fields are kind-foreign, render-invisible, folded), and packing is injective over the folded space.
@@ -16,24 +16,24 @@ func TestStyleKeyRoundTrip(t *testing.T) {
 	randColor := func(rng *rand.Rand) Color {
 		switch ColorKind(rng.Intn(4)) {
 		case ColorDefault:
-			return Color{}
+			return Color(0)
 		case ColorNamed:
-			return Color{Kind: ColorNamed, Named: NamedColor(rng.Intn(65536))}
+			return NamedColorOf(NamedColor(rng.Intn(65536)))
 		case ColorIndexed:
-			return Color{Kind: ColorIndexed, Index: byte(rng.Intn(256))}
+			return IndexedColor(byte(rng.Intn(256)))
 		default:
-			return Color{Kind: ColorSpec, R: byte(rng.Intn(256)), G: byte(rng.Intn(256)), B: byte(rng.Intn(256))}
+			return RGBColor(byte(rng.Intn(256)), byte(rng.Intn(256)), byte(rng.Intn(256)))
 		}
 	}
 	colors := []Color{
-		{}, // default
-		{Kind: ColorNamed, Named: 0},
-		{Kind: ColorNamed, Named: 268},
-		{Kind: ColorNamed, Named: 0xFFFF}, // full uint16 range must survive
-		{Kind: ColorIndexed, Index: 0},
-		{Kind: ColorIndexed, Index: 255},
-		{Kind: ColorSpec, R: 1, G: 2, B: 3},
-		{Kind: ColorSpec, R: 255, G: 255, B: 255},
+		Color(0), // default
+		NamedColorOf(0),
+		NamedColorOf(268),
+		NamedColorOf(0xFFFF), // full uint16 range must survive
+		IndexedColor(0),
+		IndexedColor(255),
+		RGBColor(1, 2, 3),
+		RGBColor(255, 255, 255),
 	}
 	rng := rand.New(rand.NewSource(1))
 	for range 256 {
@@ -67,13 +67,38 @@ func TestStyleKeyRoundTrip(t *testing.T) {
 	}
 }
 
-// TestStyleKeyFoldsForeignFields pins the fold: a Spec color carrying stray bytes in kind-foreign fields interns to the same id as the clean value (render-identical — every consumer gates on Kind).
-func TestStyleKeyFoldsForeignFields(t *testing.T) {
+// TestColorPackedEncoding pins the 4-byte Color layout and its kind-gated accessors.
+func TestColorPackedEncoding(t *testing.T) {
+	if got := RGBColor(1, 2, 3); got.Kind() != ColorSpec || got.R() != 1 || got.G() != 2 || got.B() != 3 {
+		t.Fatalf("RGB round trip = kind %d rgb %d/%d/%d", got.Kind(), got.R(), got.G(), got.B())
+	}
+	if got := IndexedColor(200); got.Kind() != ColorIndexed || got.Index() != 200 {
+		t.Fatalf("indexed round trip = kind %d index %d", got.Kind(), got.Index())
+	}
+	if got := NamedColorOf(NamedRed); got.Kind() != ColorNamed || got.Named() != NamedRed {
+		t.Fatalf("named round trip = kind %d named %d", got.Kind(), got.Named())
+	}
+	if !Color(0).IsDefault() || RGBColor(0, 0, 0).IsDefault() {
+		t.Fatal("default is zero only; RGB black is an explicit spec color")
+	}
+	if RGBColor(9, 8, 7) == IndexedColor(9) || NamedColorOf(1) == IndexedColor(1) {
+		t.Fatal("kind bits must distinguish equal payloads")
+	}
+}
+
+// TestStyleLoadInvalidatesCache pins that Load drops the direct-mapped cache: an id cached before Load must not alias the loaded table.
+func TestStyleLoadInvalidatesCache(t *testing.T) {
 	var ts StyleTable
-	clean := Style{FG: Color{Kind: ColorSpec, R: 9, G: 8, B: 7}}
-	dirty := Style{FG: Color{Kind: ColorSpec, R: 9, G: 8, B: 7, Named: 0xBEEF}}
-	if ts.Alloc(clean) != ts.Alloc(dirty) {
-		t.Fatal("kind-foreign field bytes must fold into the same intern id")
+	a, b := uniqueStyle(1), uniqueStyle(2)
+	if id := ts.Alloc(a); id != 1 {
+		t.Fatalf("setup alloc id=%d want 1", id)
+	}
+	ts.Load([]Style{{}, b, a})
+	if got := ts.Alloc(a); got != 2 {
+		t.Fatalf("post-Load Alloc(a)=%d want 2 (stale cache hit?)", got)
+	}
+	if got := ts.Alloc(b); got != 1 {
+		t.Fatalf("post-Load Alloc(b)=%d want 1", got)
 	}
 }
 
@@ -144,13 +169,19 @@ func TestStyleFreeReuseVerify(t *testing.T) {
 // TestStyleCapDropNoPoison pins: interns dropped at the id cap must not leave a memo entry that later satisfies a lookup for a DIFFERENT style.
 func TestStyleCapDropNoPoison(t *testing.T) {
 	var ts StyleTable
-	for i := range maxTableIDs + 4 {
-		ts.Alloc(uniqueStyle(i))
+	ids := make([]uint32, maxTableIDs)
+	for i := range maxTableIDs {
+		ids[i] = ts.Alloc(uniqueStyle(i))
 	}
 	// All dropped interns share already-resolved ids; a fresh high key must keep resolving to 0 (drop) consistently.
 	for i := range 64 {
 		if id := ts.Alloc(uniqueStyle(maxTableIDs + 100 + i)); id != 0 {
 			t.Fatalf("past the cap alloc must drop to 0, got %d", id)
+		}
+	}
+	for i, want := range ids {
+		if got := ts.Alloc(uniqueStyle(i)); got != want {
+			t.Fatalf("existing style %d resolved to %d after cap drop, want %d", i, got, want)
 		}
 	}
 }
@@ -252,16 +283,16 @@ func TestStyleInterning(t *testing.T) {
 	if zero := ts.Alloc(Style{}); zero != 0 {
 		t.Fatalf("default style must intern to the 0 sentinel, got %d", zero)
 	}
-	a := ts.Alloc(Style{FG: Color{Kind: ColorNamed, Named: NamedRed}, Flags: FlagBold})
-	b := ts.Alloc(Style{FG: Color{Kind: ColorNamed, Named: NamedRed}, Flags: FlagBold})
+	a := ts.Alloc(Style{FG: NamedColorOf(NamedRed), Flags: FlagBold})
+	b := ts.Alloc(Style{FG: NamedColorOf(NamedRed), Flags: FlagBold})
 	if a != b {
 		t.Fatalf("equal styles interned to distinct ids: %d vs %d", a, b)
 	}
-	c := ts.Alloc(Style{BG: Color{Kind: ColorNamed, Named: NamedRed}})
+	c := ts.Alloc(Style{BG: NamedColorOf(NamedRed)})
 	if c == a {
 		t.Fatal("distinct styles interned to one slot")
 	}
-	if got := ts.get(a); !got.FG.IsDefault() && got.FG.Kind != ColorNamed {
+	if got := ts.get(a); !got.FG.IsDefault() && got.FG.Kind() != ColorNamed {
 		t.Fatalf("resolved style mismatch: %+v", got)
 	}
 	if def := ts.get(0); def != (Style{}) {
@@ -272,18 +303,18 @@ func TestStyleInterning(t *testing.T) {
 // TestStyleSweepMarksLiveAndFreesDead pins the mark-and-sweep core: styles a row references survive reclaimStyles and dead slots recycle (the caller-side trigger is driven directly — the high-water/re-arm policy owns WHEN, this owns correctness).
 func TestStyleSweepMarksLiveAndFreesDead(t *testing.T) {
 	g := New(4, 8, 10)
-	live := g.StyleAlloc(Style{FG: Color{Kind: ColorSpec, R: 1, G: 2, B: 3}})
+	live := g.StyleAlloc(Style{FG: RGBColor(1, 2, 3)})
 	row := g.Raw().Row(0)
 	row.Put(0, MakeCell('a', live, 0, 0, WideNarrow))
-	if !row.Styled {
+	if !row.Styled() {
 		t.Fatal("Put with a styled cell must mark the row Styled")
 	}
-	dead := g.StyleAlloc(Style{FG: Color{Kind: ColorSpec, R: 9, G: 9, B: 9}})
+	dead := g.StyleAlloc(Style{FG: RGBColor(9, 9, 9)})
 	g.reclaimStyles()
-	if got := g.StyleContent(live); got.FG != (Color{Kind: ColorSpec, R: 1, G: 2, B: 3}) {
+	if got := g.StyleContent(live); got.FG != (RGBColor(1, 2, 3)) {
 		t.Fatalf("live style swept (corruption): %+v", got)
 	}
-	if got := g.StyleContent(dead); got.FG == (Color{Kind: ColorSpec, R: 9, G: 9, B: 9}) {
+	if got := g.StyleContent(dead); got.FG == (RGBColor(9, 9, 9)) {
 		t.Fatal("dead style never reclaimed")
 	}
 }
@@ -386,29 +417,24 @@ func TestStyleSweepReArmFloor(t *testing.T) {
 	}
 }
 
-// checkStyleKeys pins the packed-key mirror to the live slots.
+// checkStyleKeys pins lookupKey over every live slot.
 func checkStyleKeys(t *testing.T, st *StyleTable) {
 	t.Helper()
-	if st.keys == nil {
-		return
-	}
-	if len(st.keys) != len(st.slots) {
-		t.Fatalf("key mirror len %d != slots %d", len(st.keys), len(st.slots))
-	}
 	var zero Style
 	for id := 1; id < len(st.slots); id++ {
 		if st.slots[id] == zero {
 			continue
 		}
-		if st.keys[id] != packStyle(st.slots[id]) {
-			t.Fatalf("key mirror stale at %d", id)
+		k := packStyle(st.slots[id])
+		if got, ok := st.lookupKey(k); !ok || got != uint32(id) {
+			t.Fatalf("lookup key for slot %d: id %d,%v", id, got, ok)
 		}
 	}
 }
 
-// TestStyleKeyMirrorBoundary pins interning across the key-mirror cap.
-func TestStyleKeyMirrorBoundary(t *testing.T) {
-	n := styleKeyMirrorMax + 64
+// TestStyleKeyLargeTable pins interning/re-intern across large tables and linear-probe growth.
+func TestStyleKeyLargeTable(t *testing.T) {
+	n := 2048
 	var st StyleTable
 	ids := make([]uint32, n)
 	for i := range n {
@@ -418,36 +444,25 @@ func TestStyleKeyMirrorBoundary(t *testing.T) {
 		}
 		checkStyleKeys(t, &st)
 	}
-	if st.keys != nil {
-		t.Fatal("key mirror must drop past the cap")
-	}
 	for i := range n {
 		if got := st.Alloc(uniqueStyle(i)); got != ids[i] {
 			t.Fatalf("reintern %d: id %d != %d", i, got, ids[i])
 		}
 	}
+	checkStyleKeys(t, &st)
 }
 
-// TestStyleKeyMirrorReconstruct pins ensureKeys rebuilding a dropped mirror.
-func TestStyleKeyMirrorReconstruct(t *testing.T) {
+// TestStyleKeyLookupAfterGrow pins lookup after a table growth rehash.
+func TestStyleKeyLookupAfterGrow(t *testing.T) {
 	const n = 300
 	var st StyleTable
 	ids := make([]uint32, n)
 	for i := range n {
 		ids[i] = st.Alloc(uniqueStyle(i))
 	}
-	// A probe (not a cache hit) materializes the mirror; drop it like the cap path does.
-	if _, ok := st.lookupKey(packStyle(uniqueStyle(0))); !ok {
-		t.Fatal("lookup lost a live style")
-	}
-	if st.keys == nil {
-		t.Fatal("probe must materialize the mirror")
-	}
-	checkStyleKeys(t, &st)
-	st.keys = nil
 	for i := range n {
 		if id, ok := st.lookupKey(packStyle(uniqueStyle(i))); !ok || id != ids[i] {
-			t.Fatalf("reconstructed lookup %d: id %d,%v want %d", i, id, ok, ids[i])
+			t.Fatalf("lookup %d: id %d,%v want %d", i, id, ok, ids[i])
 		}
 	}
 	checkStyleKeys(t, &st)

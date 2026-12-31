@@ -58,11 +58,11 @@ var kittyDiacriticIndex = func() map[rune]uint32 {
 }()
 
 func kittyColorID(c grid.Color) uint32 {
-	switch c.Kind {
+	switch c.Kind() {
 	case grid.ColorSpec:
-		return uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B)
+		return uint32(c.R())<<16 | uint32(c.G())<<8 | uint32(c.B())
 	case grid.ColorIndexed:
-		return uint32(c.Index)
+		return uint32(c.Index())
 	default:
 		return 0
 	}
@@ -87,7 +87,7 @@ func kittyRunCellFrom(c grid.RenderCell) kittyRunCell {
 	if c.Extra == nil {
 		return rc
 	}
-	zw := c.Extra.Zerowidth
+	zw := c.Extra.ZeroWidth
 	d := 0
 	visit := func(r rune) bool {
 		idx, ok := kittyDiacriticIndex[r]
@@ -107,9 +107,10 @@ func kittyRunCellFrom(c grid.RenderCell) kittyRunCell {
 		d++
 		return d < 3
 	}
-	i := 0
-	for i < len(zw) && visit(zw[i]) {
-		i++
+	for _, r := range zw {
+		if !visit(r) {
+			break
+		}
 	}
 	return rc
 }

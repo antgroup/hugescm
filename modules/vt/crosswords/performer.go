@@ -17,8 +17,14 @@ var _ parser.Perform = (*Crosswords)(nil)
 
 // Print handles one codepoint width-aware: 1 narrow, 2 pair, 0 zero-width.
 func (t *Crosswords) Print(c rune) {
+	if len(t.pendingPrepend) != 0 && t.flushPrependRune(c) {
+		return
+	}
 	// Consume charset before shape branch; shift burns per codepoint.
 	cs := t.printCharset()
+	if t.continueCluster(c) {
+		return
+	}
 	width := t.cpWidth(c)
 	if width == 0 {
 		// DECSET 2027: zero-width arrival has no base yet and still attaches.
@@ -107,6 +113,15 @@ func (t *Crosswords) Print(c rune) {
 
 // PrintStr: defensive bulk entry; validates the run, bulks the prefix.
 func (t *Crosswords) PrintStr(s string) {
+	if len(t.pendingPrepend) != 0 && len(s) > 0 {
+		c, size := utf8.DecodeRuneInString(s)
+		if t.flushPrependRune(c) {
+			s = s[size:]
+			if len(s) == 0 {
+				return
+			}
+		}
+	}
 	// Single shift / G1 mapping / insert mode ride the per-rune path.
 	if t.singleShift != ssNone ||
 		t.charsets[t.activeCharset] != StdAscii ||
@@ -128,6 +143,14 @@ func (t *Crosswords) PrintStr(s string) {
 
 // PrintSliceASCII is the parser-only bulk seam; bytes pre-verified ASCII.
 func (t *Crosswords) PrintSliceASCII(s string) {
+	if len(t.pendingPrepend) != 0 && len(s) > 0 {
+		if t.flushPrependRune(rune(s[0])) {
+			s = s[1:]
+			if len(s) == 0 {
+				return
+			}
+		}
+	}
 	if t.singleShift != ssNone ||
 		t.charsets[t.activeCharset] != StdAscii ||
 		t.mode.Has(ModeInsert) {
@@ -165,7 +188,6 @@ func (t *Crosswords) printSliceASCIIFill(s string) {
 			break
 		}
 		m := min(n-i, avail)
-		row := t.grid.Row(pos.Row)
 		// Overwrite rules ②③④ gate the run: bulk only the cells before the first block cell; the block cell itself rides the per-rune gate in writeCursorCharWith.
 		if t.anyTextBlocks {
 			if off := t.blockCellOffset(pos.Row, col, m); off >= 0 {
@@ -175,31 +197,29 @@ func (t *Crosswords) printSliceASCIIFill(s string) {
 				m = off
 			}
 		}
-		// A blank row holds only zero cells; the seam scan is provably empty.
-		scanSeam := !row.Blank()
-		// Re-pin len to static m so seg[j] bounds check folds against src.
-		seg := row.MutRange(grid.Column(col), grid.Column(col+m))[:m:m]
-		// Any wide half routes the whole run to cleanWideSeam's per-cell repair.
-		if scanSeam {
-			seam := false
-			for j := range seg {
-				if seg[j].Wide() != grid.WideNarrow {
-					seam = true
+		src := s[i : i+m]
+		if m >= asciiStoreMin && asciiStoreEnabled {
+			row := t.grid.Row(pos.Row)
+			// A blank row holds only zero cells; the seam scan is provably empty.
+			scanSeam := !row.Blank()
+			// Re-pin len to static m so seg[j] bounds check folds against src.
+			seg := row.MutRange(grid.Column(col), grid.Column(col+m))[:m:m]
+			// Any wide half routes the whole run to cleanWideSeam's per-cell repair.
+			if scanSeam {
+				seam := false
+				for j := range seg {
+					if seg[j].Wide() != grid.WideNarrow {
+						seam = true
+						break
+					}
+				}
+				if seam {
 					break
 				}
 			}
-			if seam {
-				break // cleanWideSeam's per-cell repair must own this run
-			}
-		}
-		// Cross-row LeadingSpacer clear not here; wide-half gate owns it.
-		src := s[i : i+m]
-		if m >= asciiStoreMin && asciiStoreEnabled {
 			storeASCII(&seg[0], src, base)
-		} else {
-			for j := range m {
-				seg[j] = base | grid.Cell(src[j])
-			}
+		} else if !t.grid.WriteASCIICells(pos.Row, col, base, src) {
+			break // cleanWideSeam's per-cell repair must own this run
 		}
 		// Extras id interned/shareable; bypasses Put's auto-mark, so note.
 		if tmpl.ExtrasID() != 0 {
@@ -236,7 +256,7 @@ func (t *Crosswords) printClusteredTail(cps []rune, i int) int {
 	for g.Next() {
 		v := g.Value()
 		rl := utf8.RuneCount(v)
-		t.printClusterUnits(cps[i], cps[i+1:i+rl], g.Width())
+		t.printClusterRun(cps[i : i+rl])
 		i += rl
 	}
 	return i
@@ -244,6 +264,7 @@ func (t *Crosswords) printClusteredTail(cps []rune, i int) int {
 
 // Execute runs a C0 or C1 control byte; the C1 one-shot forms live below.
 func (t *Crosswords) Execute(b byte) {
+	t.clearPendingPrepend()
 	switch b {
 	case 0x09: // HT
 		t.putTab(1)
@@ -266,9 +287,9 @@ func (t *Crosswords) Execute(b byte) {
 	case 0x8F: // C1 SS3 — same one-shot as ESC O
 		t.singleShift = int8(CharsetG3)
 	case 0x84: // C1 IND — the ESC D form real emitters C1-execute.
-		t.linefeed()
+		t.index()
 	case 0x85: // C1 NEL — the ESC E form.
-		t.linefeed()
+		t.index()
 		t.carriageReturn()
 	case 0x88: // C1 HTS — the ESC H form.
 		t.setHorizontalTabstop()
@@ -279,6 +300,7 @@ func (t *Crosswords) Execute(b byte) {
 
 // CsiDispatch handles a CSI final; params via take/nextParamOr/drain.
 func (t *Crosswords) CsiDispatch(params *parser.Params, intermediates []byte, shouldIgnore bool, action rune) {
+	t.clearPendingPrepend()
 	if shouldIgnore || len(intermediates) > 2 {
 		// Parser saturated or invalid: dropped, observed not silent.
 		t.unknownSeq(KindCsi, csiName(intermediates, action)+" (dropped)")
@@ -801,17 +823,13 @@ func (w *csiCursor) csiIntermediateFinal(intermediates []byte, inter0 byte, acti
 			// DECSCUSR: 0 default, odd blink, even steady; invalid id = no-op.
 			switch id := w.nextParamOr(0); id {
 			case 0:
-				w.t.cursorShape = w.t.defaultCursorShape
-				w.t.blinkingCursor = false
+				w.t.showCursorStyle(w.t.defaultCursorShape, false)
 			case 1, 2:
-				w.t.cursorShape = CursorShapeBlock
-				w.t.blinkingCursor = id == 1
+				w.t.showCursorStyle(CursorShapeBlock, id == 1)
 			case 3, 4:
-				w.t.cursorShape = CursorShapeUnderline
-				w.t.blinkingCursor = id == 3
+				w.t.showCursorStyle(CursorShapeUnderline, id == 3)
 			case 5, 6:
-				w.t.cursorShape = CursorShapeBeam
-				w.t.blinkingCursor = id == 5
+				w.t.showCursorStyle(CursorShapeBeam, id == 5)
 			}
 			w.drain()
 		case 'k':
@@ -832,6 +850,7 @@ func (w *csiCursor) csiIntermediateFinal(intermediates []byte, inter0 byte, acti
 
 // EscDispatch: IND/NEL/RI/HTS/RIS/DECSC/DECRC/DECALN/KPAM/KPNM + charsets.
 func (t *Crosswords) EscDispatch(intermediates []byte, ignore bool, b byte) {
+	t.clearPendingPrepend()
 	if len(intermediates) == 1 {
 		idx := CharsetIndex(255)
 		switch intermediates[0] {
@@ -864,9 +883,9 @@ func (t *Crosswords) EscDispatch(intermediates []byte, ignore bool, b byte) {
 	case len(intermediates) == 0:
 		switch b {
 		case 'D':
-			t.linefeed()
+			t.index()
 		case 'E':
-			t.linefeed()
+			t.index()
 			t.carriageReturn()
 		case 'H':
 			t.setHorizontalTabstop()

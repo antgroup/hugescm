@@ -16,7 +16,8 @@ Byte-level VT corpus committed as the corpus-e2e regression set.
 
   SEROW_CORPUS_WRITE_GOLDEN=1 go test ./modules/vt/ -run 'TestCorpusE2EFingerprints' -v
 
-Any code change that rewrites the ledger must say why in the commit message.
+Any code change that rewrites the ledger must say why in the commit message
+and the bench-ledger doc (docs/serow-vt-roadmap.md).
 
 ## capture-initial/ — real-session captures (2026-11-23)
 
@@ -52,5 +53,6 @@ review ticket):
   ledger regeneration only ADDED this line — the five earlier fingerprints
   are unchanged.
 
-Recapturing is manual: neither the fixture bytes nor their provenance is
-regenerated automatically — a recapture is a deliberate ledger rewrite.
+Capture scripts live in `tools/vtcap/main.go` (`scripts` map); neither the
+tool nor the fixture-byte provenance is regenerated automatically — recapture
+is a deliberate ledger rewrite.

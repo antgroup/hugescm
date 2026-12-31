@@ -2,6 +2,7 @@ package crosswords
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -85,6 +86,9 @@ const (
 	maxProgramStatusIDSegment = 32
 	maxProgramStatusIDDepth   = 8
 
+	maxProgramStatusModel  = 96
+	maxProgramStatusTokens = 20
+
 	// Records per terminal (spec floor 64); overflow evicts oldest-UPDATED.
 	maxProgramStatusRecords = 256
 )
@@ -109,6 +113,12 @@ type ProgramStatusRecord struct {
 
 	// Title/Msg are the decoded, already-validated UTF-8 texts.
 	Title, Msg string
+
+	// Model is the active model id or name when reported.
+	Model string
+	// Tokens is the active turn token count when reported.
+	Tokens    uint64
+	HasTokens bool
 }
 
 // programStatusReport is one parsed, fully-validated report, pre-store.
@@ -122,6 +132,9 @@ type programStatusReport struct {
 	hasProgress bool
 
 	app, title, msg string
+	model           string
+	tokens          uint64
+	hasTokens       bool
 }
 
 // programStatusTrim: names [A-Za-z0-9_.+-], values add ',', '/', '='.
@@ -136,18 +149,22 @@ func parseProgramStatus(body []byte, termLen int) (programStatusReport, bool) {
 	var (
 		r programStatusReport
 		// Last value per known key; progress uses -1 as absent (0 meaningful).
-		state     []byte
-		id        []byte
-		kind      []byte
-		app       []byte
-		title     []byte
-		msg       []byte
-		progress  = -1
-		haveID    bool
-		haveApp   bool
-		haveTitle bool
-		haveMsg   bool
-		hasState  bool
+		state      []byte
+		id         []byte
+		kind       []byte
+		app        []byte
+		title      []byte
+		msg        []byte
+		model      []byte
+		tokens     []byte
+		progress   = -1
+		haveID     bool
+		haveApp    bool
+		haveTitle  bool
+		haveMsg    bool
+		haveModel  bool
+		haveTokens bool
+		hasState   bool
 	)
 
 	for pair := range bytes.SplitSeq(body, []byte(":")) {
@@ -172,6 +189,14 @@ func parseProgramStatus(body []byte, termLen int) (programStatusReport, bool) {
 			}
 		case "msg":
 			if len(value) > maxProgramStatusMsgEncoded {
+				return programStatusReport{}, false
+			}
+		case "model":
+			if len(value) > maxProgramStatusModel {
+				return programStatusReport{}, false
+			}
+		case "tokens":
+			if len(value) > maxProgramStatusTokens {
 				return programStatusReport{}, false
 			}
 		}
@@ -202,6 +227,10 @@ func parseProgramStatus(body []byte, termLen int) (programStatusReport, bool) {
 			title, haveTitle = value, true
 		case "msg":
 			msg, haveMsg = value, true
+		case "model":
+			model, haveModel = value, true
+		case "tokens":
+			tokens, haveTokens = value, true
 		}
 	}
 
@@ -236,6 +265,14 @@ func parseProgramStatus(body []byte, termLen int) (programStatusReport, bool) {
 	}
 	if haveApp && isProgramStatusName(app) {
 		r.app = string(app)
+	}
+	if haveModel && isProgramStatusModel(model) {
+		r.model = string(model)
+	}
+	if haveTokens && programStatusTokensReadable(st) {
+		if n, err := strconv.ParseUint(string(tokens), 10, 64); err == nil {
+			r.tokens, r.hasTokens = n, true
+		}
 	}
 	if st == ProgramStatusBlocked {
 		if k, ok := programStatusKindOf(kind); ok {
@@ -286,6 +323,26 @@ func isProgramStatusNameByte(b byte) bool {
 		b == '_' || b == '.' || b == '+' || b == '-'
 }
 
+func isProgramStatusModel(model []byte) bool {
+	if len(model) == 0 {
+		return false
+	}
+	for _, b := range model {
+		if !isProgramStatusNameByte(b) && b != '/' {
+			return false
+		}
+	}
+	return true
+}
+
+func programStatusTokensReadable(st ProgramStatusState) bool {
+	switch st {
+	case ProgramStatusWorking, ProgramStatusBlocked, ProgramStatusDone, ProgramStatusError:
+		return true
+	}
+	return false
+}
+
 // programStatusValidValue: every byte sits in the value alphabet.
 func programStatusValidValue(s []byte) bool {
 	for _, b := range s {
@@ -332,7 +389,22 @@ func decodeProgramStatusText(encoded []byte, maxDecoded int) (string, bool) {
 		}
 		i += size
 	}
-	return string(decoded), true
+	var b strings.Builder
+	b.Grow(len(decoded))
+	for _, r := range string(decoded) {
+		if !programStatusInvisible(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String(), true
+}
+
+func programStatusInvisible(r rune) bool {
+	switch r {
+	case 0x061c, 0x200b, 0x200e, 0x200f, 0xfeff:
+		return true
+	}
+	return (r >= 0x202a && r <= 0x202e) || (r >= 0x2060 && r <= 0x2064) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // applyProgramStatus stores the report, then fans the snapshot.
@@ -370,6 +442,9 @@ func (t *Crosswords) programStatusUpsert(r programStatusReport) {
 		App:         r.app,
 		Title:       r.title,
 		Msg:         r.msg,
+		Model:       r.model,
+		Tokens:      r.tokens,
+		HasTokens:   r.hasTokens,
 	}
 }
 
@@ -441,7 +516,7 @@ func (t *Crosswords) programStatusInheritedApp(id string) string {
 func (t *Crosswords) programStatusPromptTick() {
 	dropped := false
 	for _, id := range t.programStatusOrder {
-		if rec := t.programStatus[id]; rec.State == ProgramStatusWorking || rec.State == ProgramStatusBlocked {
+		if rec := t.programStatus[id]; rec.State != ProgramStatusDone && rec.State != ProgramStatusError {
 			delete(t.programStatus, id)
 			dropped = true
 		}
@@ -461,6 +536,69 @@ func (t *Crosswords) programStatusPromptTick() {
 		t.programStatusOrder = kept
 	}
 	t.delegate.OnProgramStatus(t.programStatusSnapshot())
+}
+
+// ProgramExited drops every record but done and error when the program exits.
+func (t *Crosswords) ProgramExited() {
+	t.programStatusRetainTerminal()
+}
+
+func (t *Crosswords) programStatusRetainTerminal() {
+	changed := false
+	for _, id := range t.programStatusOrder {
+		if rec := t.programStatus[id]; rec.State != ProgramStatusDone && rec.State != ProgramStatusError {
+			delete(t.programStatus, id)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	kept := t.programStatusOrder[:0]
+	for _, id := range t.programStatusOrder {
+		if _, ok := t.programStatus[id]; ok {
+			kept = append(kept, id)
+		}
+	}
+	if len(kept) == 0 {
+		t.programStatusOrder = nil
+	} else {
+		t.programStatusOrder = kept
+	}
+	t.delegate.OnProgramStatus(t.programStatusSnapshot())
+}
+
+// ProgramStatusCurrent returns the root record when present, else the most urgent child.
+func ProgramStatusCurrent(records []ProgramStatusRecord) (ProgramStatusRecord, bool) {
+	for _, rec := range records {
+		if rec.ID == "" {
+			return rec, true
+		}
+	}
+	var best ProgramStatusRecord
+	found := false
+	bestRank := -1
+	for _, rec := range records {
+		rank := programStatusUrgency(rec.State)
+		if rank >= bestRank {
+			best, bestRank, found = rec, rank, true
+		}
+	}
+	return best, found
+}
+
+func programStatusUrgency(st ProgramStatusState) int {
+	switch st {
+	case ProgramStatusBlocked:
+		return 4
+	case ProgramStatusError:
+		return 3
+	case ProgramStatusWorking:
+		return 2
+	case ProgramStatusDone:
+		return 1
+	}
+	return 0
 }
 
 // resetProgramStatus is RIS's arm: full reset removes every record.

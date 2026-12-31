@@ -41,9 +41,9 @@ func (g *Grid) WriteChars(x, y int, chars []rune, widths []uint8) int {
 	}
 	written := 0
 	for i, ch := range chars {
-		w := int(widths[i])
-		if w != 2 {
-			w = 1
+		w := 1
+		if i < len(widths) && widths[i] == 2 {
+			w = 2
 		}
 		if x >= cols {
 			x, y = 0, y+1
@@ -117,7 +117,7 @@ func (g *Grid) FillChars(x, y int, ch rune, width, n int) int {
 }
 
 // detachAt clears orphaned halves of a wide pair around column x, preserving each cell's style.
-func (g *Grid) detachAt(row *Row, x, cols int) {
+func (g *Grid) detachAt(row RowRef, x, cols int) {
 	if row.At(Column(x)).Wide() == WideSpacer && x > 0 {
 		row.Put(Column(x-1), g.styledCell(row.At(Column(x-1)), 0, WideNarrow))
 	}
@@ -128,7 +128,7 @@ func (g *Grid) detachAt(row *Row, x, cols int) {
 
 // styledCell replaces one cell's glyph and width, keeping its style and wrap marker.
 func (g *Grid) styledCell(old Cell, ch rune, wide Wide) Cell {
-	return MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, wide)
+	return MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), wide)
 }
 
 // MoveRect copies src's cells to dst (top-left aligned) and fills fill with fillCell.

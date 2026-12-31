@@ -39,6 +39,32 @@ func completeSized(msg *ioMsg, sz uintptr) {
 	msg.complete.Write.Size = uint32(sz)
 }
 
+// completeFillOutput returns the fixed FillConsoleOutput descriptor with the filled count as Information.
+func completeFillOutput(msg *ioMsg, filled int) {
+	sz := uintptr(unsafe.Sizeof(consoleFillOutputMsg{}))
+	prepareCompletion(msg, statusSuccess, uintptr(filled))
+	msg.complete.Write.Data = uintptr(unsafe.Pointer(&msg.body[headerSize]))
+	msg.complete.Write.Size = uint32(sz)
+}
+
+// requireInputHandle validates a nonzero input object against the open handle registry.
+func (d *pipelessDriver) requireInputHandle(msg *ioMsg) bool {
+	if msg.descriptor.Object != 0 && !d.state.isInputHandle(msg.descriptor.Object) {
+		prepareCompletion(msg, statusInvalidHandle, 0)
+		return false
+	}
+	return true
+}
+
+// requireOutputHandle validates a nonzero output object against the open handle registry.
+func (d *pipelessDriver) requireOutputHandle(msg *ioMsg) bool {
+	if msg.descriptor.Object != 0 && !d.state.isOutputHandle(msg.descriptor.Object) {
+		prepareCompletion(msg, statusInvalidHandle, 0)
+		return false
+	}
+	return true
+}
+
 // pageForHandle maps a console handle to its model page; zero and unknown handles address main.
 func (d *pipelessDriver) pageForHandle(handle uintptr) console.Page {
 	if d.state == nil {
@@ -159,25 +185,39 @@ func (d *pipelessDriver) handleUserDefined(pending *parkedRead, msg *ioMsg) erro
 }
 
 func (d *pipelessDriver) dispatchL1(pending *parkedRead, msg *ioMsg, api uint32) error {
-	k := d.state.kindFromObject(msg.descriptor.Object)
-	inputHandle := k != kindOutput && k != kindAlternateOutput
 	switch api {
 	case consoleL1GetCP:
 		d.apiGetCP(msg)
-	case consoleL1GetMode:
-		d.apiGetMode(msg, inputHandle)
-	case consoleL1SetMode:
-		d.apiSetMode(msg, inputHandle)
+	case consoleL1GetMode, consoleL1SetMode:
+		if msg.descriptor.Object != 0 && !d.state.isInputHandle(msg.descriptor.Object) &&
+			!d.state.isOutputHandle(msg.descriptor.Object) {
+			prepareCompletion(msg, statusInvalidHandle, 0)
+			return nil
+		}
+		inputHandle := !d.state.isOutputHandle(msg.descriptor.Object)
+		if api == consoleL1GetMode {
+			d.apiGetMode(msg, inputHandle)
+		} else {
+			d.apiSetMode(msg, inputHandle)
+		}
 	case consoleL1GetNumInputEvents:
-		d.apiGetNumInputEvents(msg)
+		if d.requireInputHandle(msg) {
+			d.apiGetNumInputEvents(msg)
+		}
 	case consoleL1WriteConsole:
-		return d.apiWriteConsole(msg)
+		if d.requireOutputHandle(msg) {
+			return d.apiWriteConsole(msg)
+		}
 	case consoleL1GetConsoleInput:
-		// ReadConsoleInput/Peek: service immediately if ready or NOWAIT, else park for the idle path.
-		d.parkGetConsoleInput(pending, msg)
+		if d.requireInputHandle(msg) {
+			// ReadConsoleInput/Peek: service immediately if ready or NOWAIT, else park for the idle path.
+			d.parkGetConsoleInput(pending, msg)
+		}
 	case consoleL1ReadConsole:
-		// Cooked/raw line read: park in pending; a too-small body completes BufferTooSmall and stays unparked.
-		d.parkReadConsole(pending, msg)
+		if d.requireInputHandle(msg) {
+			// Cooked/raw line read: park in pending; a too-small body completes BufferTooSmall and stays unparked.
+			d.parkReadConsole(pending, msg)
+		}
 	case consoleL1GetLangID:
 		d.apiGetLangID(msg)
 	case consoleL1NotifyLastClose, consoleL1MapBitmap:
@@ -211,7 +251,7 @@ func (d *pipelessDriver) apiGetMode(msg *ioMsg, inputHandle bool) {
 		return
 	}
 	if inputHandle {
-		r.Mode = d.state.inputMode
+		r.Mode = d.state.inputMode | enableExtendedFlags | d.state.inputPrivateMode
 	} else {
 		r.Mode = d.state.outputModeFor(msg.descriptor.Object)
 	}
@@ -227,23 +267,29 @@ func (d *pipelessDriver) apiSetMode(msg *ioMsg, inputHandle bool) {
 	}
 	if inputHandle {
 		requested := r.Mode
-		before := d.state.inputMode & enableVirtualTerminalInput
-		beforeWindow := d.state.inputMode & enableWindowInput
-		d.state.inputMode = requested &^ privateInputModes
-		after := d.state.inputMode & enableVirtualTerminalInput
-		afterWindow := d.state.inputMode & enableWindowInput
-		if before != after {
-			d.out.emitVT(console.Win32Input(after == 0))
-			d.input.parser.SetVTInput(after != 0)
-		}
-		if beforeWindow != afterWindow {
-			d.out.emitVT(console.FocusTracking(afterWindow != 0))
-		}
-		// Reserved bits set, or ECHO without LINE → invalid combination.
+		// Validate before mutating; reserved bits and ECHO without LINE are rejected.
 		if requested&^(validInputModes|privateInputModes) != 0 ||
 			(requested&enableEchoInput != 0 && requested&enableLineInput == 0) {
 			prepareCompletion(msg, statusInvalidParameter, 0)
 			return
+		}
+		oldInput := d.state.inputMode
+		oldPrivate := d.state.inputPrivateMode
+		before := oldInput & enableVirtualTerminalInput
+		d.state.inputMode = requested &^ privateInputModes
+		if requested&enableExtendedFlags != 0 {
+			d.state.inputPrivateMode = requested & privateInputModes
+		} else {
+			d.state.inputPrivateMode |= requested & privateInputModes
+		}
+		after := d.state.inputMode & enableVirtualTerminalInput
+		if before != after {
+			d.input.parser.SetVTInput(after != 0)
+		}
+		oldMouse := oldInput&enableMouseInput != 0 && oldPrivate&enableQuickEditMode == 0
+		newMouse := d.state.mouseInputActive()
+		if oldMouse != newMouse {
+			d.out.emitVT(console.MouseInputMode(newMouse))
 		}
 	} else {
 		if r.Mode&^validOutputModes != 0 {
@@ -278,6 +324,9 @@ func (d *pipelessDriver) apiGetNumInputEvents(msg *ioMsg) {
 
 // FlushConsoleInputBuffer (L2 #3) drops the queue and clears the event (= ServerFlushConsoleInputBuffer).
 func (d *pipelessDriver) apiFlushInputBuffer(msg *ioMsg) {
+	if !d.requireInputHandle(msg) {
+		return
+	}
 	d.input.flush()
 	completeEmpty(msg)
 }
@@ -345,6 +394,17 @@ func (d *pipelessDriver) consoleTextVT(handle uintptr, b []byte, prev byte) []by
 }
 
 func (d *pipelessDriver) dispatchL2(msg *ioMsg, api uint32) error {
+	switch api {
+	case consoleL2FlushInputBuffer, consoleL2WriteConsoleInput:
+		if !d.requireInputHandle(msg) {
+			return nil
+		}
+	case consoleL2GenerateCtrlEvent, consoleL2SetCP:
+	default:
+		if !d.requireOutputHandle(msg) {
+			return nil
+		}
+	}
 	switch api {
 	case consoleL2FillOutput:
 		d.apiFillOutput(msg)
@@ -425,14 +485,22 @@ func outputTailCap(msg *ioMsg, bodySize int) int {
 	return 0
 }
 
-// deliverOutput hands the reply tail to the client: in-body via Write.Data, over 4 KB via IOCTL_CONDRV_WRITE_OUTPUT.
-func (d *pipelessDriver) deliverOutput(msg *ioMsg, bodySize int, data []byte, status uint32) {
+// stageOutput puts a variable-length API reply after the fixed descriptor. Small tails stay in
+// the ioMsg body; larger tails are written with IOCTL_CONDRV_WRITE_OUTPUT before completion,
+// with the offset measured from the API descriptor start (condrv/OpenConsole WriteOffset).
+func (d *pipelessDriver) stageOutput(msg *ioMsg, bodySize int, data []byte, status uint32) {
+	if status != statusSuccess {
+		prepareCompletion(msg, status, 0)
+		return
+	}
+	if capTail := outputTailCap(msg, bodySize); len(data) > capTail {
+		data = data[:capTail]
+	}
 	tailStart := headerSize + bodySize
 	if len(data) <= ioMsgBodySize-tailStart {
 		copy(msg.body[tailStart:], data)
 		prepareCompletion(msg, status, uintptr(len(data)))
 		msg.complete.Write.Data = uintptr(unsafe.Pointer(&msg.body[headerSize]))
-		// Write.Size covers struct + tail; conhost's Write.Offset never subtracts the header.
 		msg.complete.Write.Size = uint32(bodySize + len(data))
 		return
 	}
@@ -440,10 +508,17 @@ func (d *pipelessDriver) deliverOutput(msg *ioMsg, bodySize int, data []byte, st
 	op.Buffer = cdIOBufferDescriptor{
 		Data:   uintptr(unsafe.Pointer(&data[0])),
 		Size:   uint32(len(data)),
-		Offset: uint32(tailStart),
+		Offset: uint32(bodySize),
 	}
 	_ = d.comm.writeOutput(&op)
 	prepareCompletion(msg, status, uintptr(len(data)))
+	msg.complete.Write.Data = uintptr(unsafe.Pointer(&msg.body[headerSize]))
+	msg.complete.Write.Size = uint32(bodySize)
+}
+
+// deliverOutput stages a variable-length reply for the loop's next completion.
+func (d *pipelessDriver) deliverOutput(msg *ioMsg, bodySize int, data []byte, status uint32) {
+	d.stageOutput(msg, bodySize, data, status)
 }
 
 // ReadConsoleOutput reads a client region as CHAR_INFO cells; the reply carries the clipped region and the full requested buffer.
@@ -772,6 +847,9 @@ func (d *pipelessDriver) apiScrollConsoleScreenBuffer(msg *ioMsg) error {
 
 // WriteConsoleInput adds client INPUT_RECORDs (Append=true appends, false prepends); the reply counts only KEY_EVENT round-trip records.
 func (d *pipelessDriver) apiWriteConsoleInput(msg *ioMsg) error {
+	if !d.requireInputHandle(msg) {
+		return nil
+	}
 	r, ok := bodyPtr[consoleWriteConsoleInputMsg](msg, unsafe.Sizeof(consoleWriteConsoleInputMsg{}))
 	if !ok {
 		prepareCompletion(msg, statusBufferTooSmall, 0)
@@ -898,9 +976,12 @@ func (d *pipelessDriver) apiGetTitle(msg *ioMsg) {
 		src = d.state.originalTitle
 	}
 	const bodySize = int(unsafe.Sizeof(consoleGetTitleMsg{}))
-	tailStart := headerSize + bodySize
-	// Cap the tail by both the client's OutputSize and the local 4 KB body (corehost message_output_tail_capacity).
-	maxTail := min(outputTailCap(msg, bodySize), ioMsgBodySize-tailStart)
+	if msg.descriptor.OutputSize < uint32(bodySize) {
+		r.TitleLength = 0
+		completeSized(msg, unsafe.Sizeof(consoleGetTitleMsg{}))
+		return
+	}
+	maxTail := outputTailCap(msg, bodySize)
 
 	wantUnicode := r.Unicode != 0
 	// Encode UTF-16LE for Unicode, else narrow to one byte per BMP char.
@@ -915,48 +996,22 @@ func (d *pipelessDriver) apiGetTitle(msg *ioMsg) {
 		// GetConsoleTitleA converts with the console output code page (getset.cpp:1531).
 		text = encodeOEM(d.state.outputCodePage, src)
 	}
-	// Trim to the available room (Unicode must stay on a 2-byte boundary).
+	// Trim to the client's output payload; the NUL terminator (when room remains) is not counted.
 	n := len(text)
-	if wantUnicode {
-		if maxTail < 2 {
-			// No room even for an empty reply; truncate to 0.
-			n = 0
-		} else {
-			maxChar := (maxTail - 2) / 2 // reserve 2 bytes for the NUL
-			if n > maxChar*2 {
-				n = maxChar * 2
-			}
-		}
-	} else {
-		if maxTail < 1 {
-			n = 0
-		} else if n > maxTail-1 { // reserve 1 byte for the NUL
-			n = maxTail - 1
-		}
+	if n > maxTail {
+		n = maxTail
 	}
-	copy(msg.body[tailStart:tailStart+n], text[:n])
-	// TitleLength is the full stored length: characters for W, bytes for A (both without the NUL).
+	if wantUnicode {
+		n &^= 1
+	}
 	r.TitleLength = uint32(len(text))
 	if wantUnicode {
 		r.TitleLength = uint32(len(src))
 	}
-	written := n
-	if wantUnicode {
-		if n+2 <= maxTail {
-			msg.body[tailStart+n] = 0
-			msg.body[tailStart+n+1] = 0
-			written = n + 2
-		}
-	} else {
-		if n+1 <= maxTail {
-			msg.body[tailStart+n] = 0
-			written = n + 1
-		}
-	}
 	if d.verbose {
-		slog.Info("wcp.title.get", "in_unicode", r.Unicode, "in_original", r.Original, "src_chars", len(src), "out_titlelen", r.TitleLength, "out_written", written)
+		slog.Info("wcp.title.get", "in_unicode", r.Unicode, "in_original", r.Original, "src_chars", len(src), "out_titlelen", r.TitleLength, "out_written", n)
 	}
-	completeSized(msg, uintptr(bodySize+written))
+	d.stageOutput(msg, bodySize, text[:n], statusSuccess)
 }
 
 // SetConsoleTitle stores the title so GetConsoleTitle round-trips; the first non-empty title is captured as originalTitle.
@@ -1022,45 +1077,36 @@ func (d *pipelessDriver) apiGetConsoleProcessList(msg *ioMsg) {
 		prepareCompletion(msg, statusBufferTooSmall, 0)
 		return
 	}
-	// Each CONNECT adds its pid; Count is the total, written is min(count, capacity). Cap the pid array by both OutputSize and the local 4 KB body.
 	const bodySize = int(unsafe.Sizeof(consoleGetConsoleProcessListMsg{}))
-	tailStart := headerSize + bodySize
-	// Subtract the COUNT field from the declared reply size to get pid room.
-	tailCap := min(outputTailCap(msg, bodySize), ioMsgBodySize-tailStart)
-	maxPids := tailCap / 4
 	list := d.state.pidList()
 	r.Count = uint32(len(list))
-	written := 0
-	if maxPids > 0 {
-		// Emit newest-attached-first: cygwin treats pids[0] as the most recent attacher.
-		n := min(len(list), maxPids)
-		slot := (*[1 << 16]uint32)(unsafe.Pointer(&msg.body[tailStart]))
-		for i := range n {
-			slot[i] = list[len(list)-1-i]
+	// A short client buffer reports the required count but writes no ids.
+	if maxPids := outputTailCap(msg, bodySize) / 4; maxPids < len(list) {
+		if d.verbose && r.Count != d.lastProcListTotal {
+			d.lastProcListTotal = r.Count
+			slog.Info("wcp.proclist", "total", r.Count, "written", 0, "pids", fmt.Sprintf("%v", list))
 		}
-		written = n * 4
+		d.deliverOutput(msg, bodySize, nil, statusSuccess)
+		return
+	}
+	data := make([]byte, 4*len(list))
+	for i := range list {
+		v := list[len(list)-1-i]
+		data[i*4] = byte(v)
+		data[i*4+1] = byte(v >> 8)
+		data[i*4+2] = byte(v >> 16)
+		data[i*4+3] = byte(v >> 24)
 	}
 	if d.verbose && r.Count != d.lastProcListTotal {
-		// Log only when the attached-process count changes.
 		d.lastProcListTotal = r.Count
-		slog.Info("wcp.proclist", "total", r.Count, "written", written, "pids", fmt.Sprintf("%v", list))
+		slog.Info("wcp.proclist", "total", r.Count, "written", len(data), "pids", fmt.Sprintf("%v", list))
 	}
-	completeSized(msg, uintptr(bodySize+written))
+	d.deliverOutput(msg, bodySize, data, statusSuccess)
 }
 
-// GetConsoleLangId succeeds only for an East-Asian system ACP, deriving LangId from the output code page; otherwise STATUS_NOT_SUPPORTED (errno 50), never errno 8.
+// GetConsoleLangId is intentionally unsupported (corehost get_language_id).
 func (d *pipelessDriver) apiGetLangID(msg *ioMsg) {
-	r, ok := bodyPtr[consoleLangIDMsg](msg, unsafe.Sizeof(consoleLangIDMsg{}))
-	if !ok {
-		prepareCompletion(msg, statusBufferTooSmall, 0)
-		return
-	}
-	if !isEastAsianACP() {
-		prepareCompletion(msg, statusNotSupported, 0)
-		return
-	}
-	r.LangID = langIDFromOutputCP(d.state.outputCodePage)
-	completeSized(msg, unsafe.Sizeof(consoleLangIDMsg{}))
+	prepareCompletion(msg, statusNotSupported, 0)
 }
 
 // GetConsoleCursorInfo. CONSOLE_GETCURSORINFO_MSG {OUT CursorSize; OUT Visible}.
@@ -1288,6 +1334,9 @@ func (d *pipelessDriver) apiSetCP(msg *ioMsg) {
 // SetConsoleActiveScreenBuffer switches the visible model page; wire consumers see the same buffer
 // through the alternate screen plus a full repaint.
 func (d *pipelessDriver) apiSetActiveScreenBuffer(msg *ioMsg) {
+	if !d.requireOutputHandle(msg) {
+		return
+	}
 	target := d.pageForHandle(msg.descriptor.Object)
 	d.switchActivePage(target, msg.descriptor.Object)
 	prepareCompletion(msg, statusSuccess, 0)
@@ -1350,25 +1399,31 @@ func (d *pipelessDriver) apiFillOutput(msg *ioMsg) {
 	}
 	size := d.state.sizeFor(msg.descriptor.Object)
 	width, height := int(size.X), int(size.Y)
-	if width <= 0 || height <= 0 {
-		completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+	if r.WriteCoord.X < 0 || r.WriteCoord.Y < 0 {
+		prepareCompletion(msg, statusInvalidParameter, 0)
 		return
 	}
-	x := min(max(int(r.WriteCoord.X), 0), width-1)
-	y := min(max(int(r.WriteCoord.Y), 0), height-1)
+	if width <= 0 || height <= 0 {
+		completeFillOutput(msg, 0)
+		return
+	}
+	x := min(int(r.WriteCoord.X), width-1)
+	y := min(int(r.WriteCoord.Y), height-1)
 	isChar := r.ElementType != consoleAttribute
 	unit, fillText, wide, ok := d.fillGlyph(r, isChar)
 	if !ok {
-		completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+		completeFillOutput(msg, 0)
 		return
 	}
 	n := fillCount(r, isChar, x, y, width, height, int(origLength))
 	if n <= 0 {
-		completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+		completeFillOutput(msg, 0)
 		return
 	}
 	if d.fillClearHost(r, page, active, isChar, fillText, x, y, n, width, height) {
-		completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+		filled := min(n, width*height)
+		r.Length = uint32(filled)
+		completeFillOutput(msg, filled)
 		return
 	}
 	if isChar {
@@ -1442,7 +1497,7 @@ func (d *pipelessDriver) fillChars(msg *ioMsg, r *consoleFillOutputMsg, page con
 	d.markParked(page)
 	r.Length = uint32(used)
 	d.emitPageRect(page, touched)
-	completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+	completeFillOutput(msg, used)
 }
 
 // fillAttrs rewrites styles row by row and repaints each segment.
@@ -1469,5 +1524,5 @@ func (d *pipelessDriver) fillAttrs(msg *ioMsg, r *consoleFillOutputMsg, page con
 		d.emitPageRect(page, touched)
 	}
 	d.markParked(page)
-	completeSized(msg, unsafe.Sizeof(consoleFillOutputMsg{}))
+	completeFillOutput(msg, n)
 }

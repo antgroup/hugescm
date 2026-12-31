@@ -23,24 +23,32 @@ type surfaceController struct {
 
 // ResizeWindow changes the terminal window size; buffer extents are untouched.
 func (c surfaceController) ResizeWindow(cols, rows int) {
-	cols, rows = max(cols, 1), max(rows, 1)
-	c.s.mu.Lock()
-	oldRows := c.s.term.Grid().ScreenLines()
-	c.s.mu.Unlock()
-	c.s.Resize(uint16(cols), uint16(rows), 0, 0)
-	c.s.mu.Lock()
-	delta := c.s.term.Grid().ScreenLines() - oldRows
-	for _, page := range c.s.term.Pages() {
-		if delta != 0 {
-			c.s.pageGridLocked(page).ReanchorBelow(delta)
-		}
-		if p, ok := c.s.console[page]; ok {
-			g := c.s.pageGridLocked(page)
-			keep := p.lines - g.ScreenLines() - c.s.pageOriginLocked(page)
-			g.DropBelow(max(keep, 0))
-		}
+	cols, rows = min(max(cols, 1), 0xffff), min(max(rows, 1), 0xffff)
+	if c.s.reent.detect("ResizeWindow") {
+		return
 	}
-	c.s.mu.Unlock()
+	var report []byte
+	func() {
+		c.s.mu.Lock()
+		defer c.s.mu.Unlock()
+		oldRows := c.s.term.Grid().ScreenLines()
+		report = c.s.resizeLocked(uint16(cols), uint16(rows), 0, 0)
+		delta := c.s.term.Grid().ScreenLines() - oldRows
+		for _, page := range c.s.term.Pages() {
+			if delta != 0 {
+				c.s.pageGridLocked(page).ReanchorBelow(delta)
+			}
+			if p, ok := c.s.console[page]; ok {
+				g := c.s.pageGridLocked(page)
+				keep := p.lines - g.ScreenLines() - c.s.pageOriginLocked(page)
+				g.DropBelow(max(keep, 0))
+			}
+		}
+	}()
+	if len(report) > 0 {
+		_, _ = c.s.out.Write(report)
+	}
+	c.s.delegate.Wakeup(c.s.id)
 }
 
 // CreatePage allocates a parked console screen buffer.

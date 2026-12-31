@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"sync"
 	"testing"
+	"time"
 )
 
-// key_test.go ports the reference key.rs unit tests verbatim onto the pkg/vt key encoder. They drive [Encode] with a hand-built [KeyEvent] / [EncodeContext] directly (never through a Surface) and assert the exact bytes the encoder must emit; a few extra tests exercise the [Surface.Key] glue end-to-end via an output recorder. All non-ASCII literals use \U/\u escapes so the source is byte-unambiguous.
+// key_test.go ports the reference key.rs unit tests verbatim onto the modules/vt key encoder. They drive [Encode] with a hand-built [KeyEvent] / [EncodeContext] directly (never through a Surface) and assert the exact bytes the encoder must emit; a few extra tests exercise the [Surface.Key] glue end-to-end via an output recorder. All non-ASCII literals use \U/\u escapes so the source is byte-unambiguous.
 
 // enc runs the encoder with value args (addressing copies), so tests can pass function results directly without storing them into addressed locals.
 func enc(ev KeyEvent, ctx EncodeContext) []byte {
@@ -190,6 +191,48 @@ func TestFunctionKeysSplitBetweenSs3AndTilde(t *testing.T) {
 	assertEq(t, "F1 ss3", enc(press(FuncKey(1)), legacy()), []byte{0x1b, 'O', 'P'})
 	assertEq(t, "F5 tilde", enc(press(FuncKey(5)), legacy()), []byte("\x1b[15~"))
 	assertEq(t, "shift+F1", enc(withMods(FuncKey(1), ModShift), legacy()), []byte("\x1b[1;2P"))
+}
+
+func TestAppendEncodeMatchesEncode(t *testing.T) {
+	contexts := []EncodeContext{
+		{AltIsMeta: true},
+		{Kitty: KittyDisambiguate | KittyReportEventTypes, AltIsMeta: true},
+		{Win32Input: true, AltIsMeta: true},
+	}
+	events := []KeyEvent{
+		{Key: CharKey('a'), Text: "a"},
+		{Key: CharKey('a'), Mods: ModAlt, Text: "a"},
+		{Key: CharKey('a'), Mods: ModAlt},
+		{Key: CharKey('\u00e9'), Mods: ModAlt, Text: "\u00e9"},
+		{Key: CharKey('a'), Mods: ModCtrl},
+		{Key: CharKey('a'), Mods: ModShift, Text: "A"},
+		{Key: Up},
+		{Key: FuncKey(5)},
+		{Key: CharKey('x'), Mods: ModCtrl | ModAlt},
+		{Key: CharKey('\u00e9'), Text: "\u00e9"},
+		{Key: CharKey('a'), Mods: ModSuper},
+	}
+	prefixes := [][]byte{nil, {1, 2, 3}}
+	for _, ctx := range contexts {
+		for _, ev := range events {
+			want := Encode(&ev, &ctx)
+			for _, prefix := range prefixes {
+				dst := make([]byte, len(prefix), len(prefix)+8)
+				copy(dst, prefix)
+				got := AppendEncode(dst, &ev, &ctx)
+				if want == nil {
+					if got != nil {
+						t.Fatalf("AppendEncode(%q, %+v, %+v) = %q, want nil", prefix, ev, ctx, got)
+					}
+					continue
+				}
+				full := append(append([]byte(nil), prefix...), want...)
+				if !bytes.Equal(got, full) {
+					t.Fatalf("AppendEncode(%q, %+v, %+v) = %q, want %q", prefix, ev, ctx, got, full)
+				}
+			}
+		}
+	}
 }
 
 // Surface.Key glue.
@@ -417,4 +460,100 @@ func TestNumpadLegacyAndKitty(t *testing.T) {
 	assertEq(t, "numpad add", enc(KeyEvent{Key: NumpadKey(NumpadAdd)}, legacy()), []byte("+"))
 	assertEq(t, "numpad5 numlock off", enc(KeyEvent{Key: NumpadKey(Numpad5)}, legacy()), nil)
 	assertEq(t, "numpad5 kitty", enc(KeyEvent{Key: NumpadKey(Numpad5), Mods: ModCtrl}, kitty(KittyDisambiguate)), []byte("\x1b[57404;5u"))
+}
+
+func TestBaseLayoutKeyLegacyAndKitty(t *testing.T) {
+	// A Cyrillic layout key with ctrl uses the US-layout base key for the legacy control byte.
+	ev := KeyEvent{Key: CharKey('с'), Mods: ModCtrl, BaseLayoutKey: 'c'}
+	assertEq(t, "ctrl+cyrillic c", enc(ev, legacy()), []byte{0x03})
+	evAlt := KeyEvent{Key: CharKey('с'), Mods: ModAlt, BaseLayoutKey: 'c'}
+	assertEq(t, "alt+cyrillic c", enc(evAlt, legacy()), []byte{0x1b, 'c'})
+	// With alternate keys requested the base-layout key is reported as the third parameter.
+	assertEq(t, "kitty base layout", enc(ev, kitty(KittyReportAllAsEsc|KittyReportAlternateKeys)), []byte("\x1b[1089::99;5u"))
+	evShift := KeyEvent{Key: CharKey('п'), Mods: ModShift, ShiftedKey: 'П', BaseLayoutKey: 'g'}
+	assertEq(t, "kitty shifted+base", enc(evShift, kitty(KittyReportAllAsEsc|KittyReportAlternateKeys)), []byte("\x1b[1087:1055:103;2u"))
+}
+
+func TestExplicitShiftedKeyWithCtrl(t *testing.T) {
+	ev := KeyEvent{Key: CharKey('a'), Mods: ModShift | ModCtrl, ShiftedKey: 'A'}
+	assertEq(t, "explicit shifted with ctrl", enc(ev, kitty(KittyReportAllAsEsc|KittyReportAlternateKeys)), []byte("\x1b[97:65;6u"))
+}
+
+func TestKeypadNavigationKeys(t *testing.T) {
+	assertEq(t, "kp home legacy", enc(press(NumpadKey(NumpadHome)), legacy()), []byte("\x1b[H"))
+	assertEq(t, "kp left kitty", enc(press(NumpadKey(NumpadLeft)), kitty(KittyDisambiguate)), []byte("\x1b[57417u"))
+	assertEq(t, "F13 kitty", enc(press(FuncKey(13)), kitty(KittyReportAllAsEsc)), []byte("\x1b[57376u"))
+}
+
+// reentrantOutputDelegate re-enters Surface.Key from Output to pin the non-deadlocking key scratch path.
+type reentrantOutputDelegate struct {
+	DefaultSurfaceDelegate
+	s    *Surface
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	once bool
+}
+
+func (d *reentrantOutputDelegate) Output(_ SurfaceID, b []byte) {
+	d.mu.Lock()
+	d.buf.Write(b)
+	reenter := !d.once
+	d.once = true
+	d.mu.Unlock()
+	if reenter {
+		ev := KeyEvent{Key: CharKey('b'), Text: "b"}
+		d.s.Key(&ev)
+	}
+}
+
+func TestSurfaceKeyReentrantOutputDoesNotDeadlock(t *testing.T) {
+	d := &reentrantOutputDelegate{}
+	e := NewEngine(d)
+	s, err := e.CreateSurface(&SurfaceDesc{Cols: 80, Rows: 24, Scrollback: 1000})
+	if err != nil {
+		t.Fatalf("CreateSurface: %v", err)
+	}
+	d.s = s
+	done := make(chan bool, 1)
+	go func() { done <- s.Key(&KeyEvent{Key: CharKey('a'), Text: "a"}) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("outer Key not consumed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Surface.Key deadlocked on re-entrant Output")
+	}
+	if got := d.output(); string(got) != "ab" {
+		t.Fatalf("reentrant output = %q, want %q", got, "ab")
+	}
+}
+
+func (d *reentrantOutputDelegate) output() []byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]byte, d.buf.Len())
+	copy(out, d.buf.Bytes())
+	return out
+}
+
+func TestKittyReportAllFunctionalKeyCodepoints(t *testing.T) {
+	ctx := kitty(KittyReportAllAsEsc)
+	cases := []struct {
+		name string
+		key  Key
+		want string
+	}{
+		{"caps lock", CapsLock, "\x1b[57358u"},
+		{"scroll lock", ScrollLock, "\x1b[57359u"},
+		{"num lock", NumLock, "\x1b[57360u"},
+		{"print screen", PrintScreen, "\x1b[57361u"},
+		{"pause", Pause, "\x1b[57362u"},
+		{"context menu", ContextMenu, "\x1b[57363u"},
+	}
+	for _, tc := range cases {
+		assertEq(t, "kitty "+tc.name, enc(press(tc.key), ctx), []byte(tc.want))
+	}
+	// Cancel has no kitty functional codepoint: emit nothing rather than an invalid CSI 0u.
+	assertEq(t, "kitty cancel", enc(press(Cancel), ctx), nil)
 }

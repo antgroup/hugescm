@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// program_status_test.go locks the OSC 7501 Program Status Protocol (the spec). The parser vectors mirror ghostty's src/terminal/osc/parsers/program_status.zig test block (the reference implementation the spec ships against); the store/lifecycle tests pin the terminal half — record replacement, subtree clear, the 256-record LRU, app inheritance, the OSC 133 A prompt drop, and RIS.
+// program_status_test.go locks the OSC 7501 Program Status Protocol (spec docs/serow-vt-roadmap.md). The parser vectors mirror ghostty's src/terminal/osc/parsers/program_status.zig test block (the reference implementation the spec ships against); the store/lifecycle tests pin the terminal half — record replacement, subtree clear, the 256-record LRU, app inheritance, the OSC 133 A prompt drop, and RIS.
 
 // feedStatus feeds one report and returns the LAST fanned snapshot.
 func feedStatus(t *testing.T, term *Crosswords, spy *spyDelegate, body string) []ProgramStatusRecord {
@@ -470,7 +470,7 @@ func TestProgramStatusLRUCap(t *testing.T) {
 
 func TestProgramStatusPromptDropAndSurvivors(t *testing.T) {
 	term, spy, _ := newSpyTerm(1, 4, 0)
-	// working/blocked MUST drop on the OSC 133 `A` (the new shell prompt); done/error/idle survive.
+	// working/blocked/idle MUST drop on the OSC 133 `A` (the new shell prompt); done/error survive.
 	feedStatus(t, term, spy, "state=working:id=a")
 	feedStatus(t, term, spy, "state=blocked:id=b:kind=auth")
 	feedStatus(t, term, spy, "state=done:id=c:msg="+b64(t, "Healthy"))
@@ -478,11 +478,11 @@ func TestProgramStatusPromptDropAndSurvivors(t *testing.T) {
 	feedStatus(t, term, spy, "state=idle:id=e")
 	spy.psCalls = 0
 	feed(term, "\x1b]133;A\x07")
-	if got := len(spy.ps); got != 3 {
+	if got := len(spy.ps); got != 2 {
 		t.Fatalf("prompt tick left %d records: %+v", got, spy.ps)
 	}
 	for _, r := range spy.ps {
-		if r.State == ProgramStatusWorking || r.State == ProgramStatusBlocked {
+		if r.State != ProgramStatusDone && r.State != ProgramStatusError {
 			t.Fatalf("transient survived the prompt: %+v", r)
 		}
 	}
@@ -514,5 +514,71 @@ func TestProgramStatusFullResetDropsAll(t *testing.T) {
 	feed(term, "\x1b[!p")
 	if len(spy.ps) != 1 || spy.ps[0].ID != "keep" {
 		t.Fatalf("DECSTR disturbed the records: %+v", spy.ps)
+	}
+}
+
+func TestProgramStatusModelTokensAndSanitize(t *testing.T) {
+	term, spy, _ := newSpyTerm(1, 4, 0)
+	recs := feedStatus(t, term, spy, "state=working:app=omp:model=anthropic/claude-opus-4.5:tokens=182000")
+	if len(recs) != 1 || recs[0].Model != "anthropic/claude-opus-4.5" || recs[0].Tokens != 182000 || !recs[0].HasTokens {
+		t.Fatalf("model/tokens = %+v", recs)
+	}
+	term, spy, _ = newSpyTerm(1, 4, 0)
+	recs = feedStatus(t, term, spy, "state=idle:id=a:model=gpt-5:tokens=42")
+	if recs[0].Model != "gpt-5" || recs[0].HasTokens {
+		t.Fatalf("idle tokens = %+v", recs[0])
+	}
+	term, spy, _ = newSpyTerm(1, 4, 0)
+	recs = feedStatus(t, term, spy, "state=done:id=b:tokens=99")
+	if !recs[0].HasTokens || recs[0].Tokens != 99 {
+		t.Fatalf("done tokens = %+v", recs[0])
+	}
+	term, spy, _ = newSpyTerm(1, 4, 0)
+	recs = feedStatus(t, term, spy, "state=working:model=bad,model:tokens=12x")
+	if recs[0].Model != "" || recs[0].HasTokens {
+		t.Fatalf("invalid fields kept = %+v", recs[0])
+	}
+	term, spy, _ = newSpyTerm(1, 4, 0)
+	recs = feedStatus(t, term, spy, "state=done:id=z:msg="+b64(t, "ok \u202e\u0074xt.exe \U0001f468\u200d\U0001f4bb"))
+	if recs[len(recs)-1].Msg != "ok txt.exe \U0001f468\u200d\U0001f4bb" {
+		t.Fatalf("sanitize = %q", recs[len(recs)-1].Msg)
+	}
+}
+
+func TestProgramStatusExitedKeepsTerminalRecords(t *testing.T) {
+	term, spy, _ := newSpyTerm(1, 4, 0)
+	feedStatus(t, term, spy, "state=working:id=a")
+	feedStatus(t, term, spy, "state=idle:id=b")
+	feedStatus(t, term, spy, "state=done:id=c")
+	feedStatus(t, term, spy, "state=error:id=d")
+	spy.psCalls = 0
+	term.ProgramExited()
+	if len(spy.ps) != 2 {
+		t.Fatalf("exited left %+v", spy.ps)
+	}
+}
+
+func TestProgramStatusCurrent(t *testing.T) {
+	recs := []ProgramStatusRecord{
+		{ID: "", State: ProgramStatusWorking},
+		{ID: "a", State: ProgramStatusError},
+	}
+	if cur, ok := ProgramStatusCurrent(recs); !ok || cur.ID != "" {
+		t.Fatalf("root precedence = %+v", cur)
+	}
+	recs = []ProgramStatusRecord{
+		{ID: "a", State: ProgramStatusWorking},
+		{ID: "b", State: ProgramStatusError},
+		{ID: "c", State: ProgramStatusDone},
+	}
+	if cur, ok := ProgramStatusCurrent(recs); !ok || cur.ID != "b" {
+		t.Fatalf("child urgency = %+v", cur)
+	}
+	recs = []ProgramStatusRecord{
+		{ID: "a", State: ProgramStatusWorking},
+		{ID: "b", State: ProgramStatusWorking},
+	}
+	if cur, ok := ProgramStatusCurrent(recs); !ok || cur.ID != "b" {
+		t.Fatalf("newest tie = %+v", cur)
 	}
 }

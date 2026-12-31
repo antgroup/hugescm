@@ -24,7 +24,7 @@ func snapshotRows(t *Crosswords, rows, cols int) [][]cellSnap {
 			cell := row.At(grid.Column(c))
 			var zw []rune
 			if ex := t.grid.ExtrasContent(cell.ExtrasID()); ex != nil {
-				zw = append(zw, ex.Zerowidth...)
+				zw = append(zw, []rune(ex.ZeroWidth)...)
 			}
 			s[c] = cellSnap{c: cell.Char(), wide: cell.Wide(), zw: zw, graph: cell.Marks().Has(grid.FlagGrapheme)}
 		}

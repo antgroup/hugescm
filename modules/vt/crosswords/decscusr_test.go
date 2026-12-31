@@ -153,13 +153,3 @@ func TestDECSCUSRInvalidPsIsNoOp(t *testing.T) {
 		t.Fatalf("DECSCUSR 0 = %v blink=%v, want default+steady", term.cursorShape, term.blinkingCursor)
 	}
 }
-
-// TestSetCursorShapeLive pins the host-facing setter: it changes the
-// live glyph and the default DECSCUSR 0 resets to.
-func TestSetCursorShapeLive(t *testing.T) {
-	term := newTerm(6, 20, 100)
-	term.SetCursorShape(CursorShapeUnderline)
-	scusrWant(t, term, CursorShapeUnderline, false, "host setter is live")
-	feed(term, "\x1b[ q")
-	scusrWant(t, term, CursorShapeUnderline, false, "DECSCUSR 0 resets to the host default")
-}

@@ -1,10 +1,16 @@
-// glyph.go is the Glyph Protocol APC lane (rio specs/glyph-protocol.md).
+// glyph.go is the Glyph Protocol APC lane (rio specs/glyph-protocol.md v1.22).
+
 package crosswords
 
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/antgroup/hugescm/modules/graphics"
 )
 
 const (
@@ -13,208 +19,526 @@ const (
 	// glyphReplyAll is the default reply mode: success and failure both emit.
 	glyphReplyAll uint8 = 1
 	// glyphReplyFailures emits failure replies only.
-	glyphReplyFailures uint8 = 2
-	// glyphReplyNone suppresses every register reply (§6.1 fire-and-forget).
+	glyphFailures uint8 = 2
+	// glyphReplyNone suppresses every reply (§6.1 fire-and-forget).
 	glyphReplyNone uint8 = 0
 )
 
-// glyphSupportReply: the s answer, glyf + colrv0 + colrv1 (§3.3).
-var glyphSupportReply = []byte("\x1b_25a1;s;fmt=glyf,colrv0,colrv1\x1b\\")
+// glyphReplyNone, glyphReplyAll, glyphReplyFailures alias for the old spelling.
+const glyphReplyFailures = glyphFailures
+
+var glyphFormatNames = [...]string{"glyf", "colrv0", "colrv1", "vg"}
+
+// SetGlyphFormats overrides the s/r format set for this terminal; nil restores the registered Go formats.
+func (t *Crosswords) SetGlyphFormats(formats []uint8) {
+	if formats == nil {
+		t.glyphFormatsOverride = nil
+		return
+	}
+	out := make([]uint8, len(formats))
+	copy(out, formats)
+	t.glyphFormatsOverride = out
+}
+
+func (t *Crosswords) glyphFormats() []uint8 {
+	if t.glyphFormatsOverride != nil {
+		return t.glyphFormatsOverride
+	}
+	return graphics.SupportedGlyphFormats()
+}
+
+func (t *Crosswords) glyphFormatsList() string {
+	formats := t.glyphFormats()
+	var out []string
+	for i, name := range glyphFormatNames {
+		if slices.Contains(formats, uint8(i)) {
+			out = append(out, name)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func (t *Crosswords) glyphFormatSupported(name string) bool {
+	id := -1
+	for i, n := range glyphFormatNames {
+		if n == name {
+			id = i
+			break
+		}
+	}
+	if id < 0 {
+		return false
+	}
+	return slices.Contains(t.glyphFormats(), uint8(id))
+}
+
+const glyphMaxGraphemeCps = 32
+
+// glyphMaxParams caps one APC command's parameter table against hostile key floods.
+const glyphMaxParams = 64
 
 // glyphReply frames a glyph APC reply body: ESC _ 25a1 ; <body> ESC \.
 func glyphReply(body string) []byte {
 	return []byte("\x1b_25a1;" + body + "\x1b\\")
 }
 
-// executeGlyphAPC dispatches the verb; malformed headers drop.
-func (t *Crosswords) executeGlyphAPC(sub []byte) {
-	sub = normalizeGlyphVerb(sub)
-	if len(sub) < 2 || sub[1] != ';' {
-		return
+type glyphParam struct{ key, val []byte }
+
+func glyphTrimSpace(raw []byte) []byte {
+	start, end := 0, len(raw)
+	for start < end && (raw[start] == ' ' || raw[start] == '\t' || raw[start] == '\r' || raw[start] == '\n') {
+		start++
 	}
-	switch sub[0] {
-	case 's':
-		t.writePTY(glyphSupportReply)
-	case 'q':
-		t.replyGlyphQuery(sub)
-	case 'r':
-		t.replyGlyphRegister(sub)
-	case 'c':
-		t.replyGlyphClear(sub)
+	for end > start && (raw[end-1] == ' ' || raw[end-1] == '\t' || raw[end-1] == '\r' || raw[end-1] == '\n') {
+		end--
 	}
+	return raw[start:end]
 }
 
-// normalizeGlyphVerb pads a bare verb (s) into the s; form.
-func normalizeGlyphVerb(sub []byte) []byte {
-	if len(sub) == 1 {
-		return []byte{sub[0], ';'}
-	}
-	return sub
-}
-
-// replyGlyphQuery answers the sec 5.2 coverage list; bad cp silent.
-func (t *Crosswords) replyGlyphQuery(sub []byte) {
-	val, ok := glyphOption(sub[2:], "cp")
-	if !ok {
-		return
-	}
-	cp, ok := glyphParseCp(val)
-	if !ok {
-		return
-	}
-	status := ""
-	if t.glyphSystemProbe != nil && t.glyphSystemProbe(rune(cp)) {
-		status = "system"
-	}
-	if t.glossary.contains(cp) {
-		if status != "" {
-			status += ","
+func glyphParseParams(data []byte) []glyphParam {
+	var out []glyphParam
+	for part := range bytes.SplitSeq(data, []byte(";")) {
+		part = glyphTrimSpace(part)
+		if len(part) == 0 {
+			continue
 		}
-		status += "glossary"
-	}
-	t.writePTY(glyphReply("q;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=" + status))
-}
-
-// SetGlyphSystemProbe installs the q system probe; nil = glossary-only.
-func (t *Crosswords) SetGlyphSystemProbe(f func(rune) bool) { t.glyphSystemProbe = f }
-
-// replyGlyphRegister parses, audits, stores, then replies.
-func (t *Crosswords) replyGlyphRegister(sub []byte) {
-	last := bytes.LastIndexByte(sub, ';')
-	if last <= 1 {
-		return // register needs an option segment pre-payload; silent drop
-	}
-	region := sub[2:last]
-	reply := glyphReplyAll
-	if val, ok := glyphOption(region, "reply"); ok {
-		if mode, valid := glyphParseReply(val); valid {
-			reply = mode
+		eq := bytes.IndexByte(part, '=')
+		if eq < 0 {
+			continue
 		}
-	}
-	// cp parses before payload validation; PUA check is last, in register.
-	cp, cpOk := glyphParseCpFrom(region)
-	var err glyphErr
-	var entry glyphEntry
-	if cpOk {
-		entry, err = parseGlyphEntry(region, sub)
-		if err == glyphErrNone {
-			err = t.glossary.register(cp, entry)
-			if err == glyphErrNone {
-				t.markFullyDamaged()
+		key := glyphTrimSpace(part[:eq])
+		val := glyphTrimSpace(part[eq+1:])
+		found := false
+		for i := range out {
+			if bytes.Equal(out[i].key, key) {
+				out[i].val = val
+				found = true
+				break
 			}
 		}
-	} else {
-		err = glyphErrMalformed
+		if !found {
+			if len(out) >= glyphMaxParams {
+				continue
+			}
+			out = append(out, glyphParam{key: key, val: val})
+		}
 	}
-	// The cp echo falls to 0 when the option never parsed (orelse 0).
-	cpEcho := uint32(0)
-	if cpOk {
-		cpEcho = cp
+	return out
+}
+
+func glyphParamGet(params []glyphParam, key string) ([]byte, bool) {
+	for _, param := range slices.Backward(params) {
+		if string(param.key) == key {
+			return param.val, true
+		}
 	}
-	if reply == glyphReplyNone || (err == glyphErrNone && reply == glyphReplyFailures) {
+	return nil, false
+}
+
+func glyphParseReplyMode(params []glyphParam) uint8 {
+	raw, ok := glyphParamGet(params, "reply")
+	if !ok {
+		return glyphReplyAll
+	}
+	switch string(raw) {
+	case "0":
+		return glyphReplyNone
+	case "2":
+		return glyphReplyFailures
+	default:
+		return glyphReplyAll
+	}
+}
+
+func glyphReplySuccess(mode uint8) bool { return mode == glyphReplyAll }
+func glyphReplyError(mode uint8) bool {
+	return mode == glyphReplyAll || mode == glyphReplyFailures
+}
+
+// executeGlyphAPC dispatches the verb; malformed headers drop.
+func (t *Crosswords) executeGlyphAPC(sub []byte) {
+	verb, rest := sub, []byte(nil)
+	if before, after, ok := bytes.Cut(sub, []byte{';'}); ok {
+		verb, rest = before, after
+	}
+	verb = glyphTrimSpace(verb)
+	if len(verb) != 1 {
 		return
 	}
-	body := "r;cp=" + strconv.FormatUint(uint64(cpEcho), 16) + ";status="
-	if err != glyphErrNone {
-		body += "1;reason=" + err.reason()
-	} else {
-		body += "0"
+	switch verb[0] {
+	case 's':
+		t.glyphSupport()
+	case 'q':
+		t.glyphQuery(rest)
+	case 'r':
+		t.glyphRegister(rest)
+	case 'c':
+		t.glyphClear(rest)
+	}
+}
+
+func (t *Crosswords) glyphSupport() {
+	list := t.glyphFormatsList()
+	if list == "" {
+		return
+	}
+	body := "s;fmt=" + list
+	if t.glyphGraphemeProbe != nil {
+		body += ";cap=grapheme"
 	}
 	t.writePTY(glyphReply(body))
 }
 
-// replyGlyphClear drops one slot or all and always acks (sec 7.2).
-func (t *Crosswords) replyGlyphClear(sub []byte) {
-	val, hasCp := glyphOption(sub[2:], "cp")
-	if !hasCp {
-		t.glossary.clear()
-		t.markFullyDamaged()
-		t.writePTY(glyphReply("c;status=0"))
-		return
+// glyphParseCpStrict decodes a single hex scalar with no trimspaces; callers trim values.
+func glyphParseCpStrict(raw []byte) (uint32, bool) {
+	if len(raw) == 0 || len(raw) > 6 {
+		return 0, false
 	}
-	cp, ok := glyphParseCp(val)
-	if !ok {
-		t.writePTY(glyphReply("c;status=1;reason=malformed_payload"))
-		return
+	var v uint32
+	for _, b := range raw {
+		var d uint32
+		switch {
+		case b >= '0' && b <= '9':
+			d = uint32(b - '0')
+		case b >= 'a' && b <= 'f':
+			d = uint32(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			d = uint32(b-'A') + 10
+		default:
+			return 0, false
+		}
+		v = v<<4 | d
 	}
-	err := t.glossary.delete(cp)
-	if err == glyphErrNone {
-		t.markFullyDamaged()
-		t.writePTY(glyphReply("c;status=0"))
-		return
+	if v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) {
+		return 0, false
 	}
-	t.writePTY(glyphReply("c;status=1;reason=" + err.reason()))
+	return v, true
 }
 
-// parseGlyphEntry builds the entry in ghostty's validation order.
-func parseGlyphEntry(region, sub []byte) (glyphEntry, glyphErr) {
-	var e glyphEntry
-	fmtVal := "glyf"
-	if val, ok := glyphOption(region, "fmt"); ok {
-		switch string(val) {
-		case "glyf":
-		case "colrv0":
-			fmtVal = "colrv0"
-		case "colrv1":
-			fmtVal = "colrv1"
+func (t *Crosswords) glyphWriteQueryMalformed() {
+	t.writePTY(glyphReply("q;reason=malformed_query"))
+}
+
+func (t *Crosswords) glyphQuery(rest []byte) {
+	params := glyphParseParams(rest)
+	cpRaw, hasCp := glyphParamGet(params, "cp")
+	grRaw, hasGraph := glyphParamGet(params, "grapheme")
+	switch {
+	case hasCp && !hasGraph:
+		if bytes.ContainsRune(cpRaw, ',') {
+			t.glyphWriteQueryMalformed()
+			return
+		}
+		cp, ok := glyphParseCpStrict(cpRaw)
+		if !ok {
+			t.glyphWriteQueryMalformed()
+			return
+		}
+		status := ""
+		if t.glyphSystemProbe != nil && t.glyphSystemProbe(rune(cp)) {
+			status = "system"
+		}
+		if t.glossary.contains(cp) {
+			if status != "" {
+				status += ","
+			}
+			status += "glossary"
+		}
+		t.writePTY(glyphReply("q;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=" + status))
+	case hasGraph && !hasCp:
+		var cps []rune
+		for raw := range bytes.SplitSeq(grRaw, []byte(",")) {
+			cp, ok := glyphParseCpStrict(glyphTrimSpace(raw))
+			if !ok {
+				t.glyphWriteQueryMalformed()
+				return
+			}
+			if len(cps) == glyphMaxGraphemeCps {
+				t.glyphWriteQueryMalformed()
+				return
+			}
+			cps = append(cps, rune(cp))
+		}
+		if len(cps) == 0 {
+			t.glyphWriteQueryMalformed()
+			return
+		}
+		echo := glyphGraphemeHex(cps)
+		if t.glyphGraphemeProbe == nil {
+			t.writePTY(glyphReply("q;grapheme=" + echo + ";reason=unsupported"))
+			return
+		}
+		status := t.glyphGraphemeStatus(cps)
+		t.writePTY(glyphReply("q;grapheme=" + echo + ";status=" + status))
+	default:
+		t.glyphWriteQueryMalformed()
+	}
+}
+
+func glyphGraphemeHex(cps []rune) string {
+	var b []byte
+	for i, c := range cps {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendUint(b, uint64(c), 16)
+	}
+	return string(b)
+}
+
+func (t *Crosswords) glyphRegisterFail(cp uint32, err glyphErr, reply uint8) {
+	if !glyphReplyError(reply) {
+		return
+	}
+	t.writePTY(glyphReply("r;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=1;reason=" + err.reason()))
+}
+
+func (t *Crosswords) glyphRegister(rest []byte) {
+	control := rest
+	payload := []byte(nil)
+	if last := bytes.LastIndexByte(rest, ';'); last >= 0 {
+		control, payload = rest[:last], rest[last+1:]
+	}
+	params := glyphParseParams(control)
+	reply := glyphParseReplyMode(params)
+
+	cpRaw, ok := glyphParamGet(params, "cp")
+	if !ok || bytes.ContainsRune(cpRaw, ',') {
+		return
+	}
+	cp, ok := glyphParseCpStrict(cpRaw)
+	if !ok {
+		return
+	}
+	if !glyphInBlock(cp) {
+		t.glyphRegisterFail(cp, glyphErrOutOfNamespace, reply)
+		return
+	}
+
+	fmtName := "glyf"
+	if raw, ok := glyphParamGet(params, "fmt"); ok {
+		fmtName = string(raw)
+	}
+	if !t.glyphFormatSupported(fmtName) {
+		t.glyphRegisterFail(cp, glyphErrUnsupportedFormat, reply)
+		return
+	}
+
+	width := uint8(1)
+	if raw, ok := glyphParamGet(params, "width"); ok {
+		switch string(raw) {
+		case "1":
+			width = 1
+		case "2":
+			width = 2
 		default:
-			// Unknown format names reject (§3.3 parser-level malformed).
-			return e, glyphErrMalformed
+			t.glyphRegisterFail(cp, glyphErrMalformed, reply)
+			return
 		}
 	}
-	if val, ok := glyphOption(region, "upm"); ok {
-		v, valid := glyphParseU32(val)
+
+	if fmtName == "vg" {
+		entry, ok := t.glyphBuildVectorEntry(params, payload, width)
+		if !ok {
+			t.glyphRegisterFail(cp, entry.err, reply)
+			return
+		}
+		if err := t.glossary.register(cp, entry.entry); err != glyphErrNone {
+			t.glyphRegisterFail(cp, err, reply)
+			return
+		}
+		t.markFullyDamaged()
+		if glyphReplySuccess(reply) {
+			t.writePTY(glyphReply("r;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=0"))
+		}
+		return
+	}
+
+	entry, err := parseGlyphFont(params, payload, fmtName, width)
+	if err != glyphErrNone {
+		t.glyphRegisterFail(cp, err, reply)
+		return
+	}
+	if err := t.glossary.register(cp, entry); err != glyphErrNone {
+		t.glyphRegisterFail(cp, err, reply)
+		return
+	}
+	t.markFullyDamaged()
+	if glyphReplySuccess(reply) {
+		t.writePTY(glyphReply("r;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=0"))
+	}
+}
+
+type glyphVectorBuild struct {
+	entry glyphEntry
+	err   glyphErr
+}
+
+func (t *Crosswords) glyphBuildVectorEntry(params []glyphParam, payload []byte, width uint8) (glyphVectorBuild, bool) {
+	var out glyphVectorBuild
+	fit := uint8(glyphSizeContain)
+	if raw, ok := glyphParamGet(params, "fit"); ok {
+		switch string(raw) {
+		case "contain":
+			fit = uint8(glyphSizeContain)
+		case "cover":
+			fit = uint8(glyphSizeCover)
+		case "stretch":
+			fit = uint8(glyphSizeStretch)
+		default:
+			out.err = glyphErrMalformed
+			return out, false
+		}
+	}
+	alignH, alignV := uint8(glyphAlignCenterH), uint8(glyphAlignCenterV)
+	if raw, ok := glyphParamGet(params, "align"); ok {
+		parts := bytes.Split(raw, []byte(","))
+		if len(parts) != 2 {
+			out.err = glyphErrMalformed
+			return out, false
+		}
+		hRaw := gvTrim(parts[0])
+		vRaw := gvTrim(parts[1])
+		switch string(hRaw) {
+		case "start":
+			alignH = uint8(glyphAlignStartH)
+		case "center":
+			alignH = uint8(glyphAlignCenterH)
+		case "end":
+			alignH = uint8(glyphAlignEndH)
+		default:
+			out.err = glyphErrMalformed
+			return out, false
+		}
+		switch string(vRaw) {
+		case "start":
+			alignV = uint8(glyphAlignEndV) // SVG y-down start = top; Y-up End
+		case "center":
+			alignV = uint8(glyphAlignCenterV)
+		case "end":
+			alignV = uint8(glyphAlignStartV)
+		default:
+			out.err = glyphErrMalformed
+			return out, false
+		}
+	}
+	vbRaw, ok := glyphParamGet(params, "vb")
+	if !ok {
+		out.err = glyphErrMalformed
+		return out, false
+	}
+	vb, ok := parseGVViewBox(vbRaw)
+	if !ok {
+		out.err = glyphErrMalformed
+		return out, false
+	}
+	if len(bytes.Trim(payload, " ")) > glyphMaxPayloadBytes {
+		out.err = glyphErrPayloadTooLarge
+		return out, false
+	}
+	vec, err := parseGlyphVector(bytes.Trim(payload, " "), vb, fit)
+	if err != nil {
+		if errors.Is(err, errGVTooLarge) {
+			out.err = glyphErrOutlineTooLarge
+		} else {
+			out.err = glyphErrMalformed
+		}
+		return out, false
+	}
+	vec.Fit, vec.AlignH, vec.AlignV = fit, alignH, alignV
+	out.entry = glyphEntry{fmt: glyphFmtVG, vg: vec, upm: 1000, width: width, size: glyphSizeMode(fit), alignH: glyphAlignH(alignH), alignV: glyphAlignV(alignV)}
+	return out, true
+}
+
+func glyphParseDecU16(raw []byte) (uint32, bool) {
+	raw = glyphTrimSpace(raw)
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var v uint64
+	for _, b := range raw {
+		if b < '0' || b > '9' {
+			return 0, false
+		}
+		v = v*10 + uint64(b-'0')
+		if v > 0xffff {
+			return 0, false
+		}
+	}
+	return uint32(v), true
+}
+
+func glyphParseDecI16(raw []byte) (int32, bool) {
+	raw = glyphTrimSpace(raw)
+	neg := false
+	if len(raw) > 0 && raw[0] == '-' {
+		neg = true
+		raw = raw[1:]
+	}
+	v, ok := glyphParseDecU16(raw)
+	if !ok {
+		return 0, false
+	}
+	if neg {
+		if v > 1<<15 {
+			return 0, false
+		}
+		return -int32(v), true
+	}
+	if v >= 1<<15 {
+		return 0, false
+	}
+	return int32(v), true
+}
+
+func parseGlyphFont(params []glyphParam, payload []byte, fmtName string, width uint8) (glyphEntry, glyphErr) {
+	var e glyphEntry
+	upm := uint32(1000)
+	if raw, ok := glyphParamGet(params, "upm"); ok {
+		v, valid := glyphParseDecU16(raw)
 		if !valid {
 			return e, glyphErrMalformed
 		}
-		e.upm = v
-	} else {
-		e.upm = 1000
+		upm = v
 	}
-	if val, ok := glyphOption(region, "aw"); ok {
-		v, valid := glyphParseU32(val)
-		if !valid {
-			return e, glyphErrMalformed
-		}
-		e.aw = v
-		e.extentDeclared = true
-	} else {
-		e.aw = e.upm
-	}
-	if val, ok := glyphOption(region, "lh"); ok {
-		v, valid := glyphParseU32(val)
-		if !valid {
-			return e, glyphErrMalformed
-		}
-		e.lh = v
-		e.extentDeclared = true
-	} else {
-		e.lh = e.upm
-	}
-	if val, ok := glyphOption(region, "ymin"); ok {
-		v, valid := glyphParseI32(val)
-		if !valid {
-			return e, glyphErrMalformed
-		}
-		e.ymin = v
-		e.extentDeclared = true
-	}
-	if e.upm == 0 || e.aw == 0 || e.lh == 0 {
+	if upm == 0 {
 		return e, glyphErrMalformed
 	}
-	e.width = 1
-	if val, ok := glyphOption(region, "width"); ok {
-		switch {
-		case len(val) == 1 && val[0] == '1':
-			e.width = 1
-		case len(val) == 1 && val[0] == '2':
-			e.width = 2
-		default:
+	e.upm = upm
+
+	declared := false
+	aw := upm
+	if raw, ok := glyphParamGet(params, "aw"); ok {
+		v, valid := glyphParseDecU16(raw)
+		if !valid || v == 0 {
 			return e, glyphErrMalformed
 		}
+		aw = v
+		declared = true
 	}
-	if val, ok := glyphOption(region, "size"); ok {
-		switch string(val) {
+	lh := upm
+	if raw, ok := glyphParamGet(params, "lh"); ok {
+		v, valid := glyphParseDecU16(raw)
+		if !valid || v == 0 {
+			return e, glyphErrMalformed
+		}
+		lh = v
+		declared = true
+	}
+	var ymin int32
+	if raw, ok := glyphParamGet(params, "ymin"); ok {
+		v, valid := glyphParseDecI16(raw)
+		if !valid {
+			return e, glyphErrMalformed
+		}
+		ymin = v
+		declared = true
+	}
+	e.aw, e.lh, e.ymin, e.extentDeclared = aw, lh, ymin, declared
+	e.width = width
+	e.size = glyphSizeContain
+	if raw, ok := glyphParamGet(params, "size"); ok {
+		switch string(raw) {
 		case "contain":
 			e.size = glyphSizeContain
 		case "height":
@@ -228,109 +552,109 @@ func parseGlyphEntry(region, sub []byte) (glyphEntry, glyphErr) {
 		default:
 			return e, glyphErrMalformed
 		}
-	} // absent size stays contain (v1.12 default)
+	}
 	e.alignH, e.alignV = glyphAlignCenterH, glyphAlignCenterV
-	if val, ok := glyphOption(region, "align"); ok {
-		h, v, valid := glyphParseAlign(val)
+	if raw, ok := glyphParamGet(params, "align"); ok {
+		h, v, valid := glyphParseAlign(raw)
 		if !valid {
 			return e, glyphErrMalformed
 		}
 		e.alignH, e.alignV = h, v
 	}
-	if val, ok := glyphOption(region, "pad"); ok {
-		p, valid := glyphParsePad(val)
+	if raw, ok := glyphParamGet(params, "pad"); ok {
+		p, valid := glyphParsePad(raw)
 		if !valid {
 			return e, glyphErrMalformed
 		}
 		e.pad = p
 	}
-	if fmtVal == "colrv0" || fmtVal == "colrv1" {
-		rec, err := decodeGlyphWirePayload(sub)
-		if err != glyphErrNone {
-			return e, err
-		}
-		container, terr := decodeColrv0Container(rec, fmtVal == "colrv1")
+
+	payload = glyphTrimSpace(payload)
+	encodedCap := (glyphMaxPayloadBytes + 2) / 3 * 4
+	if len(payload) > encodedCap {
+		return e, glyphErrPayloadTooLarge
+	}
+	rawBytes := make([]byte, base64.StdEncoding.DecodedLen(len(payload)))
+	n, err := base64.StdEncoding.Decode(rawBytes, payload)
+	if err != nil {
+		return e, glyphErrMalformed
+	}
+	raw := rawBytes[:n]
+	if len(raw) > glyphMaxPayloadBytes {
+		return e, glyphErrPayloadTooLarge
+	}
+	if len(raw) == 0 {
+		return e, glyphErrMalformed
+	}
+	switch fmtName {
+	case "colrv0", "colrv1":
+		colrv1 := fmtName == "colrv1"
+		container, terr := decodeColrv0Container(raw, colrv1)
 		if terr != glyphErrNone {
 			return e, terr
 		}
-		if fmtVal == "colrv1" {
+		if colrv1 {
 			if terr := validateColrv1Header(container.colr); terr != glyphErrNone {
 				return e, terr
 			}
-		}
-		if fmtVal == "colrv0" {
-			e.fmt = glyphFmtColrv0
-		} else {
 			e.fmt = glyphFmtColrv1
+		} else {
+			e.fmt = glyphFmtColrv0
 		}
 		e.colrv0 = container
-		return e, glyphErrNone // no mono record; placement uses base outline
-	}
-	rec, err := decodeGlyfPayload(sub)
-	if err != glyphErrNone {
-		return e, err
-	}
-	e.record = rec
-	return e, glyphErrNone
-}
-
-// decodeGlyphWirePayload base64-decodes the payload under the sec 6.2 cap.
-func decodeGlyphWirePayload(sub []byte) ([]byte, glyphErr) {
-	last := bytes.LastIndexByte(sub, ';')
-	payload := sub[last+1:]
-	if base64.StdEncoding.DecodedLen(len(payload)) > glyphMaxPayloadBytes {
-		return nil, glyphErrPayloadTooLarge
-	}
-	out := make([]byte, base64.StdEncoding.DecodedLen(len(payload)))
-	n, err := base64.StdEncoding.Decode(out, payload)
-	if err != nil {
-		return nil, glyphErrMalformed
-	}
-	return out[:n], glyphErrNone
-}
-
-// decodeGlyfPayload: mono wrapper, cap-gated decode + sec 8.2 audit.
-func decodeGlyfPayload(sub []byte) ([]byte, glyphErr) {
-	rec, err := decodeGlyphWirePayload(sub)
-	if err != glyphErrNone {
-		return nil, err
-	}
-	if err := auditGlyfRecord(rec); err != glyphErrNone {
-		return nil, err
-	}
-	return rec, glyphErrNone
-}
-
-// glyphOption: last key=value value; callers pass sub[2:last].
-func glyphOption(region []byte, key string) ([]byte, bool) {
-	rest := region
-	var val []byte
-	found := false
-	for len(rest) > 0 {
-		end := bytes.IndexByte(rest, ';')
-		if end < 0 {
-			end = len(rest)
+		return e, glyphErrNone
+	default:
+		if err := auditGlyfRecord(raw); err != glyphErrNone {
+			return e, err
 		}
-		seg := rest[:end]
-		if eq := bytes.IndexByte(seg, '='); eq >= 0 && string(seg[:eq]) == key {
-			val, found = seg[eq+1:], true
-		}
-		if end == len(rest) {
-			break
-		}
-		rest = rest[end+1:]
+		e.fmt = glyphFmtGlyf
+		e.record = raw
+		return e, glyphErrNone
 	}
-	return val, found
 }
 
-// glyphParseCpFrom parses cp; failure echoes cp=0 as malformed.
-func glyphParseCpFrom(region []byte) (uint32, bool) {
-	val, ok := glyphOption(region, "cp")
-	if !ok {
-		return 0, false
+func (t *Crosswords) glyphClear(rest []byte) {
+	params := glyphParseParams(rest)
+	reply := glyphParseReplyMode(params)
+	cpRaw, hasCp := glyphParamGet(params, "cp")
+	if hasCp {
+		if bytes.ContainsRune(cpRaw, ',') {
+			return
+		}
+		cp, ok := glyphParseCpStrict(cpRaw)
+		if !ok {
+			return
+		}
+		if !glyphInBlock(cp) {
+			if glyphReplyError(reply) {
+				t.writePTY(glyphReply("c;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=1;reason=out_of_namespace"))
+			}
+			return
+		}
+		if err := t.glossary.delete(cp); err != glyphErrNone {
+			if glyphReplyError(reply) {
+				t.writePTY(glyphReply("c;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=1;reason=" + err.reason()))
+			}
+			return
+		}
+		t.markFullyDamaged()
+		if glyphReplySuccess(reply) {
+			t.writePTY(glyphReply("c;cp=" + strconv.FormatUint(uint64(cp), 16) + ";status=0"))
+		}
+		return
 	}
-	return glyphParseCp(val)
+	t.glossary.clear()
+	t.markFullyDamaged()
+	if glyphReplySuccess(reply) {
+		t.writePTY(glyphReply("c;status=0"))
+	}
 }
+
+// SetGlyphSystemProbe installs the q system probe; nil = glossary-only.
+func (t *Crosswords) SetGlyphSystemProbe(f func(rune) bool) { t.glyphSystemProbe = f }
+
+// SetGlyphGraphemeProbe installs the q;grapheme= system probe; nil omits cap=grapheme and answers unsupported.
+func (t *Crosswords) SetGlyphGraphemeProbe(f func([]rune) bool) { t.glyphGraphemeProbe = f }
 
 // glyphParseUint parses val strictly, like stdlib ParseUint.
 func glyphParseUint(val []byte, radix int, bits uint) (uint64, bool) {
@@ -362,7 +686,7 @@ func glyphParseUint(val []byte, radix int, bits uint) (uint64, bool) {
 	return v, true
 }
 
-// glyphParseCp reads a hex u21 codepoint; surrogates pass like ghostty.
+// glyphParseCp reads a hex u21 codepoint; surrogates pass like ghostty (legacy helper).
 func glyphParseCp(val []byte) (uint32, bool) {
 	v, ok := glyphParseUint(val, 16, 21)
 	if !ok {
@@ -397,7 +721,6 @@ func glyphParseI32(val []byte) (int32, bool) {
 	if !ok {
 		return 0, false
 	}
-	// Range window [-2147483648, 2147483647]: the sign-fold rejects early.
 	if neg {
 		if v == 1<<31 {
 			return -2147483648, true
@@ -413,33 +736,13 @@ func glyphParseI32(val []byte) (int32, bool) {
 	return 0, false
 }
 
-// glyphParseReply: reply modes 0/1/2; unknown falls back to reply=1.
-func glyphParseReply(val []byte) (uint8, bool) {
-	if len(val) != 1 {
-		return glyphReplyAll, false
-	}
-	switch val[0] {
-	case '0':
-		return glyphReplyNone, true
-	case '1':
-		return glyphReplyAll, true
-	case '2':
-		return glyphReplyFailures, true
-	}
-	return glyphReplyAll, false
-}
-
 // glyphParseAlign reads h,v; a third comma segment rejects.
 func glyphParseAlign(val []byte) (glyphAlignH, glyphAlignV, bool) {
-	h, rest, ok := bytes.Cut(val, []byte(","))
-	if !ok {
+	parts := bytes.Split(val, []byte(","))
+	if len(parts) != 2 {
 		return 0, 0, false
 	}
-	v, tail, hasThird := bytes.Cut(rest, []byte(","))
-	if hasThird {
-		return 0, 0, false
-	}
-	_ = tail
+	h, v := gvTrim(parts[0]), gvTrim(parts[1])
 	var ah glyphAlignH
 	switch string(h) {
 	case "start":
@@ -467,7 +770,6 @@ func glyphParseAlign(val []byte) (glyphAlignH, glyphAlignV, bool) {
 	return ah, av, true
 }
 
-// glyphParsePad: top,right,bottom,left in [0,1]; degenerates reset.
 func glyphParsePad(val []byte) (glyphPad, bool) {
 	parts := bytes.Split(val, []byte(","))
 	if len(parts) != 4 {
@@ -475,8 +777,8 @@ func glyphParsePad(val []byte) (glyphPad, bool) {
 	}
 	var f [4]float64
 	for i, part := range parts {
-		v, ok := glyphParseFraction(part)
-		if !ok {
+		v, err := strconv.ParseFloat(string(gvTrim(part)), 64)
+		if err != nil || v < 0 || v > 1 {
 			return glyphPad{}, false
 		}
 		f[i] = v
@@ -485,54 +787,4 @@ func glyphParsePad(val []byte) (glyphPad, bool) {
 		return glyphPad{}, true
 	}
 	return glyphPad{top: f[0], right: f[1], bottom: f[2], left: f[3]}, true
-}
-
-// glyphParseFraction: restricted [0,1] decimal reader, no exponent.
-func glyphParseFraction(val []byte) (float64, bool) {
-	v := val
-	neg := false
-	if len(v) > 0 && (v[0] == '+' || v[0] == '-') {
-		neg = v[0] == '-'
-		v = v[1:]
-	}
-	var intPart float64
-	i := 0
-	sawDigit := false
-	for i < len(v) && v[i] != '.' {
-		d := v[i]
-		if d < '0' || d > '9' {
-			return 0, false
-		}
-		intPart = intPart*10 + float64(d-'0')
-		sawDigit = true
-		i++
-	}
-	var frac uint64
-	var scale uint64 = 1
-	if i < len(v) {
-		i++ // point itself; trailing digits optional per ghostty ("1." valid)
-		for i < len(v) {
-			d := v[i]
-			if d < '0' || d > '9' {
-				return 0, false
-			}
-			// only the first 15 fractional digits accumulate, rest validate.
-			if scale < 1_000_000_000_000_000 {
-				frac = frac*10 + uint64(d-'0')
-				scale *= 10
-			}
-			i++
-		}
-	}
-	if !sawDigit {
-		return 0, false
-	}
-	f := intPart + float64(frac)/float64(scale)
-	if neg {
-		f = -f
-	}
-	if f < 0 || f > 1 {
-		return 0, false
-	}
-	return f, true
 }

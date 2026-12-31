@@ -208,8 +208,9 @@ func (a *App) setSettingLightOpt(on bool) {
 	a.saveSettings()
 }
 
-// The spawn-policy setters save only: the running PTY keeps its process,
-// directory and ring; Start → Restart shell applies them now.
+// The spawn-policy setters save only: the running PTY keeps its process
+// and directory; Start → Restart shell applies them now. Lowering
+// scrollback trims live histories in place (setSettingScrollback).
 func (a *App) setSettingShell(shell string) {
 	a.mu.Lock()
 	a.termShell = strings.TrimSpace(shell)
@@ -230,6 +231,14 @@ func (a *App) setSettingScrollback(n int) {
 	a.mu.Lock()
 	a.termScrollback = config.ClampScrollback(n)
 	a.mu.Unlock()
+	// Lowering the cap trims live scrollback in place; raising it applies to
+	// the next shell (existing rings keep their configured cap).
+	limit := a.termScrollbackLines()
+	for _, w := range a.hostWindows() {
+		for _, tv := range w.termTabs {
+			tv.TrimScrollback(limit)
+		}
+	}
 	a.saveSettings()
 	a.refreshSettingWindows()
 }

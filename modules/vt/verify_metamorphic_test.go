@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/vt/grid"
 )
@@ -47,12 +48,22 @@ func (f *fnv1a) flag(ok bool) {
 }
 
 func (f *fnv1a) color(c grid.Color) {
-	f.b(uint8(c.Kind))
-	f.b(c.Index)
-	f.b(c.R)
-	f.b(c.G)
-	f.b(c.B)
-	f.u16(uint16(c.Named))
+	f.b(uint8(c.Kind()))
+	var index, red, green, blue byte
+	var named uint16
+	switch c.Kind() {
+	case grid.ColorSpec:
+		red, green, blue = c.R(), c.G(), c.B()
+	case grid.ColorIndexed:
+		index = c.Index()
+	case grid.ColorNamed:
+		named = uint16(c.Named())
+	}
+	f.b(index)
+	f.b(red)
+	f.b(green)
+	f.b(blue)
+	f.u16(named)
 }
 
 // str folds a string with an explicit 0 terminator (URI payloads).
@@ -75,8 +86,8 @@ func (f *fnv1a) cell(c grid.RenderCell) {
 		return
 	}
 	f.b(1)
-	f.u16(uint16(len(c.Extra.Zerowidth)))
-	for _, z := range c.Extra.Zerowidth {
+	f.u16(uint16(utf8.RuneCountInString(c.Extra.ZeroWidth)))
+	for _, z := range c.Extra.ZeroWidth {
 		f.rune(z)
 	}
 	f.flag(c.Extra.Hyperlink != nil)
@@ -170,30 +181,10 @@ func vfSampled(n int) bool {
 	return k&sampleBits == 0
 }
 
-// vfStashBulkDivergence reports whether the 2-byte stream sits in the DECLARED stash×bulk UTF-8 divergence class — the exact 128 (of 65,792) streams where the ground RUN path and the per-byte PARTIAL stash path produce different screens: whole-feed prints one U+FFFD and reprocesses the 2nd byte as bare C1, per-byte resolves the stash invalid and emits NOTHING. The engines diverge identically whole-vs-per-byte — pairwise lockstep, so a one-sided fix would break the oracle byte-parity red-line; any divergence OUTSIDE this predicate is a fresh regression. Classes: lead 0xE0 + 2nd 0x80..0x9F (32), 0xED + 0xA0..0xBF (32), 0xF0 + 0x80..0x8F (16), 0xF4 + 0x90..0xBF (48).
-func vfStashBulkDivergence(n int) bool {
-	stream := vfStream(n)
-	if len(stream) != 2 {
-		return false
-	}
-	lo, hi := stream[0], stream[1]
-	switch lo {
-	case 0xE0:
-		return hi >= 0x80 && hi <= 0x9F
-	case 0xED:
-		return hi >= 0xA0 && hi <= 0xBF
-	case 0xF0:
-		return hi >= 0x80 && hi <= 0x8F
-	case 0xF4:
-		return hi >= 0x90 && hi <= 0xBF
-	}
-	return false
-}
-
 // vfStats is one worker's tallies; each goroutine owns a slot so there is no shared counter to lock (the parent reads all slots after Wait).
 type vfStats struct {
-	p2, p3, allowed int
-	failure         string // first property violation in this worker's range
+	p2, p3  int
+	failure string // first property violation in this worker's range
 }
 
 // vfSurface is newFuzzSurface without the t.Fatalf: a worker goroutine may not call FailNow, so construction errors come back as values.
@@ -252,14 +243,9 @@ func vfRunRange(ns []int, st *vfStats) {
 			sc.Inject([]byte{part})
 		}
 		if fpChunk := fingerprintSurface(sc); fpChunk != fpWhole {
-			if vfStashBulkDivergence(n) {
-				// Declared class (see vfStashBulkDivergence); counted so the ledger/allowlist stays honest, never silently widened.
-				st.allowed++
-			} else {
-				st.failure = fmt.Sprintf("P2 chunk invariance: stream n=%d %q\n fp(whole)=%#016x fp(chunked)=%#016x (not in the declared stash×bulk class)",
-					n, hexStream(stream), fpWhole, fpChunk)
-				return
-			}
+			st.failure = fmt.Sprintf("P2 chunk invariance: stream n=%d %q\n fp(whole)=%#016x fp(chunked)=%#016x",
+				n, hexStream(stream), fpWhole, fpChunk)
+			return
 		}
 		st.p2++
 	}
@@ -294,11 +280,10 @@ func vfNodeRun(t *testing.T, ns []int) {
 		wg.Wait()
 	}
 
-	p2, p3, allowed := 0, 0, 0
+	p2, p3 := 0, 0
 	for _, st := range stats {
 		p2 += st.p2
 		p3 += st.p3
-		allowed += st.allowed
 	}
 	for _, st := range stats {
 		if st.failure != "" {
@@ -306,12 +291,8 @@ func vfNodeRun(t *testing.T, ns []int) {
 		}
 	}
 	elapsed := time.Since(t0)
-	// The shrink hint is meaningful only over the FULL space (the short tier's hash-ordered prefix deliberately catches none of the class).
-	if len(ns) == vfStreams && allowed == 0 {
-		t.Logf("P2 declared-divergence count is 0: the stash×bulk class now agrees — shrink/remove vfStashBulkDivergence")
-	}
-	t.Logf("metamorphic run: streams=%d p2(chunked)=%d p3(damage)=%d declared-divergent=%d in %s (%.0f streams/s)",
-		len(ns), p2, p3, allowed, elapsed.Round(time.Millisecond),
+	t.Logf("metamorphic run: streams=%d p2(chunked)=%d p3(damage)=%d in %s (%.0f streams/s)",
+		len(ns), p2, p3, elapsed.Round(time.Millisecond),
 		float64(len(ns))/elapsed.Seconds())
 }
 

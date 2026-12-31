@@ -219,7 +219,7 @@ func TestPromptStartCol0EndsWrapAbove(t *testing.T) {
 	if c := term.grid.Row(0).Last(); c != nil && c.WrapLine() {
 		t.Fatal("133;A at col 0 left the row above still wrapped")
 	}
-	if mark := term.grid.Row(1).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(1).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("A mark=%v, want Prompt on the landed row", mark)
 	}
 	// 133;P at column 0 must NOT drop the wrap above (shells repaint wrapped prompt rows with it at col 0).
@@ -227,7 +227,7 @@ func TestPromptStartCol0EndsWrapAbove(t *testing.T) {
 	if c := term.grid.Cell(grid.NewPos(2, term.grid.LastColumn())); c.Wide() != grid.WideLeadingSpacer || !c.WrapLine() {
 		t.Fatalf("133;P dropped the row above's wrap: wide=%d wrap=%v", int(c.Wide()), c.WrapLine())
 	}
-	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(3).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("P mark=%v, want Prompt", mark)
 	}
 }

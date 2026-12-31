@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/antgroup/hugescm/modules/strengthen"
 	"github.com/antgroup/hugescm/pkg/version"
@@ -125,6 +127,14 @@ func (s *Session) Cols() uint16 { return s.cols }
 
 func (s *Session) Rows() uint16 { return s.rows }
 
+// Size returns the live PTY window size, including pixel dimensions when the backend reports them.
+func (s *Session) Size() (Size, error) {
+	if t, ok := s.ptmx.(*Terminal); ok {
+		return t.Size()
+	}
+	return Size{}, errors.ErrUnsupported
+}
+
 // Title returns the spawn-time default tab title ("" = the frontend keeps its generic placeholder).
 func (s *Session) Title() string { return s.title }
 
@@ -137,6 +147,14 @@ func (s *Session) Write(p []byte) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.ptmx.Write(p)
+}
+
+// SetReadDeadline sets when Read fails, including a Read already in progress; zero clears it.
+func (s *Session) SetReadDeadline(t time.Time) error {
+	if d, ok := s.ptmx.(interface{ SetReadDeadline(time.Time) error }); ok {
+		return d.SetReadDeadline(t)
+	}
+	return errors.ErrUnsupported
 }
 
 // Close stops the platform watcher and closes the PTY master.
@@ -245,10 +263,13 @@ type startResult struct {
 
 // Start creates a PTY session; empty shell/args take platform defaults, and an empty cwd inherits basco's.
 func (m *Manager) Start(ctx context.Context, shell, cwd string, args []string, env []string, cols, rows uint16, opts ...StartOption) (*Session, error) {
-	id := NewToken()
 	var so startOptions
 	for _, opt := range opts {
 		opt(&so)
+	}
+	id := so.token
+	if id == "" {
+		id = NewToken()
 	}
 
 	// startSession resolves an empty shell to the platform default so the tab title can name the actual command.
@@ -285,8 +306,8 @@ func (m *Manager) Get(id string) (SessionPort, bool) {
 }
 
 // GetByCap resolves an opaque capability token to its session so the call site never handles the guessable "pty-N" form.
-func (m *Manager) GetByCap(token string) (SessionPort, bool) {
-	return m.Get(token)
+func (m *Manager) GetByCap(capName string) (SessionPort, bool) {
+	return m.Get(capName)
 }
 
 // CwdOf returns the live working directory of the child shell (Linux /proc, mac libproc; "" on any miss).
@@ -377,7 +398,7 @@ func ResolveCWD(cwd string) (string, error) {
 	return resolveCWD(cwd)
 }
 
-// titleFor builds a default tab title from shell basename + $HOME-contracted cwd (e.g. "zsh — ~/projects"); "" keeps the generic placeholder.
+// titleFor builds a default tab title from shell basename + $HOME-contracted cwd (e.g. "zsh ~/projects"); "" keeps the generic placeholder.
 func titleFor(shell, cwd string) string {
 	base := filepath.Base(shell)
 	if base == "" || base == "." || base == string(filepath.Separator) {
@@ -396,7 +417,7 @@ func titleFor(shell, cwd string) string {
 
 	switch {
 	case base != "" && wd != "":
-		return base + " — " + wd
+		return base + " " + wd
 	case base != "":
 		return base
 	case wd != "":

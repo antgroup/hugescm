@@ -39,6 +39,7 @@ type pageState struct {
 	sync                      syncState
 	cursorShape               CursorShape
 	precedingChar             rune
+	pendingPrepend            []rune
 	apcBuf, sosBuf, pmBuf     []byte
 	sixel                     *sixelParser
 	decrqssActive             bool
@@ -90,6 +91,32 @@ func (t *Crosswords) Pages() []grid.Page {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// MaxHistorySize returns the largest history length across live pages.
+func (t *Crosswords) MaxHistorySize() int {
+	h := t.mainGrid.HistorySize()
+	if x := t.inactiveGrid.HistorySize(); x > h {
+		h = x
+	}
+	for _, g := range t.extraPages {
+		if x := g.HistorySize(); x > h {
+			h = x
+		}
+	}
+	return h
+}
+
+// TrimHistoryTo drops oldest history beyond limit on every page, preserving configured caps.
+func (t *Crosswords) TrimHistoryTo(limit int) {
+	if limit < 0 {
+		limit = 0
+	}
+	t.mainGrid.TrimHistoryTo(limit)
+	t.inactiveGrid.TrimHistoryTo(limit)
+	for _, g := range t.extraPages {
+		g.TrimHistoryTo(limit)
+	}
 }
 
 // NewPage allocates a parked console screen buffer at the active page's size.
@@ -286,9 +313,11 @@ func (t *Crosswords) savePageState() pageState {
 		modifyOtherKeys:   t.modifyOtherKeys,
 		osc133:            t.osc133,
 		osc133Redraw:      t.osc133Redraw,
+		pendingCommand:    t.pendingCommand,
 		sync:              t.sync,
 		cursorShape:       t.cursorShape,
 		precedingChar:     t.precedingChar,
+		pendingPrepend:    append([]rune(nil), t.pendingPrepend...),
 		apcBuf:            t.apcBuf,
 		sosBuf:            t.sosBuf,
 		pmBuf:             t.pmBuf,
@@ -329,6 +358,7 @@ func (t *Crosswords) loadPageState(p pageState) {
 	t.sync = p.sync
 	t.cursorShape = p.cursorShape
 	t.precedingChar = p.precedingChar
+	t.pendingPrepend = append(t.pendingPrepend[:0], p.pendingPrepend...)
 	t.apcBuf = p.apcBuf
 	t.sosBuf = p.sosBuf
 	t.pmBuf = p.pmBuf
@@ -374,5 +404,6 @@ func (t *Crosswords) resetPage() {
 	t.keyboardModeStack = [keyboardModeStackMaxDepth]uint8{}
 	t.keyboardModeIdx = 0
 	t.modifyOtherKeys = 0
+	t.pointers = nil
 	t.markFullyDamaged()
 }

@@ -38,10 +38,10 @@ func (v BufferView) Lines() int { return v.lines }
 // StyleAlloc interns style into the backing grid's table.
 func (v BufferView) StyleAlloc(s Style) uint32 { return v.g.StyleAlloc(s) }
 
-// Row returns buffer row y; an unwritten below-viewport row returns nil unless create allocates it.
-func (v BufferView) Row(y int, create bool) *Row {
+// Row returns buffer row y; an unwritten below-viewport row is invalid unless create allocates it.
+func (v BufferView) Row(y int, create bool) RowRef {
 	if y < 0 || y >= v.lines {
-		return nil
+		return RowRef{}
 	}
 	return v.g.bufferRow(Line(int32(y-v.origin)), create)
 }
@@ -73,13 +73,13 @@ func (v BufferView) detachCell(x, y int) {
 		case WideSpacer:
 			if x > 0 {
 				if lead, ok := v.Cell(x-1, y); ok {
-					v.put(x-1, y, MakeCell(0, lead.StyleID(), 0, lead.Marks()&FlagWrapLine, WideNarrow))
+					v.put(x-1, y, MakeCell(0, lead.StyleID(), 0, lead.RebuildMarks(), WideNarrow))
 				}
 			}
 		case WideWide:
 			if x+1 < v.cols {
 				if tail, ok := v.Cell(x+1, y); ok {
-					v.put(x+1, y, MakeCell(0, tail.StyleID(), 0, tail.Marks()&FlagWrapLine, WideNarrow))
+					v.put(x+1, y, MakeCell(0, tail.StyleID(), 0, tail.RebuildMarks(), WideNarrow))
 				}
 			}
 		}
@@ -131,9 +131,9 @@ func (v BufferView) WriteChars(x, y int, chars []rune, widths []uint8) (Rect, in
 		minY, maxY = min(minY, y), max(maxY, y)
 	}
 	for i, ch := range chars {
-		w := int(widths[i])
-		if w != 2 {
-			w = 1
+		w := 1
+		if i < len(widths) && widths[i] == 2 {
+			w = 2
 		}
 		if x >= cols {
 			x, y = 0, y+1
@@ -145,22 +145,22 @@ func (v BufferView) WriteChars(x, y int, chars []rune, widths []uint8) (Rect, in
 		switch {
 		case w == 2 && x == cols-1:
 			// A wide glyph has no pair at the margin: one space, matching the console model.
-			v.put(x, y, MakeCell(' ', old.StyleID(), 0, old.Marks()&FlagWrapLine, WideNarrow))
+			v.put(x, y, MakeCell(' ', old.StyleID(), 0, old.RebuildMarks(), WideNarrow))
 			touch(x, y)
 			x++
 			written++
 		case w == 2:
 			v.detachCell(x, y)
 			v.detachCell(x+1, y)
-			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideWide))
-			v.put(x+1, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideSpacer))
+			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideWide))
+			v.put(x+1, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideSpacer))
 			touch(x, y)
 			touch(x+1, y)
 			x += 2
 			written++
 		default:
 			v.detachCell(x, y)
-			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideNarrow))
+			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideNarrow))
 			touch(x, y)
 			x++
 			written++
@@ -197,22 +197,22 @@ func (v BufferView) FillChars(x, y int, ch rune, width, n int) (Rect, int) {
 		old, _ := v.Cell(x, y)
 		switch {
 		case width == 2 && x+1 >= cols:
-			v.put(x, y, MakeCell(' ', old.StyleID(), 0, old.Marks()&FlagWrapLine, WideNarrow))
+			v.put(x, y, MakeCell(' ', old.StyleID(), 0, old.RebuildMarks(), WideNarrow))
 			touch(x, y)
 			written++
 			x++
 		case width == 2:
 			v.detachCell(x, y)
 			v.detachCell(x+1, y)
-			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideWide))
-			v.put(x+1, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideSpacer))
+			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideWide))
+			v.put(x+1, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideSpacer))
 			touch(x, y)
 			touch(x+1, y)
 			written++
 			x += 2
 		default:
 			v.detachCell(x, y)
-			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.Marks()&FlagWrapLine, WideNarrow))
+			v.put(x, y, MakeCell(ch, old.StyleID(), 0, old.RebuildMarks(), WideNarrow))
 			touch(x, y)
 			written++
 			x++
@@ -364,18 +364,18 @@ func (g *Grid) DropRightFrom(col int) {
 	}
 	for _, line := range cut {
 		if c, ok := g.bufferCell(line, col-1); ok && c.Wide() == WideWide {
-			g.putBufferCell(line, col-1, MakeCell(0, c.StyleID(), c.ExtrasID(), c.Marks()&FlagWrapLine, WideNarrow))
+			g.putBufferCell(line, col-1, MakeCell(0, c.StyleID(), c.ExtrasID(), c.RebuildMarks(), WideNarrow))
 		}
 	}
 }
 
 // bufferRow resolves a logical line to its row without implicit creation unless asked.
-func (g *Grid) bufferRow(line Line, create bool) *Row {
+func (g *Grid) bufferRow(line Line, create bool) RowRef {
 	if line >= Line(int32(g.ScreenLines())) {
 		return g.belowRow(line, create)
 	}
 	if line < g.TopmostLine() {
-		return nil
+		return RowRef{}
 	}
 	return g.raw.Row(line)
 }
@@ -389,7 +389,7 @@ func (g *Grid) bufferCell(line Line, x int) (Cell, bool) {
 		return g.rightCell(line, x)
 	}
 	row := g.bufferRow(line, false)
-	if row == nil || x >= row.Len() {
+	if !row.Valid() || x >= row.Len() {
 		return 0, false
 	}
 	return row.At(Column(x)), true
@@ -404,7 +404,7 @@ func (g *Grid) putBufferCell(line Line, x int, c Cell) {
 		g.setRightCell(line, x, c)
 		return
 	}
-	if row := g.bufferRow(line, true); row != nil && x < row.Len() {
+	if row := g.bufferRow(line, true); row.Valid() && x < row.Len() {
 		row.Put(Column(x), c)
 	}
 }
@@ -431,19 +431,26 @@ func (g *Grid) preserveOverflowColumns(columns int) {
 		g.parkOverflow(g.raw.Row(line), int(line), columns)
 	}
 	for key, row := range g.below {
-		g.parkOverflow(row, key-g.belowShift, columns)
+		g.parkOverflow(row.ref(), key-g.belowShift, columns)
 	}
 }
 
 // parkOverflow moves one row's cells at or beyond columns into the sparse right store.
-func (g *Grid) parkOverflow(row *Row, line, columns int) {
-	if row == nil {
+func (g *Grid) parkOverflow(row RowRef, line, columns int) {
+	if !row.Valid() {
 		return
 	}
-	for x := columns; x < min(row.Len(), row.occ); x++ {
-		if c := row.Inner[x]; c != 0 {
-			g.setRightCell(Line(int32(line)), x, c)
+	cells := row.All()
+	limit := min(row.Len(), row.Occ())
+	if columns >= limit {
+		return
+	}
+	fill := growFillCell(cells, columns)
+	for x := columns; x < limit; x++ {
+		if cells[x] == fill {
+			continue
 		}
+		g.setRightCell(Line(int32(line)), x, cells[x])
 	}
 }
 
@@ -464,21 +471,21 @@ func (g *Grid) ReanchorBelow(delta int) { g.belowShift -= delta }
 
 // belowRow resolves a line at or below the viewport bottom to the sparse below store; keys are
 // line+belowShift so scrolling promotes rows without rekeying the map.
-func (g *Grid) belowRow(line Line, create bool) *Row {
+func (g *Grid) belowRow(line Line, create bool) RowRef {
 	key := int(line) + g.belowShift
 	if r, ok := g.below[key]; ok {
-		return r
+		return r.ref()
 	}
 	if !create {
-		return nil
+		return RowRef{}
 	}
 	r := NewRow(g.columns)
 	r.Reset(g.resetFill())
 	if g.below == nil {
-		g.below = make(map[int]*Row)
+		g.below = make(map[int]*RowBuf)
 	}
 	g.below[key] = &r
-	return &r
+	return r.ref()
 }
 
 // ScrollCount reports full-window scroll positions since tracking began (the console buffer origin).
@@ -507,7 +514,7 @@ func (g *Grid) promoteBelow(positions int) {
 			continue
 		}
 		delete(g.below, key)
-		*g.raw.Row(Line(int32(screen - n + i))) = *row
+		g.raw.setRowFromBuf(Line(int32(screen-n+i)), *row)
 		promoted++
 	}
 	g.belowShift += positions
@@ -553,7 +560,7 @@ func (g *Grid) ClearBelow() {
 // resizeBelowColumns grows or truncates stored below rows to columns.
 func (g *Grid) resizeBelowColumns(columns int) {
 	for _, row := range g.below {
-		if len(row.Inner) < columns {
+		if len(row.Cells) < columns {
 			row.Grow(columns)
 		} else {
 			row.TruncateColumns(columns)

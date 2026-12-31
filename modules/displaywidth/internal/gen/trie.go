@@ -87,7 +87,7 @@ func WriteTrieGo(trie *triegen.Trie, outputPath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = dst.Close() }() // best-effort close
+	defer dst.Close() // nolint:errcheck // best-effort close
 
 	_, err = dst.Write(formatted)
 	if err != nil {

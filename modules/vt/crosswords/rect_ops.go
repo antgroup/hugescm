@@ -1,4 +1,5 @@
 // VT420 rectangle operations: DECCRA (`$v`, copy), DECERA (`$z`, erase), DECFRA (`$x`, fill) and DECSERA (`${`, selective erase). Coordinates are 1-based inclusive, clamp to the screen, ignore the margins and never move the cursor; DECOM offsets a request by the scrolling region's top-left. DECSERA skips cells carrying the guard flag while the remembered class is DEC (xterm's answer: ISO-SPA cells erase, DECSCA cells do not).
+
 package crosswords
 
 import (

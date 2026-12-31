@@ -1,4 +1,5 @@
 // scanners.go — the parser's shared scan-and-decode helpers: the byte-class RUN SCANNERS live behind find* entry points provided by scanners_std.go (SWAR, the default) or scanners_simd.go (the serowsimd-gated vector path over the always-compiled swar baseline in scanners_swar.go); this file keeps the UTF-8 machinery both builds share.
+
 package parser
 
 // maximalSubpart returns the length of the maximal valid subpart of a UTF-8 sequence starting at p[0] (Unicode Table 3-7 / W3C "U+FFFD Substitution of Maximal Subparts"); each maximal subpart maps to exactly one U+FFFD when reporting invalid input.
@@ -48,6 +49,20 @@ func maximalSubpart(p []byte) int {
 		valid++
 	}
 	return valid
+}
+
+// utf8ExpectedLen returns the sequence length for a valid multi-byte UTF-8 lead, else 1.
+func utf8ExpectedLen(lead byte) int {
+	switch {
+	case lead >= 0xC2 && lead <= 0xDF:
+		return 2
+	case lead >= 0xE0 && lead <= 0xEF:
+		return 3
+	case lead >= 0xF0 && lead <= 0xF4:
+		return 4
+	default:
+		return 1
+	}
 }
 
 // trimValidPartialUTF8 returns the length of input excluding any trailing valid-so-far UTF-8 sequence. Bytes forming an invalid lead (<0xC2 or >0xF4) at the tail are NOT trimmed — left in place so the MSP-aware decode loop replaces them with U+FFFD.

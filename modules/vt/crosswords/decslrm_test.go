@@ -88,8 +88,8 @@ func TestDecslrmLeftAndRight(t *testing.T) {
 	feed(term, cup(0, 1))
 	feed(term, "\x1b[1L")
 	eraseRWantRows(t, term, "  C", "ABF", "DEI", "GH")
-	// NB: basco's IL does NOT land the cursor on the slice (ghostty's insertLines defer lands it on region.left; the divergence is the established cursor-restoration family).
-	wrapMWantCursor(t, term, 0, 1, false, "basco IL leaves the cursor")
+	// IL/DL land the cursor on the left margin and drop a pending wrap (rio 0.6.0).
+	wrapMWantCursor(t, term, 0, 0, false, "IL lands on the left margin")
 }
 
 // TestDecslrmLeftEqualRightRejected — ghostty "left equal right" (8286) + "mode 69 unset" (8318): left >= right is rejected with no change at all — margins untouched AND no cursor home.
@@ -487,7 +487,7 @@ func TestDecslrmResetPathsClearMargins(t *testing.T) {
 	// DECCOLM: margins clear, ?69 stays armed.
 	term2, _ := replyTerm(5, 10)
 	feed(term2, slrm(2, 5))
-	feed(term2, "\x1b[?3h") // DECCOLM (?3 set) runs the side effects
+	feed(term2, "\x1b[?40h\x1b[?3h") // DECCOLM needs ?40 armed and runs the side effects
 	feed(term2, "\x1b[?3l")
 	wantReply(t, term2, "\x1b[?69$p", "\x1b[?69;1$y", "DECCOLM keeps DECLRMM armed")
 	feed(term2, cup(0, 2))
@@ -563,7 +563,7 @@ func TestDecslrmSilentOnPTY(t *testing.T) {
 	}
 }
 
-// TestDecslrmCSINoiseDoesNotPoisonTheArm — the fuzz-garbled arms the corpus actually carries (the CC 42 B-swallow family, ghostty stream-cmin/id_002711…): the arm's param region walks through executed C0s / ignored DEL / no-table-row high bytes (advanceCsiParam semantics), so `\\x1b[?\\x7f\\x0069h` still arms DECLRMM; and the junk CSI `\\x1b[\\x00\\x14\\x00\\xffs` dispatches 's' with an EMPTY param set (C0s executed, 0xFF a no-op) — the armed-69 ambiguous zero-param form resets the margins and HOMES the cursor (ghostty left_and_right_margin_ambiguous → setLeftAndRightMargin(0,0)); the following ground-state `FF FF` prints U+FFFD over the freshly homed cursor, overwriting the 'B'.  With mode 69 unsupported, 's' stays SCOSC save-cursor and the FFDFs land at the ORIGINAL cursor — the pre-arming vs armed oracle diff was a semantic advance not a regression (the oracle full-gate ledger).
+// TestDecslrmCSINoiseDoesNotPoisonTheArm — the fuzz-garbled arms the corpus actually carries (the CC 42 B-swallow family, ghostty stream-cmin/id_002711…): the arm's param region walks through executed C0s / ignored DEL / no-table-row high bytes (advanceCsiParam semantics), so `\\x1b[?\\x7f\\x0069h` still arms DECLRMM; and the junk CSI `\\x1b[\\x00\\x14\\x00\\xffs` dispatches 's' with an EMPTY param set (C0s executed, 0xFF a no-op) — the armed-69 ambiguous zero-param form resets the margins and HOMES the cursor (ghostty left_and_right_margin_ambiguous → setLeftAndRightMargin(0,0)); the following ground-state `FF FF` prints U+FFFD over the freshly homed cursor, overwriting the 'B'.  With mode 69 unsupported, 's' stays SCOSC save-cursor and the FFDFs land at the ORIGINAL cursor — the pre-arming vs armed oracle diff was a semantic advance not a regression (the oracle full-gate ledger, docs/serow-vt-roadmap.md).
 func TestDecslrmCSINoiseDoesNotPoisonTheArm(t *testing.T) {
 	// The garbled arm alone: DEL+NUL between '?' and the digits still arm 69.
 	term := newTerm(5, 5, 0)

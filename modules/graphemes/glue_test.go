@@ -1,10 +1,7 @@
 package graphemes
 
-// glue_test.go — RFC 0005's judgment-table anchors: the named codepoints the
-// generated trie answers (decoded from GraphemeBreakProperty.txt 18.0.0) and
-// the pair verdicts the lookahead consumes. The anchors pin the TABLE; the
-// boundary rules themselves stay the segmenter's (crosswords'
-// grapheme_parity_test.go is where old-path vs new-path byte parity lives).
+// glue_test.go — legacy RFC 0005's judgment-table anchors: the trie's codepoint
+// answers and the pair verdicts the lookahead consumes.
 
 import "testing"
 
@@ -28,8 +25,8 @@ const (
 	cpTextCancelTagControl = 0xE0001 // LANGUAGE TAG: Control — breaks BOTH sides
 )
 
-// TestGlueAfterAnchors — the lookup half: each named codepoint answers the
-// glue verdicts the break rules demand of the PAIR table.
+// TestGlueAfterAnchors — lookup half: each named cp answers the glue
+// verdicts the break rules demand of the PAIR table.
 func TestGlueAfterAnchors(t *testing.T) {
 	// Nothing glues to plain text: the pair (Han, Han) and (comma, Han) are
 	// the terminal's overwhelmingly common case — the fast lane's fuel.
@@ -89,7 +86,7 @@ func TestGlueAfterAnchors(t *testing.T) {
 		t.Error("GlueAfter(가, 각) = true, want break (LV/LVT syllables)")
 	}
 	// GB9c: virama before a consonant glues (chain); consonant pair breaks
-	// only when the chain is unarmed — the pair cannot tell → conservative.
+	// only when the chain is unarmed — the pair cannot tell -> glue.
 	if !GlueAfter(cpVirama, cpKa) {
 		t.Error("GlueAfter(virama, KA) = false, want glue (GB9c chain)")
 	}
@@ -106,9 +103,8 @@ func TestGlueAfterAnchors(t *testing.T) {
 	}
 }
 
-// TestExtendedPictographic pins the legacy variation-selector gate's anchor
-// set (the rio mod.rs:9369 corpus): emoji bases carry the property, plain
-// text never does. Consumed cross-seam as graphemes.ExtendedPictographic.
+// TestExtendedPictographic pins the VS gate's anchors: emoji bases carry
+// it, plain text never does.
 func TestExtendedPictographic(t *testing.T) {
 	for _, r := range []rune{0x2764, 0x231A, 0x1F39F} { // ❤ ⌚ 🎟
 		if !ExtendedPictographic(r) {
@@ -122,11 +118,8 @@ func TestExtendedPictographic(t *testing.T) {
 	}
 }
 
-// TestEmojiPresentation pins the render path's default-presentation gate
-// against the Emoji_Presentation set of emoji-data 18.0.0 (vendored under
-// modules/displaywidth/internal/gen/data): text-default hearts and hands stay
-// text, watch/face stay emoji. Consumed cross-seam as
-// graphemes.EmojiPresentation.
+// TestEmojiPresentation pins the default-presentation gate (emoji-data
+// 18.0.0): text-default hearts and hands stay text, watch/face stay emoji.
 func TestEmojiPresentation(t *testing.T) {
 	for _, r := range []rune{0x270B, 0x1F600, 0x231A, 0x1F1E8} { // ✋ 😀 ⌚ 🇨
 		if !EmojiPresentation(r) {
@@ -137,5 +130,31 @@ func TestEmojiPresentation(t *testing.T) {
 		if EmojiPresentation(r) {
 			t.Errorf("EmojiPresentation(%#U) = true, want false (text default / plain)", r)
 		}
+	}
+}
+
+// BenchmarkGlueAfterASCII prices the ASCII bypass; sink defeats DCE.
+func BenchmarkGlueAfterASCII(b *testing.B) {
+	sink := false
+	i := 0
+	for b.Loop() {
+		a := rune(0x20 + i%0x5f)
+		c := rune(0x20 + (i+7)%0x5f)
+		sink = sink || GlueAfter(a, c)
+		i++
+	}
+	if sink {
+		b.Fatal("unexpected glue in the ASCII arm")
+	}
+}
+
+// BenchmarkGlueAfterCJK prices the table path on W-ideograph pairs.
+func BenchmarkGlueAfterCJK(b *testing.B) {
+	sink := false
+	for b.Loop() {
+		sink = sink || GlueAfter(cpHan, cpComma)
+	}
+	if sink {
+		b.Fatal("unexpected glue in the CJK arm")
 	}
 }

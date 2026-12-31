@@ -59,7 +59,7 @@ func TestDecodeImage_PNGRoundTrip(t *testing.T) {
 
 // TestDecodeImage_DimensionCapBeforeDecode pins the pre-decode cap: DecodeImage
 // parses ONLY the header (image.DecodeConfig — no pixels allocated) and
-// rejects a declared raster above MAX_GRAPHIC_DIMENSIONS before image.Decode
+// rejects a declared raster above MaxGraphicDimension before image.Decode
 // could distribute w*h*4 bytes off the header alone (a few-hundred-byte image
 // declaring a huge raster OOM-killed the process before any post-decode check
 // could run; the wire bytes come from the ssh/pty peer).
@@ -72,7 +72,7 @@ func TestDecodeImage_DimensionCapBeforeDecode(t *testing.T) {
 		t.Fatalf("gif encode: %v", err)
 	}
 	g := buf.Bytes()
-	const lyingW = 30000 // over MAX_GRAPHIC_DIMENSIONS[0]; height stays honest — width alone must trip
+	const lyingW = 30000 // over MaxGraphicDimension; height stays honest — width alone must trip
 	g[6], g[7] = byte(lyingW&0xFF), byte(lyingW>>8)
 
 	// The cap error (not some downstream decode failure): the body's bytes

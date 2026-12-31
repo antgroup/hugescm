@@ -18,16 +18,16 @@ func TestGhosttyGraphemeTransferWidenBelowScrollRegion(t *testing.T) {
 	if got := term.grid.HistorySize(); got != 0 {
 		t.Fatalf("HistorySize=%d — a wrap below the scroll region must not scroll", got)
 	}
-	// basco parks at width 1; ghostty widens and re-anchors the wrap.
-	base := cellAt(term, 2, 2)
-	if base.Char() != '❤' || base.Wide() != grid.WideNarrow {
-		t.Fatalf("base=%q wide=%v want ❤ narrow at (2,2) (displaywidth divergence: ghostty re-anchors wide at (2,0))", string(base.Char()), base.Wide())
+	// The cluster widens and re-anchors at the left margin of the same (below-region) row.
+	base := cellAt(term, 2, 0)
+	if base.Char() != '❤' || base.Wide() != grid.WideWide {
+		t.Fatalf("base=%q wide=%v want ❤ wide at (2,0)", string(base.Char()), base.Wide())
 	}
-	if got := string(extrasOf(term, 2, 2)); got != "\u200d👍" {
+	if got := string(extrasOf(term, 2, 0)); got != "\u200d👍" {
 		t.Fatalf("extras=%q want [ZWJ, 👍]", got)
 	}
-	if pos := term.grid.CursorPos(); pos.Col != 2 || !term.grid.CursorShouldWrap() {
-		t.Fatalf("cursor=%v wrap=%v want parked pending-wrap at (2,2)", pos, term.grid.CursorShouldWrap())
+	if got := cellAt(term, 2, 1).Wide(); got != grid.WideSpacer {
+		t.Fatalf("(2,1) wide=%v want spacer", got)
 	}
 }
 
@@ -44,7 +44,7 @@ func TestGhosttyGraphemeTransferWidenScrollsSingleRow(t *testing.T) {
 			feed(term, "á") // a + U+0301
 			feed(term, "\n") // the single row scrolls into history
 			if margins {
-				feed(term, slrm(4, 0)) // DECLRMM left margin at col 4 (1-based)
+				feed(term, slrm(3, 0)) // DECLRMM left margin at col 3 (1-based)
 			}
 			feed(term, cup(0, 4))
 			feed(term, "❤\u200d👍") // lands on the pending-wrap seam
@@ -55,18 +55,29 @@ func TestGhosttyGraphemeTransferWidenScrollsSingleRow(t *testing.T) {
 				feed(term, "\x1b[?1049l")
 				continue
 			}
-			hist := term.grid.Row(-1).At(4)
-			if hist.Char() != 'a' {
-				t.Fatalf("alt=%v margins=%v: history=%q want 'a'", alternate, margins, string(hist.Char()))
+			found := false
+			for l := -term.grid.HistorySize(); l <= 0; l++ {
+				hist := term.grid.Row(grid.Line(l)).At(4)
+				if hist.Char() != 'a' {
+					continue
+				}
+				if got := string(extrasAtRow(term, l, 4)); got != "́" {
+					t.Fatalf("alt=%v margins=%v row %d: history extras=%q want [combining acute]", alternate, margins, l, got)
+				}
+				found = true
+				break
 			}
-			if got := string(extrasAtRow(term, -1, 4)); got != "́" {
-				t.Fatalf("alt=%v margins=%v: history extras=%q want [combining acute]", alternate, margins, got)
+			if !found {
+				t.Fatalf("alt=%v margins=%v: the a+combining history row disappeared", alternate, margins)
 			}
-			// basco parks at width 1; ghostty widens and migrates the wrap.
-			x := 4
+			// The widened cluster re-anchors at the left margin of the active row.
+			x := 0
+			if margins {
+				x = 2
+			}
 			base := cellAt(term, 0, grid.Column(x))
-			if base.Char() != '❤' || base.Wide() != grid.WideNarrow {
-				t.Fatalf("alt=%v margins=%v: base=%q wide=%v at (4,0) want ❤ narrow (displaywidth divergence)", alternate, margins, string(base.Char()), base.Wide())
+			if base.Char() != '❤' || base.Wide() != grid.WideWide {
+				t.Fatalf("alt=%v margins=%v: base=%q wide=%v at (%d,0) want ❤ wide", alternate, margins, string(base.Char()), base.Wide(), x)
 			}
 			if got := string(extrasOf(term, 0, x)); got != "\u200d👍" {
 				t.Fatalf("alt=%v margins=%v: extras=%q want [ZWJ, 👍]", alternate, margins, got)
@@ -82,5 +93,5 @@ func extrasAtRow(term *Crosswords, line int, col int) []rune {
 	if ex == nil {
 		return nil
 	}
-	return ex.Zerowidth
+	return []rune(ex.ZeroWidth)
 }

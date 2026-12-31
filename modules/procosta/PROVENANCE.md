@@ -9,12 +9,13 @@ Apache-2.0 license.
   terminal: process-group and cgroup teardown, exit-status and process-tree
   observation, environment policy, and the bounded pump.
 - External dependencies are confined to `golang.org/x/sys` and the sibling
-  `modules/conosta`, `modules/strengthen`, `modules/vt` and `pkg/version`
-  packages in this repository.
-- `session.go` carries one local adaptation: when `pkg/version` has no
-  injected version string (an uninjected/dev build), the
-  `TERM_PROGRAM_VERSION` identity falls back to `dev` instead of an empty
-  value.
+  `modules/conosta`, `modules/strengthen`, `modules/vt`, `modules/shellint`
+  and `pkg/version` packages in this repository.
+- Local adaptations: `session.go` falls back to `dev` for
+  `TERM_PROGRAM_VERSION` when `pkg/version` has no injected version;
+  `pump.go` reads `SEROW_PTY_TRACE` with a `CRANE_PTY_TRACE` fallback; and
+  `ports_windows.go` calls `iphlpapi!GetExtendedTcpTable` through
+  `golang.org/x/sys/windows` instead of basco's generated win32 bindings.
 
 When syncing from upstream, keep this file with the source and re-check the
 upstream copyright headers.

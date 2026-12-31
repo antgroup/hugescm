@@ -179,7 +179,7 @@ func CellDecorationPaint(cell grid.RenderCell) (underline Decoration, drawU, dra
 
 // DecorationColor returns the SGR 58 underline color or the cell's fg.
 func (tv *View) DecorationColor(cell grid.RenderCell, rs *vt.RenderState) s.Color {
-	if cell.UnderlineColor.Kind != grid.ColorDefault {
+	if cell.UnderlineColor.Kind() != grid.ColorDefault {
 		return tv.ResolveColor(cell.UnderlineColor, true, rs)
 	}
 	return tv.ResolveCellFg(cell, rs)

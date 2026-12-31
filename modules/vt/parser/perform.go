@@ -135,6 +135,9 @@ func (d PerformDefaults) ApcAbort() {}
 // replacementRune is U+FFFD, the Unicode replacement character emitted for each invalid UTF-8 maximal subpart during ground-state decode (W3C "Substitution of Maximal Subparts").
 const replacementRune = '�'
 
+// replacementRunes is the shared single-codepoint replacement slice.
+var replacementRunes = []rune{replacementRune}
+
 // bulkPrintSlice is the optional bulk seam a [Perform] implementer may expose (defined consumer-side; parser is the dispatcher): PrintSliceASCII takes a run the ground scan already verified printable-ASCII (every byte 0x20..=0x7E), letting the implementer skip the per-byte validation its exported PrintStr must keep for third-party callers. Same copy-at-receive contract as PrintStr. The assertion is resolved once per advanceGround call, not per run — a per-run assertE2I2 was measurable end to end.
 type bulkPrintSlice interface {
 	PrintSliceASCII(s string)

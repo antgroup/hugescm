@@ -169,14 +169,14 @@ func TestDecorationSkipRules(t *testing.T) {
 // TestDecorationColorResolution checks explicit and default colors.
 func TestDecorationColorResolution(t *testing.T) {
 	tv := &View{Theme: ThemeByName("default")}
-	spec := grid.Color{Kind: grid.ColorSpec, R: 0x51, G: 0xa6, B: 0xe5}
+	spec := grid.RGBColor(0x51, 0xa6, 0xe5)
 	cells := []grid.RenderCell{
-		{FG: grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}, UnderlineColor: spec},
-		{FG: grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}},
+		{FG: grid.RGBColor(1, 2, 3), UnderlineColor: spec},
+		{FG: grid.RGBColor(1, 2, 3)},
 	}
 	for i, cell := range cells {
 		want := tv.ResolveColor(cell.UnderlineColor, true, nil)
-		if cell.UnderlineColor.Kind == grid.ColorDefault {
+		if cell.UnderlineColor.Kind() == grid.ColorDefault {
 			want = tv.ResolveCellFg(cell, nil)
 		}
 		if got := tv.DecorationColor(cell, nil); got != want {

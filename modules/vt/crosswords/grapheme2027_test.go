@@ -132,15 +132,15 @@ func TestGrapheme2027InvalidVS16KeepsFollowingCharSeparate(t *testing.T) {
 	if got := cellAt(term, 0, 0); got.Char() != 'x' || got.Wide() != grid.WideNarrow {
 		t.Fatalf("(0,0)=%+v want x narrow", got)
 	}
-	if got := string(extrasOf(term, 0, 0)); got != "️" {
-		t.Fatalf("(0,0) extras=%q want [VS16] (NB: ghostty drops the invalid VS16)", got)
+	if got := string(extrasOf(term, 0, 0)); got != "" {
+		t.Fatalf("(0,0) extras=%q want none (invalid VS16 dropped)", got)
 	}
 	if y := cellAt(term, 0, 1); y.Char() != 'y' || y.Wide() != grid.WideNarrow {
 		t.Fatalf("(0,1)=%+v want bare y narrow (cluster boundary intact)", y)
 	}
 	if id := cellAt(term, 0, 1).ExtrasID(); id != 0 {
-		if ex := term.grid.ExtrasContent(id); ex != nil && len(ex.Zerowidth) != 0 {
-			t.Fatalf("(0,1) leaked extras %q", string(ex.Zerowidth))
+		if ex := term.grid.ExtrasContent(id); ex != nil && len([]rune(ex.ZeroWidth)) != 0 {
+			t.Fatalf("(0,1) leaked extras %q", ex.ZeroWidth)
 		}
 	}
 	if pos := term.grid.CursorPos(); pos.Col != 2 {
@@ -215,26 +215,27 @@ func TestGrapheme2027KeypadVS16Widens(t *testing.T) {
 	}
 }
 
-// ghostty "Fitzpatrick skin tone next to non-base" (5840): orphan tone.
+// ghostty "Fitzpatrick skin tone next to non-base" (5840): an orphan modifier takes its own wide cell.
 func TestGrapheme2027FitzpatrickOrphanKeepsQuotesSeparate(t *testing.T) {
 	term := newTerm(2, 10, 0)
 	feed(term, "\"\U0001F3FF\"")
 	if got := cellAt(term, 0, 0); got.Char() != '"' || got.Wide() != grid.WideNarrow {
 		t.Fatalf("(0,0)=%+v want opening quote narrow", got)
 	}
-	if got := string(extrasOf(term, 0, 0)); got != "\U0001F3FF" {
-		t.Fatalf("(0,0) extras=%q want [skin] attached (NB: ghostty lays the orphan modifier standalone wide)", got)
+	if got := string(extrasOf(term, 0, 0)); got != "" {
+		t.Fatalf("(0,0) extras=%q want none (orphan modifier is its own cell)", got)
 	}
-	if got := cellAt(term, 0, 1); got.Char() != '"' || got.Wide() != grid.WideNarrow {
-		t.Fatalf("(0,1)=%+v want closing quote unaffected at col1", got)
+	if got := cellAt(term, 0, 1); got.Char() != 0x1F3FF || got.Wide() != grid.WideWide {
+		t.Fatalf("(0,1)=%+v want standalone dark skin tone wide", got)
 	}
-	if id := cellAt(term, 0, 1).ExtrasID(); id != 0 {
-		if ex := term.grid.ExtrasContent(id); ex != nil && len(ex.Zerowidth) != 0 {
-			t.Fatalf("(0,1) leaked extras %q (no leak across the boundary)", string(ex.Zerowidth))
-		}
+	if got := cellAt(term, 0, 2).Wide(); got != grid.WideSpacer {
+		t.Fatalf("(0,2) wide=%v want spacer tail", got)
 	}
-	if pos := term.grid.CursorPos(); pos.Col != 2 {
-		t.Fatalf("cursor col=%d want 2 (basco current; ghostty walks 4)", pos.Col)
+	if got := cellAt(term, 0, 3); got.Char() != '"' || got.Wide() != grid.WideNarrow {
+		t.Fatalf("(0,3)=%+v want closing quote narrow", got)
+	}
+	if pos := term.grid.CursorPos(); pos.Col != 4 {
+		t.Fatalf("cursor col=%d want 4", pos.Col)
 	}
 }
 
@@ -248,17 +249,14 @@ func TestGrapheme2027ClusterDirtyPerInputCodepoint(t *testing.T) {
 		}
 		resetDamage(term)
 	}
-	if got := string(extrasOf(term, 0, 0)); got != "\u200D" {
-		t.Fatalf("(0,0) extras=%q want [ZWJ]", got)
+	if got := string(extrasOf(term, 0, 0)); got != "\u200D\U0001F469\u200D\U0001F467" {
+		t.Fatalf("(0,0) extras=%q want [ZWJ, woman, ZWJ, girl] (one UAX #29 cluster across injects)", got)
 	}
-	if got := string(extrasOf(term, 0, 2)); got != "\u200D" {
-		t.Fatalf("(0,2) extras=%q want [ZWJ]", got)
+	if got := cellAt(term, 0, 0).Wide(); got != grid.WideWide {
+		t.Fatalf("(0,0) wide=%v want wide (displaywidth keeps the family cluster at 2)", got)
 	}
-	if got := extrasOf(term, 0, 4); len(got) != 0 {
-		t.Fatalf("(0,4) extras=%q want none (trailing emoji)", string(got))
-	}
-	if pos := term.grid.CursorPos(); pos.Col != 6 {
-		t.Fatalf("cursor col=%d want 6 (NB: ghostty's pending cluster reads 2)", pos.Col)
+	if pos := term.grid.CursorPos(); pos.Col != 2 {
+		t.Fatalf("cursor col=%d want 2 (whole and chunked input agree)", pos.Col)
 	}
 }
 
@@ -269,8 +267,8 @@ func TestGrapheme2027InvalidVS15OnEmojiStaysWide(t *testing.T) {
 	if got := cellAt(term, 0, 0); got.Char() != '\U0001F9E0' || got.Wide() != grid.WideWide {
 		t.Fatalf("(0,0)=%+v want brain wide", got)
 	}
-	if got := string(extrasOf(term, 0, 0)); got != "︎" {
-		t.Fatalf("(0,0) extras=%q want [VS15] (NB: ghostty drops the invalid VS15, no grapheme)", got)
+	if got := string(extrasOf(term, 0, 0)); got != "" {
+		t.Fatalf("(0,0) extras=%q want none (invalid VS15 dropped, no grapheme)", got)
 	}
 	if got := cellAt(term, 0, 1).Wide(); got != grid.WideSpacer {
 		t.Fatalf("(0,1) wide=%v want spacer_tail", got)
@@ -278,20 +276,20 @@ func TestGrapheme2027InvalidVS15OnEmojiStaysWide(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Col != 2 {
 		t.Fatalf("cursor col=%d want 2", pos.Col)
 	}
-	if got := term.Format(FormatOptionsPlain()); got != "\U0001F9E0︎" {
-		t.Fatalf("plain=%q want brain+VS15 verbatim (ghostty emits brain only)", got)
+	if got := term.Format(FormatOptionsPlain()); got != "\U0001F9E0" {
+		t.Fatalf("plain=%q want brain only (invalid VS15 dropped)", got)
 	}
 }
 
 // ghostty "print invalid VS15 in emoji ZWJ sequence" (Zig 6020): P3 gap.
 func TestGrapheme2027InvalidVS15MidClusterContinues(t *testing.T) {
 	term := newTerm(2, 10, 0)
-	feed(term, "\U0001F469︎‍\U0001F466")
+	feed(term, "\U0001F469︎\u200d\U0001F466")
 	if got := cellAt(term, 0, 0); got.Char() != '\U0001F469' || got.Wide() != grid.WideWide {
 		t.Fatalf("(0,0)=%+v want woman wide", got)
 	}
-	if got := string(extrasOf(term, 0, 0)); got != "︎‍\U0001F466" {
-		t.Fatalf("(0,0) extras=%q want [VS15, ZWJ, boy] (ghostty: [ZWJ, boy])", got)
+	if got := string(extrasOf(term, 0, 0)); got != "\u200d\U0001F466" {
+		t.Fatalf("(0,0) extras=%q want [ZWJ, boy] (invalid VS15 dropped)", got)
 	}
 	if got := cellAt(term, 0, 1).Wide(); got != grid.WideSpacer {
 		t.Fatalf("(0,1) wide=%v want spacer_tail", got)
@@ -299,8 +297,8 @@ func TestGrapheme2027InvalidVS15MidClusterContinues(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Col != 2 {
 		t.Fatalf("cursor col=%d want 2", pos.Col)
 	}
-	if got := term.Format(FormatOptionsPlain()); got != "\U0001F469︎‍\U0001F466" {
-		t.Fatalf("plain=%q want the whole tail verbatim (basco current)", got)
+	if got := term.Format(FormatOptionsPlain()); got != "\U0001F469\u200d\U0001F466" {
+		t.Fatalf("plain=%q want woman+ZWJ+boy (invalid VS15 dropped)", got)
 	}
 }
 
@@ -319,20 +317,20 @@ func TestGrapheme2027VS15WithPendingWrap(t *testing.T) {
 	}
 	resetDamage(term)
 	feed(term, "︎")
-	if rowDirty(term, 0) {
-		t.Fatal("dropped VS15 in its own frame must not dirty the row (basco current)")
+	if !rowDirty(term, 0) {
+		t.Fatal("cross-frame VS15 narrowing must dirty the row")
 	}
-	if got := cellAt(term, 0, 2); got.Char() != '☔' || got.Wide() != grid.WideWide {
-		t.Fatalf("(0,2)=%+v want umbrella wide unchanged (NB: ghostty narrows to 1 cell + clears pending wrap)", got)
+	if got := cellAt(term, 0, 2); got.Char() != '☔' || got.Wide() != grid.WideNarrow {
+		t.Fatalf("(0,2)=%+v want umbrella narrowed", got)
 	}
-	if got := string(extrasOf(term, 0, 2)); got != "" {
-		t.Fatalf("(0,2) extras=%q want none (cross-frame VS15 dropped)", got)
+	if got := string(extrasOf(term, 0, 2)); got != "︎" {
+		t.Fatalf("(0,2) extras=%q want [VS15]", got)
 	}
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("pending wrap survives the no-op VS15 (NB: ghostty clears it)")
+	if term.grid.CursorShouldWrap() {
+		t.Fatal("pending wrap must be cleared by the narrowing")
 	}
-	if got := term.Format(FormatOptionsPlain()); got != "\U0001F34B☔" {
-		t.Fatalf("plain=%q want lemon+umbrella, no selector retained (ghostty: umbrella carries the VS15)", got)
+	if got := term.Format(FormatOptionsPlain()); got != "\U0001F34B☔︎" {
+		t.Fatalf("plain=%q want lemon+umbrella+VS15", got)
 	}
 }
 
@@ -506,27 +504,30 @@ func TestGrapheme2027PrintOverWideRepairsSpacer(t *testing.T) {
 	}
 }
 
-// Devanagari conjunct at LAST column: cluster forms in place, no wrap.
+// Devanagari conjunct at LAST column: the visible tail widens the cluster and it wraps as a wide pair.
 func TestGrapheme2027DevanagariConjunctAtLastColumn(t *testing.T) {
 	term := newTerm(3, 3, 0)
 	feed(term, "aaक्ष")
-	if got := cellAt(term, 0, 2); got.Char() != 'क' || got.Wide() != grid.WideNarrow {
-		t.Fatalf("(0,2)=%+v want ka narrow (conjunct stays narrow in basco)", got)
+	if got := cellAt(term, 0, 2).Wide(); got != grid.WideLeadingSpacer {
+		t.Fatalf("(0,2) wide=%v want the wrap's leading spacer", got)
 	}
-	if got := string(extrasOf(term, 0, 2)); got != "्ष" {
-		t.Fatalf("(0,2) extras=%q want [virama, sa]", got)
+	if got := cellAt(term, 1, 0); got.Char() != 'क' || got.Wide() != grid.WideWide {
+		t.Fatalf("(1,0)=%+v want ka wide on the wrapped row", got)
 	}
-	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 2 {
-		t.Fatalf("cursor=%v want (0,2)", pos)
+	if got := string(extrasOf(term, 1, 0)); got != "्ष" {
+		t.Fatalf("(1,0) extras=%q want [virama, sa]", got)
 	}
-	if !term.grid.CursorShouldWrap() {
-		t.Fatal("cursor must be parked pending wrap at the last column")
+	if got := cellAt(term, 1, 1).Wide(); got != grid.WideSpacer {
+		t.Fatalf("(1,1) wide=%v want spacer tail", got)
 	}
-	if got := cellAt(term, 1, 0); got.Char() != 0 {
-		t.Fatalf("(1,0)=%+v want untouched (no wrap on basco's narrow conjunct; NB: ghostty wraps)", got)
+	if pos := term.grid.CursorPos(); pos.Row != 1 || pos.Col != 2 {
+		t.Fatalf("cursor=%v want (1,2)", pos)
 	}
-	if got := term.Format(FormatOptionsPlain()); got != "aaक्ष" {
-		t.Fatalf("plain=%q want the conjunct verbatim", got)
+	if term.grid.CursorShouldWrap() {
+		t.Fatal("the wide pair fits the wrapped row; no pending wrap")
+	}
+	if got := term.Format(FormatOptionsPlain()); got != "aa\nक्ष" {
+		t.Fatalf("plain=%q want aa then the conjunct on the next row", got)
 	}
 }
 
@@ -542,12 +543,14 @@ func TestGrapheme2027ClusterWidthParityCorpus(t *testing.T) {
 	for _, cps := range corpus {
 		term := newTerm(3, 10, 0)
 		feed(term, string(cps))
-		n, w := lutClusterWidth(cps)
+		n, _ := lutClusterWidth(cps)
+		w := (&Crosswords{}).clusterWidth(cps)
 		if n != len(cps) {
 			t.Fatalf("cluster %X: measured %d codepoints, want %d (one cluster)", cps, n, len(cps))
 		}
-		if got := len(extrasOf(term, 0, 0)); 1+got != n {
-			t.Fatalf("cluster %X: cell absorbed 1+%d codepoints, want %d", cps, got, n)
+		if want := len((&Crosswords{}).filterVariationSelectors(cps[0], cps[1:])); len(extrasOf(term, 0, 0)) != want {
+			t.Fatalf("cluster %X: cell absorbed 1+%d codepoints, want 1+%d (invalid selectors dropped)",
+				cps, len(extrasOf(term, 0, 0)), want)
 		}
 		printed := 1
 		if cellAt(term, 0, 0).Wide() == grid.WideWide {
@@ -568,7 +571,7 @@ func TestGrapheme2027ClusterWidthParityCorpus(t *testing.T) {
 func extrasOf(t *Crosswords, row, col int) []rune {
 	c := cellAt(t, row, grid.Column(col))
 	if ex := t.grid.ExtrasContent(c.ExtrasID()); ex != nil {
-		return ex.Zerowidth
+		return []rune(ex.ZeroWidth)
 	}
 	return nil
 }
@@ -609,7 +612,7 @@ func TestMode2027BulkCodepointsCluster(t *testing.T) {
 	if got := cellAt(term, 0, 0).Wide(); got != grid.WideWide {
 		t.Fatalf("col0 wide=%v want Wide", got)
 	}
-	if got := extrasOf(term, 0, 0); len(got) != 2 || got[0] != '‍' || got[1] != '\U0001F33E' {
+	if got := extrasOf(term, 0, 0); len(got) != 2 || got[0] != '\u200d' || got[1] != '\U0001F33E' {
 		t.Fatalf("extras=%q want [ZWJ,🌾]", string(got))
 	}
 	if got := cellAt(term, 0, 2).Char(); got != 'a' {
@@ -721,11 +724,11 @@ func TestMode2027Plumbing(t *testing.T) {
 func resetDamage(t *Crosswords) {
 	t.fullDamage = false
 	for r := 0; r < t.grid.ScreenLines(); r++ {
-		t.grid.Row(grid.Line(int32(r))).Dirty = false
+		t.grid.Row(grid.Line(int32(r))).SetDirty(false)
 	}
 }
 
-func rowDirty(t *Crosswords, r int) bool { return t.grid.Row(grid.Line(int32(r))).Dirty }
+func rowDirty(t *Crosswords, r int) bool { return t.grid.Row(grid.Line(int32(r))).Dirty() }
 
 // Copy/serialize emits full cluster text; replay reproduces the cells.
 func TestMode2027ClusterRoundTripsThroughText(t *testing.T) {
@@ -735,7 +738,7 @@ func TestMode2027ClusterRoundTripsThroughText(t *testing.T) {
 	feed(term, "b")
 	// row0: a | 🧑(wide lead) | spacer | b ; 🧑 carries [ZWJ,🌾].
 	text := term.Format(FormatOptionsPlain())
-	want := "a\U0001F9D1\u200d\U0001F33Eb" // a🧑‍🌾b
+	want := "a\U0001F9D1\u200d\U0001F33Eb" // a🧑\u200d🌾b
 	if text != want {
 		t.Fatalf("plain=%q want %q", text, want)
 	}
@@ -744,7 +747,7 @@ func TestMode2027ClusterRoundTripsThroughText(t *testing.T) {
 	if got := cellAt(replay, 0, 1).Wide(); got != grid.WideWide {
 		t.Fatalf("replay col1 wide=%v want Wide", got)
 	}
-	if got := extrasOf(replay, 0, 1); len(got) != 2 || got[0] != '‍' || got[1] != '\U0001F33E' {
+	if got := extrasOf(replay, 0, 1); len(got) != 2 || got[0] != '\u200d' || got[1] != '\U0001F33E' {
 		t.Fatalf("replay extras=%q want [ZWJ,🌾]", string(got))
 	}
 	if got := cellAt(replay, 0, 3).Char(); got != 'b' {
@@ -792,8 +795,8 @@ func TestGrapheme2027MarkCapPerCell(t *testing.T) {
 	}
 	term := newTerm(2, 10, 0)
 	feed(term, run.String())
-	if got := len(extrasOf(term, 0, 0)); got != maxZerowidthPerCell {
-		t.Fatalf("bulk lane marks=%d want %d", got, maxZerowidthPerCell)
+	if got := len(extrasOf(term, 0, 0)); got != maxZeroWidthPerCell {
+		t.Fatalf("bulk lane marks=%d want %d", got, maxZeroWidthPerCell)
 	}
 	assertMarkCapped(t, term)
 	// Mark-by-mark feeds use attachCombining lane; cap holds same.
@@ -802,8 +805,8 @@ func TestGrapheme2027MarkCapPerCell(t *testing.T) {
 	for range 4096 {
 		feed(term, "́")
 	}
-	if got := len(extrasOf(term, 0, 0)); got != maxZerowidthPerCell {
-		t.Fatalf("per-mark lane marks=%d want %d", got, maxZerowidthPerCell)
+	if got := len(extrasOf(term, 0, 0)); got != maxZeroWidthPerCell {
+		t.Fatalf("per-mark lane marks=%d want %d", got, maxZeroWidthPerCell)
 	}
 	assertMarkCapped(t, term)
 }
@@ -817,7 +820,7 @@ func assertMarkCapped(t *testing.T, term *Crosswords) {
 	if c := cellAt(term, 0, 1); c.Char() != 0 || c.ExtrasID() != 0 {
 		t.Fatalf("(0,1) spilled: char=%U extras id=%d", c.Char(), c.ExtrasID())
 	}
-	if id := cellAt(term, 0, 0).ExtrasID(); id > maxZerowidthPerCell {
+	if id := cellAt(term, 0, 0).ExtrasID(); id > maxZeroWidthPerCell {
 		t.Fatalf("extras id=%d exceeds the cap bound", id)
 	}
 }
@@ -826,7 +829,7 @@ func assertMarkCapped(t *testing.T, term *Crosswords) {
 func TestGrapheme2027MarkCapDropsVS16KeepsNarrow(t *testing.T) {
 	var run strings.Builder
 	run.WriteByte('#')
-	for range maxZerowidthPerCell {
+	for range maxZeroWidthPerCell {
 		run.WriteRune('́')
 	}
 	run.WriteRune('️')
@@ -835,8 +838,8 @@ func TestGrapheme2027MarkCapDropsVS16KeepsNarrow(t *testing.T) {
 	if got := cellAt(term, 0, 0); got.Wide() != grid.WideNarrow {
 		t.Fatalf("(0,0) wide=%v want WideNarrow (dropped VS16 must not widen)", got.Wide())
 	}
-	if got := len(extrasOf(term, 0, 0)); got != maxZerowidthPerCell {
-		t.Fatalf("marks=%d want %d (VS16 dropped at the cap)", got, maxZerowidthPerCell)
+	if got := len(extrasOf(term, 0, 0)); got != maxZeroWidthPerCell {
+		t.Fatalf("marks=%d want %d (VS16 dropped at the cap)", got, maxZeroWidthPerCell)
 	}
 	if pos := term.grid.CursorPos(); pos.Col != 1 {
 		t.Fatalf("cursor col=%d want 1 (VS16 consumed, not printed)", pos.Col)

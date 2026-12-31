@@ -1,4 +1,5 @@
 // iTerm2 inline images: OSC 1337 File= payloads only; other 1337 uses drop.
+
 package crosswords
 
 import (

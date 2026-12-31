@@ -18,16 +18,16 @@ func TestSGROutOfWorkColorDrops(t *testing.T) {
 	}
 	// In-range boundary stays exact.
 	feed(term, "\x1b[38;5;255m")
-	if c := template(term).FG; c.Kind != grid.ColorIndexed || c.Index != 255 {
+	if c := template(term).FG; c.Kind() != grid.ColorIndexed || c.Index() != 255 {
 		t.Fatalf("38;5;255m fg=%+v want Indexed{255}", c)
 	}
 	// Out-of-range 256-index on the background: prior bg unchanged.
 	feed(term, "\x1b[48;5;4m") // bg = Indexed 4
-	if c := template(term).BG; c.Kind != grid.ColorIndexed || c.Index != 4 {
+	if c := template(term).BG; c.Kind() != grid.ColorIndexed || c.Index() != 4 {
 		t.Fatalf("48;5;4m bg=%+v want Indexed{4}", c)
 	}
 	feed(term, "\x1b[48;5;300m") // 300 > 0xFF → drop, bg stays Indexed 4
-	if c := template(term).BG; c.Kind != grid.ColorIndexed || c.Index != 4 {
+	if c := template(term).BG; c.Kind() != grid.ColorIndexed || c.Index() != 4 {
 		t.Fatalf("48;5;300m bg=%+v want unchanged Indexed{4}", c)
 	}
 

@@ -20,13 +20,13 @@ import (
 func phCell(idLow uint32, placement uint32, marks ...rune) grid.RenderCell {
 	c := grid.RenderCell{
 		C:  kittyPlaceholder,
-		FG: grid.Color{Kind: grid.ColorSpec, R: byte(idLow >> 16), G: byte(idLow >> 8), B: byte(idLow)},
+		FG: grid.RGBColor(byte(idLow>>16), byte(idLow>>8), byte(idLow)),
 	}
 	if placement != 0 {
-		c.UnderlineColor = grid.Color{Kind: grid.ColorSpec, R: byte(placement >> 16), G: byte(placement >> 8), B: byte(placement)}
+		c.UnderlineColor = grid.RGBColor(byte(placement>>16), byte(placement>>8), byte(placement))
 	}
 	if len(marks) > 0 {
-		c.Extra = &grid.CellExtra{Zerowidth: marks}
+		c.Extra = &grid.CellExtra{ZeroWidth: string(marks)}
 	}
 	return c
 }
@@ -48,7 +48,7 @@ func TestKittyRunCellDecode(t *testing.T) {
 		t.Fatalf("bare decode = %+v, want all-optional", rc)
 	}
 	// An indexed fg carries the slot as the id (rio color_to_id).
-	rc = kittyRunCellFrom(grid.RenderCell{C: kittyPlaceholder, FG: grid.Color{Kind: grid.ColorIndexed, Index: 240}})
+	rc = kittyRunCellFrom(grid.RenderCell{C: kittyPlaceholder, FG: grid.IndexedColor(240)})
 	if rc.imageLow != 240 {
 		t.Fatalf("indexed fg id = %d, want 240", rc.imageLow)
 	}

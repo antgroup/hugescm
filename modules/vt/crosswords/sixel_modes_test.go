@@ -71,3 +71,29 @@ func TestSixelModesDECRQM(t *testing.T) {
 		t.Fatalf("DECRQM set = %q, want %q", pty.Bytes(), want)
 	}
 }
+
+// TestSixelPaletteSurvivesDECSTRAndRIS pins the accepted divergence: the shared sixel registers are device state and survive DECSTR/RIS (rio parity; Windows Terminal resets its first 16 on soft reset).
+func TestSixelPaletteSurvivesDECSTRAndRIS(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seq  string
+	}{
+		{"DECSTR", "\x1b[!p"},
+		{"RIS", "\x1bc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term, _, _ := newSpyTerm(5, 20, 0)
+			feedSixel(t, term, "\"1;1;1;6#1;2;100;0;0~")
+			feed(term, tc.seq)
+			feedSixel(t, term, "\"1;1;1;6#1~")
+			images := term.ReadGraphics()
+			if len(images) == 0 {
+				t.Fatalf("no graphics after %s", tc.name)
+			}
+			pix := images[len(images)-1].Data.Pixels
+			if len(pix) < 4 || pix[0] != 255 || pix[1] != 0 || pix[2] != 0 || pix[3] != 255 {
+				t.Fatalf("%s: register 1 = %v, want the carried red (255,0,0,255)", tc.name, pix[:min(4, len(pix))])
+			}
+		})
+	}
+}

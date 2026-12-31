@@ -18,10 +18,14 @@ const (
 )
 
 // utf16UnitToUTF8 returns the UTF-8 encoding of one UTF-16 unit (lone surrogate → U+FFFD).
-func utf16UnitToUTF8(u uint16) []byte { return appendUTF16Unit(nil, u) } //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func utf16UnitToUTF8(u uint16) []byte { return appendUTF16Unit(nil, u) }
 
 // appendUTF16Unit appends u's UTF-8 encoding, mapping a lone surrogate to U+FFFD, without a per-cell slice.
-func appendUTF16Unit(b []byte, u uint16) []byte { //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // called through utf16UnitToUTF8, which Windows api_handlers.go uses
+func appendUTF16Unit(b []byte, u uint16) []byte {
 	r := rune(u)
 	if utf16.IsSurrogate(r) {
 		return utf8.AppendRune(b, utf8.RuneError)

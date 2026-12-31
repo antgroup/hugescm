@@ -33,7 +33,7 @@ func assertNoBlocksAnywhere(t *testing.T, term *Crosswords, msg string) {
 				t.Fatalf("%s: block follower at (%d,%d)", msg, r, c)
 			}
 			if id := cell.ExtrasID(); id != 0 {
-				if e := term.grid.ExtrasContent(id); e != nil && e.TextBlock.Scale != 0 {
+				if e := term.grid.ExtrasContent(id); e != nil && e.Block().Scale != 0 {
 					t.Fatalf("%s: block lead at (%d,%d)", msg, r, c)
 				}
 			}
@@ -96,7 +96,7 @@ func assertNoBlockMarkers(t *testing.T, term *Crosswords, pos grid.Pos, w, h int
 				t.Fatalf("%s: cell %v keeps a block marker", msg, p)
 			}
 			if id := c.ExtrasID(); id != 0 {
-				if e := term.grid.ExtrasContent(id); e != nil && e.TextBlock.Scale != 0 {
+				if e := term.grid.ExtrasContent(id); e != nil && e.Block().Scale != 0 {
 					t.Fatalf("%s: cell %v keeps block extras", msg, p)
 				}
 			}
@@ -481,7 +481,7 @@ func TestOSC66PrintOverwriteRule1OnBodyCell(t *testing.T) {
 	feed(term, "\xcc\x81")  // U+0301
 	cell := term.grid.Cell(grid.NewPos(0, 0))
 	e := term.grid.ExtrasContent(cell.ExtrasID())
-	if e == nil || e.TextBlock.Scale != 2 || len(e.Zerowidth) != 1 || e.Zerowidth[0] != 0x0301 {
+	if e == nil || e.Block().Scale != 2 || len([]rune(e.ZeroWidth)) != 1 || []rune(e.ZeroWidth)[0] != 0x0301 {
 		t.Fatalf("rule ①: mark not on the lead: %+v", e)
 	}
 	if id := term.grid.Cell(grid.NewPos(1, 1)).ExtrasID(); id != 0 {

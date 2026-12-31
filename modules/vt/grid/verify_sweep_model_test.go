@@ -22,7 +22,7 @@ type sweepHarness struct {
 }
 
 func uniqStyleFor(i int) Style {
-	return Style{FG: Color{Kind: ColorSpec, R: byte(i + 1), G: 7, B: 9}}
+	return Style{FG: RGBColor(byte(i+1), 7, 9)}
 }
 
 func uniqExtraFor(i int) CellExtra {

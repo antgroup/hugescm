@@ -17,7 +17,7 @@ const (
 	whiteOnBlack uint16 = 0x07
 )
 
-// objectKind classifies a USER_DEFINED descriptor.Object against CREATE_OBJECT ids; unknown defaults to the output side.
+// objectKind classifies a USER_DEFINED descriptor.Object against the open input/output handle registries.
 type objectKind uint8
 
 const (
@@ -30,8 +30,10 @@ const (
 type consoleState struct {
 	// Modes (wincon.h ENABLE_* bits); defaults mirror console_state.hpp DEFAULT_*.
 	// Output mode is per screen buffer; input mode is console-wide.
-	inputMode      uint32
-	mainOutputMode uint32
+	inputMode        uint32
+	inputPrivateMode uint32 // ENABLE_INSERT_MODE / QUICK_EDIT / EXTENDED_FLAGS / AUTO_POSITION
+	mainOutputMode   uint32
+	modes            privateModes // application DEC private modes mirrored for ConPTY input
 	// vtDefault folds conhost's per-user VirtualTerminalLevel switch into new buffers' default mode.
 	vtDefault bool
 
@@ -87,10 +89,16 @@ type consoleState struct {
 	// Cooked-read Up/Down browsing (corehost history_browse_index/history_saved_input).
 	historyBrowseIndex int // noHistorySelection when not browsing
 	historySavedInput  []byte
+	// ReadConsole continuation left by a truncated alias expansion (UTF-16 units).
+	pendingInput []uint16
 
 	// CREATE_OBJECT id records: handle values released to ConDrv (not owned); kindFromObject classifies descriptor.Object.
 	inputID  uintptr
 	outputID uintptr
+	// Open handle registries (corehost condrv_objects): per-handle kind and owning Process token.
+	inputIDs    map[uintptr]struct{}
+	outputIDs   map[uintptr]struct{}
+	handleOwner map[uintptr]uintptr
 }
 
 // defaultCodePage is UTF-8 for both directions (corehost v0.1 RUN_AS_UTF8 default; conhost itself starts on ACP/OEM).
@@ -101,6 +109,7 @@ func newConsoleState() *consoleState {
 	s := &consoleState{
 		inputMode:          defaultInputMode,
 		mainOutputMode:     defaultOutputMode,
+		modes:              defaultPrivateModes(),
 		inputCodePage:      defaultCodePage,
 		outputCodePage:     defaultCodePage,
 		cursorSize:         defaultCursorSize,
@@ -129,11 +138,91 @@ func newConsoleState() *consoleState {
 	return s
 }
 
+// mouseInputActive reports whether console mouse input is currently effective; quick edit suppresses it.
+func (s *consoleState) mouseInputActive() bool {
+	return s.inputMode&enableMouseInput != 0 && s.inputPrivateMode&enableQuickEditMode == 0
+}
+
 // bufferInfo is one API screen buffer's extent, model page, and output mode.
 type bufferInfo struct {
 	size COORD
 	page console.Page
 	mode uint32
+}
+
+func (s *consoleState) registerInputHandle(id uintptr, owner uintptr) {
+	if id == 0 {
+		return
+	}
+	if s.inputIDs == nil {
+		s.inputIDs = make(map[uintptr]struct{})
+	}
+	if s.handleOwner == nil {
+		s.handleOwner = make(map[uintptr]uintptr)
+	}
+	s.inputIDs[id] = struct{}{}
+	s.handleOwner[id] = owner
+}
+
+func (s *consoleState) registerOutputHandle(id uintptr, owner uintptr) {
+	if id == 0 {
+		return
+	}
+	if s.outputIDs == nil {
+		s.outputIDs = make(map[uintptr]struct{})
+	}
+	if s.handleOwner == nil {
+		s.handleOwner = make(map[uintptr]uintptr)
+	}
+	s.outputIDs[id] = struct{}{}
+	s.handleOwner[id] = owner
+}
+
+func (s *consoleState) isInputHandle(id uintptr) bool {
+	if id == 0 {
+		return false
+	}
+	if id == s.inputID {
+		return true
+	}
+	_, ok := s.inputIDs[id]
+	return ok
+}
+
+func (s *consoleState) isOutputHandle(id uintptr) bool {
+	if id == 0 {
+		return false
+	}
+	if id == s.outputID {
+		return true
+	}
+	if _, ok := s.outputIDs[id]; ok {
+		return true
+	}
+	_, ok := s.buffers[id]
+	return ok
+}
+
+func (s *consoleState) removeHandle(id uintptr) {
+	delete(s.inputIDs, id)
+	delete(s.outputIDs, id)
+	delete(s.handleOwner, id)
+	if s.inputID == id {
+		s.inputID = 0
+	}
+	if s.outputID == id {
+		s.outputID = 0
+	}
+}
+
+func (s *consoleState) handlesOwnedBy(owner uintptr) []uintptr {
+	var out []uintptr
+	for id, o := range s.handleOwner {
+		if o == owner {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // apiBuffer resolves a handle to an API buffer; zero, main, and unknown handles miss.
@@ -218,17 +307,25 @@ func (s *consoleState) setOutputModeFor(handle uintptr, mode uint32) {
 	s.mainOutputMode = mode
 }
 
-// kindFromObject classifies descriptor.Object against the CREATE_OBJECT ids (id 0 stays unknown).
+// kindFromObject classifies descriptor.Object against the open handle registries (id 0 stays unknown).
 func (s *consoleState) kindFromObject(id uintptr) objectKind {
-	switch {
-	case id != 0 && id == s.inputID:
-		return kindInput
-	case id != 0 && id == s.outputID:
+	if id == 0 {
+		return kindUnknown
+	}
+	if _, ok := s.buffers[id]; ok {
+		return kindAlternateOutput
+	}
+	if id == s.outputID {
 		return kindOutput
-	case id != 0:
-		if _, ok := s.buffers[id]; ok {
-			return kindAlternateOutput
-		}
+	}
+	if _, ok := s.outputIDs[id]; ok {
+		return kindOutput
+	}
+	if id == s.inputID {
+		return kindInput
+	}
+	if _, ok := s.inputIDs[id]; ok {
+		return kindInput
 	}
 	return kindUnknown
 }
@@ -300,7 +397,9 @@ func (s *consoleState) addProcessEntry(granted uintptr, pid, group uint32) {
 	s.attach.add(granted, pid, group)
 }
 
-func (s *consoleState) removeProcessByGranted(granted uintptr) { s.attach.removeByGranted(granted) }
+func (s *consoleState) removeProcessByGranted(granted uintptr) (uint32, bool) {
+	return s.attach.removeByGranted(granted)
+}
 
 func (s *consoleState) pidList() []uint32 { return s.attach.pids() }
 

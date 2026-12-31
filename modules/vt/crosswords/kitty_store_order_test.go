@@ -20,7 +20,7 @@ func storeTiny(t *testing.T, term *Crosswords, id uint32) {
 		Width:  10,
 		Height: 1,
 		Pixels: make([]byte, 10),
-	})
+	}, false)
 }
 
 // storedIDs snapshots the live store's ids (ascending).
@@ -213,7 +213,7 @@ func TestKittyPoolReseatSwapConservation(t *testing.T) {
 	term := newTerm(4, 8, 10)
 	primary, alt := make([]byte, 32), make([]byte, 64)
 	storeTiny(t, term, 1)
-	term.storeKittyImage(2, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(2)), Pixels: primary})
+	term.storeKittyImage(2, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(2)), Pixels: primary}, false)
 	term.placeInlineImage(graphics.GraphicData{ID: graphics.NewGraphicID(graphics.AtlasImageKey(1)), Pixels: alt}, 1)
 	if got := term.gfxLedgerTotal(); got != 10+32+64 {
 		t.Fatalf("setup: pool=%d, want 106", got)
@@ -224,7 +224,7 @@ func TestKittyPoolReseatSwapConservation(t *testing.T) {
 	if got := term.gfxLedgerTotal(); got != before-32-64-10 {
 		t.Fatalf("after enter: pool=%d, want %d (parked screen unparked from the account)", got, before-32-64-10)
 	}
-	term.storeKittyImage(3, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(3)), Pixels: make([]byte, 128)})
+	term.storeKittyImage(3, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(3)), Pixels: make([]byte, 128)}, false)
 	if got := term.gfxLedgerTotal(); got != 128 {
 		t.Fatalf("alt-side store: pool=%d, want 128", got)
 	}
@@ -285,7 +285,7 @@ func TestKittyPlacementPoolEvictsOldest(t *testing.T) {
 // TestKittyDisplayLandingRunsEviction — a display landing re-charges then MUST run the eviction, or a landing could park the pool above the cap.
 func TestKittyDisplayLandingRunsEviction(t *testing.T) {
 	term := newTerm(4, 8, 10)
-	term.storeKittyImage(1, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(1)), Width: 2, Height: 2, ColorType: graphics.ColorTypeRGBA, Pixels: make([]byte, 10)})
+	term.storeKittyImage(1, 0, graphics.GraphicData{ID: graphics.NewGraphicID(graphics.KittyImageKey(1)), Width: 2, Height: 2, ColorType: graphics.ColorTypeRGBA, Pixels: make([]byte, 10)}, false)
 	// A filler charged after the store (younger on the LRU), sized so the landing growth tips the cap.
 	term.gfxLedger.charge(kittyStashKey(0xFFFFFF00), kittyStoreCapBytes-10)
 

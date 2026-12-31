@@ -21,7 +21,7 @@ flag pair + CJK       🇨🇳中中···············^^ want=6
 RI triple             🇨🇳🇨·················^^ want=4
 keycap                1️⃣···················^^ want=2
 keycap then 5         1️⃣5··················^^ want=3
-InCB conjunct         क्ख····················^^ want=1
+InCB conjunct         क्ख····················^^ want=2
 jamo LV+T             각···················^^ want=2
 precomposed hangul    가각·················^^ want=4
 tag flag scotland     🏴󠁧󠁢󠁳󠁣󠁴󠁿···················^^ want=2
@@ -56,5 +56,5 @@ READING RULES
   This file does NOT clear your screen — run clear first if you want a clean slate.
   broken in BOTH blocks   -> renderer / font / attach layer (not the vt cluster lane)
   broken ONLY in ON block -> cluster lane; replay on devbox:
-      make oracle-gate && go test ./pkg/vt/crosswords/ -run TestGraphemeParity
+      make oracle-gate && go test ./modules/vt/crosswords/ -run TestGraphemeParity
   OFF-block widths ARE correct per-rune semantics (VS/ZWJ/marks drop, no merges).

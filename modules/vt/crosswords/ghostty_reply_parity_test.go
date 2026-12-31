@@ -40,11 +40,11 @@ func TestGhosttyReplyDECRQMAnsiPermanentlyReset(t *testing.T) {
 	}
 }
 
-// Upstream modes.zig "Report.encode maximum size" — ?65535/?40 now answer 4 like the rest of the untracked family.
+// Upstream modes.zig "Report.encode maximum size" — ?65535 answers 4; ?40 is tracked reset by default.
 func TestGhosttyReplyDECRQMMaxNumberAndDECCOLM(t *testing.T) {
 	term, pty := newTermW(24, 80, 0)
 	feed(term, "\x1b[?65535$p\x1b[?40$p")
-	want := "\x1b[?65535;4$y\x1b[?40;4$y"
+	want := "\x1b[?65535;4$y\x1b[?40;2$y"
 	if got := pty.String(); got != want {
 		t.Fatalf("DECRQM max/DECCOLM = %q, want %q", got, want)
 	}

@@ -72,7 +72,7 @@ func TestTerminalLookMetrics(t *testing.T) {
 // TestTerminalBoldColor checks auto, bright and fixed bold inks.
 func TestTerminalBoldColor(t *testing.T) {
 	tv := &View{Theme: ThemeByName("default")}
-	red := grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}
+	red := grid.NamedColorOf(grid.NamedRed)
 	plain := tv.ResolveCellFg(grid.RenderCell{FG: red}, nil)
 	bold := tv.ResolveCellFg(grid.RenderCell{FG: red, Flags: grid.FlagBold}, nil)
 	if bold != plain {
@@ -323,8 +323,8 @@ func TestSnapGlyphsEmoji(t *testing.T) {
 // run's columns are identity and records the jump a folded wide cell
 // causes.
 func TestBuildRunsColsTable(t *testing.T) {
-	ink := grid.Color{Kind: grid.ColorSpec, R: 0xe8, G: 0xea, B: 0xed}
-	accent := grid.Color{Kind: grid.ColorSpec, R: 0x2a, G: 0x4a, B: 0x8a}
+	ink := grid.RGBColor(0xe8, 0xea, 0xed)
+	accent := grid.RGBColor(0x2a, 0x4a, 0x8a)
 	tv := &View{Theme: ThemeByName("default")}
 	row := []grid.RenderCell{
 		{C: 'a', FG: ink},

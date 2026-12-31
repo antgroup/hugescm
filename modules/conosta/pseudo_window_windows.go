@@ -118,45 +118,15 @@ func pseudoWindowPump() {
 	for {
 		// GetMessageW(lpMsg, hWnd=0 anyWindow, 0, 0); the raw return is load-bearing (>0 message, 0 WM_QUIT, -1 error).
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0)
-		if int32(r) <= 0 {
-			slog.Error("conosta: pseudo-window message pump exiting", "r", int32(r))
+		if r == 0 {
+			return // WM_QUIT
+		}
+		if int32(r) < 0 {
+			slog.Error("conosta: pseudo-window message pump failed", "r", int32(r))
 			return
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&message)))
-	}
-}
-
-// East-Asian ACPs: 932/949/936/950; GetLangId succeeds only on these, others get STATUS_NOT_SUPPORTED (errno 50).
-const (
-	cpJapanese           uint32 = 932
-	cpKorean             uint32 = 949
-	cpChineseSimplified  uint32 = 936
-	cpChineseTraditional uint32 = 950
-)
-
-// isEastAsianACP reports whether the system ACP (kernel32!GetACP) is East-Asian.
-func isEastAsianACP() bool {
-	switch windows.GetACP() {
-	case cpJapanese, cpKorean, cpChineseSimplified, cpChineseTraditional:
-		return true
-	}
-	return false
-}
-
-// langIDFromOutputCP maps an output console codepage to a LANGID (the primary sublang per East-Asian codepage); unmapped falls back to English-US.
-func langIDFromOutputCP(cp uint32) uint16 {
-	switch cp {
-	case cpJapanese:
-		return 0x0411 // MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)
-	case cpKorean:
-		return 0x0412 // MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN)
-	case cpChineseSimplified:
-		return 0x0804 // MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED)
-	case cpChineseTraditional:
-		return 0x0404 // MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL)
-	default:
-		return 0x0409 // MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)
 	}
 }
 

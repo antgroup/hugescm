@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"syscall"
 	"testing"
@@ -64,7 +65,7 @@ func readSome(t *testing.T, term *Terminal, timeout time.Duration) []byte {
 }
 
 func TestStartEcho(t *testing.T) {
-	term, err := Start(commandStart("echo -n hello"))
+	term, err := Start(helperCommand(t, "echo"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestStartWrite(t *testing.T) {
 }
 
 func TestStartResizeAndSize(t *testing.T) {
-	term, err := Start(cmdSleep())
+	term, err := Start(helperCommand(t, "hold"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,13 +137,8 @@ func TestStartResizeAndSize(t *testing.T) {
 	}
 }
 
-func cmdSleep() Command {
-	body := "sleep 30"
-	return commandStart(body)
-}
-
 func TestStartReadDeadline(t *testing.T) {
-	term, err := Start(cmdSleep())
+	term, err := Start(helperCommand(t, "hold"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +205,7 @@ func TestStartReadAvailable(t *testing.T) {
 }
 
 func TestStartCloseKillsChildren(t *testing.T) {
-	term, err := Start(commandStart("sleep 30 & echo started $!; wait"))
+	term, err := Start(helperCommand(t, "spawnchild"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +301,12 @@ func TestStartCloseKillsSetsID(t *testing.T) {
 // program ends because of the hangup (SIGHUP), not because the forced pass
 // reached it (SIGKILL). The child prints a marker first so the master is only
 // closed after it has attached the terminal; closing earlier sends no hangup.
-// The test must not run under nohup, which makes the child inherit SIG_IGN.
+// A handler installed here makes exec reset an inherited SIG_IGN (nohup) to default.
 func TestStartCloseGraceful(t *testing.T) {
-	term, err := Start(commandStart("echo ready; exec sleep 30"), WithCloseHup(time.Second))
+	hupGuard := make(chan os.Signal, 1)
+	signal.Notify(hupGuard, syscall.SIGHUP)
+	term, err := Start(helperCommand(t, "readyhold"), WithCloseHup(time.Second))
+	signal.Stop(hupGuard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +385,7 @@ func TestStartCloseGracefulKillsStubborn(t *testing.T) {
 // TestStartProcessEventsUnix: Unix has no event mechanism; Methods et al
 // poll instead, so the channel is nil there.
 func TestStartProcessEventsUnix(t *testing.T) {
-	term, err := Start(cmdSleep())
+	term, err := Start(helperCommand(t, "hold"))
 	if err != nil {
 		t.Fatal(err)
 	}

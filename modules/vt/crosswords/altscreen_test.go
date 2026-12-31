@@ -44,12 +44,12 @@ func TestAltScreenMode47CursorStyleCopiedBothDirections(t *testing.T) {
 	term := newTerm(5, 5, 0)
 	feed(term, "\x1b[31m")
 	feed(term, "\x1b[?47h")
-	if fg := template(term).FG; fg.Kind != grid.ColorNamed || fg.Named != 1 {
+	if fg := template(term).FG; fg.Kind() != grid.ColorNamed || fg.Named() != 1 {
 		t.Fatalf("after 47h the alt cursor template fg=%+v, want red (copied)", fg)
 	}
 	feed(term, "\x1b[32m")
 	feed(term, "\x1b[?47l")
-	if fg := template(term).FG; fg.Kind != grid.ColorNamed || fg.Named != 2 {
+	if fg := template(term).FG; fg.Kind() != grid.ColorNamed || fg.Named() != 2 {
 		t.Fatalf("after 47l the primary cursor template fg=%+v, want green (copied back)", fg)
 	}
 }
@@ -80,12 +80,12 @@ func TestAltScreenMode1047CursorStyleCopiedBothDirections(t *testing.T) {
 	term := newTerm(5, 5, 0)
 	feed(term, "\x1b[31m")
 	feed(term, "\x1b[?1047h")
-	if fg := template(term).FG; fg.Kind != grid.ColorNamed || fg.Named != 1 {
+	if fg := template(term).FG; fg.Kind() != grid.ColorNamed || fg.Named() != 1 {
 		t.Fatalf("after 1047h the alt cursor template fg=%+v, want red (copied)", fg)
 	}
 	feed(term, "\x1b[32m")
 	feed(term, "\x1b[?1047l")
-	if fg := template(term).FG; fg.Kind != grid.ColorNamed || fg.Named != 2 {
+	if fg := template(term).FG; fg.Kind() != grid.ColorNamed || fg.Named() != 2 {
 		t.Fatalf("after 1047l the primary cursor template fg=%+v, want green (copied back)", fg)
 	}
 }
@@ -247,5 +247,101 @@ func TestAltScreenRISReturnsToPrimary(t *testing.T) {
 	feed(term, "\x1b[?1049l")
 	if term.grid != primary {
 		t.Fatal("?1049l should return to the primary grid")
+	}
+}
+
+// A cursor-template OSC 8 link does not ride the screen swap (?47/?1047/?1049): ghostty copies the
+// cursor with hyperlink=false, so text printed on the alt screen is unlinked.
+func TestAltScreenSwapDropsCursorHyperlink(t *testing.T) {
+	for _, mode := range []string{"?47h", "?1047h", "?1049h"} {
+		term := newTerm(2, 10, 0)
+		feed(term, "\x1b]8;;https://example.com\aX\x1b]8;;\a")
+		feed(term, "\x1b]8;;https://example.com\a")
+		feed(term, "\x1b["+mode)
+		feed(term, "A")
+		cell := cellAt(term, 0, 1)
+		if cell.Char() != 'A' {
+			t.Fatalf("%s: cell=(%q) want A at the copied cursor column", mode, string(cell.Char()))
+		}
+		if ex := term.grid.ExtrasContent(cell.ExtrasID()); ex != nil && ex.Hyperlink != nil {
+			t.Fatalf("%s: alt cell carries the primary's OSC 8 link", mode)
+		}
+	}
+}
+
+// TestAltScreen1049ReentryErasesAgain pins xterm/ghostty: a repeated ?1049h while already on alt blanks it.
+func TestAltScreen1049ReentryErasesAgain(t *testing.T) {
+	term := newTerm(5, 5, 0)
+	feed(term, "\x1b[?1049hABC")
+	feed(term, "\x1b[?1049h")
+	if got := altPlain(term); got != "" {
+		t.Fatalf("alt after repeated ?1049h = %q, want empty", got)
+	}
+}
+
+// TestAltScreen1049ErasesWithoutStaleAltPen pins that a prior alt app's background does not fill the next alt entry.
+func TestAltScreen1049ErasesWithoutStaleAltPen(t *testing.T) {
+	term := newTerm(5, 5, 0)
+	feed(term, "\x1b[?1049h\x1b[48;2;0;0;0m")
+	feed(term, "\x1b[?1049l")
+	feed(term, "\x1b[?1049h")
+	if c := cellAt(term, 0, 0); c != grid.Cell(0) {
+		t.Fatalf("alt cell=%#x after re-entry, want zero (stale alt pen leaked)", uint64(c))
+	}
+}
+
+// TestAltScreen1049ErasesWithPrimaryBg pins that the primary cursor's background fills the new alt screen.
+func TestAltScreen1049ErasesWithPrimaryBg(t *testing.T) {
+	term := newTerm(5, 5, 0)
+	feed(term, "\x1b[?1049h\x1b[48;2;255;0;0m")
+	feed(term, "\x1b[?1049l")
+	feed(term, "\x1b[48;2;0;0;255m")
+	feed(term, "\x1b[?1049h")
+	want := grid.RGBColor(0, 0, 255)
+	for _, pos := range [][2]int{{0, 0}, {2, 3}, {4, 4}} {
+		c := cellAt(term, pos[0], grid.Column(pos[1]))
+		if !c.IsBGOnly() || c.BGOnlyColor() != want {
+			t.Fatalf("alt cell (%d,%d)=%#x color=%+v want blue bg", pos[0], pos[1], uint64(c), c.BGOnlyColor())
+		}
+	}
+}
+
+// TestAltScreen1049PendingWrap pins that alt entry clears pending wrap and leaving restores the primary's.
+func TestAltScreen1049PendingWrap(t *testing.T) {
+	term := newTerm(5, 5, 0)
+	feed(term, "ABCDE")
+	if !term.grid.CursorShouldWrap() {
+		t.Fatal("setup: primary pending wrap not set")
+	}
+	feed(term, "\x1b[?1049h")
+	if term.grid.CursorShouldWrap() {
+		t.Fatal("alt entry kept pending wrap")
+	}
+	feed(term, "\x1b[?1049l")
+	if !term.grid.CursorShouldWrap() {
+		t.Fatal("leaving alt lost the primary pending wrap")
+	}
+}
+
+// TestAltScreen1047And1049EraseProtectedCells pins that screen-switch clears erase guarded cells (xterm).
+func TestAltScreen1047And1049EraseProtectedCells(t *testing.T) {
+	for _, mode := range []string{"?1047", "?1049"} {
+		term := newTerm(5, 5, 0)
+		feed(term, "\x1b["+mode+"h\x1b[1\"qABC")
+		feed(term, "\x1b["+mode+"l")
+		feed(term, "\x1b["+mode+"h")
+		if got := altPlain(term); got != "" {
+			t.Fatalf("%s: protected alt cells survived re-entry: %q", mode, got)
+		}
+	}
+}
+
+// TestDECCOLMErasesProtectedCells pins xterm's DECCOLM full clear including guarded cells.
+func TestDECCOLMErasesProtectedCells(t *testing.T) {
+	term := newTerm(5, 5, 0)
+	feed(term, "\x1b[1\"qABC")
+	feed(term, "\x1b[?40h\x1b[?3h")
+	if got := altPlain(term); got != "" {
+		t.Fatalf("DECCOLM left protected cells: %q", got)
 	}
 }

@@ -50,6 +50,12 @@ func NewAt(x, y, width int) *Editor {
 	return &Editor{originX: x, originY: y, width: width, prevRow: y, prevCol: x}
 }
 
+// Assign seeds the line and parks the cursor at its end without emitting echo.
+func (e *Editor) Assign(line []byte) {
+	e.line = append(e.line[:0], line...)
+	e.cursor = len(e.line)
+}
+
 // Line returns the committed line bytes.
 func (e *Editor) Line() []byte { return e.line }
 

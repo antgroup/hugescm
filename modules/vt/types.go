@@ -85,6 +85,49 @@ const (
 	KittyClipStatusEIO    = crosswords.KittyClipStatusEIO
 )
 
+// NotifySupport is the OSC 99 capability set reported by p=?, aliased from crosswords.
+type NotifySupport = crosswords.NotifySupport
+
+// UserVar is one OSC 1337 SetUserVar entry, aliased from crosswords.
+type UserVar = crosswords.UserVar
+
+// PointerShape is an OSC 22 mouse pointer shape, aliased from crosswords.
+type PointerShape = crosswords.PointerShape
+
+// The OSC 22 pointer shapes.
+const (
+	PointerShapeDefault      = crosswords.PointerShapeDefault
+	PointerShapeText         = crosswords.PointerShapeText
+	PointerShapePointer      = crosswords.PointerShapePointer
+	PointerShapeHelp         = crosswords.PointerShapeHelp
+	PointerShapeWait         = crosswords.PointerShapeWait
+	PointerShapeProgress     = crosswords.PointerShapeProgress
+	PointerShapeCrosshair    = crosswords.PointerShapeCrosshair
+	PointerShapeCell         = crosswords.PointerShapeCell
+	PointerShapeVerticalText = crosswords.PointerShapeVerticalText
+	PointerShapeMove         = crosswords.PointerShapeMove
+	PointerShapeEResize      = crosswords.PointerShapeEResize
+	PointerShapeNEResize     = crosswords.PointerShapeNEResize
+	PointerShapeNWResize     = crosswords.PointerShapeNWResize
+	PointerShapeNResize      = crosswords.PointerShapeNResize
+	PointerShapeSEResize     = crosswords.PointerShapeSEResize
+	PointerShapeSWResize     = crosswords.PointerShapeSWResize
+	PointerShapeSResize      = crosswords.PointerShapeSResize
+	PointerShapeWResize      = crosswords.PointerShapeWResize
+	PointerShapeEWResize     = crosswords.PointerShapeEWResize
+	PointerShapeNSResize     = crosswords.PointerShapeNSResize
+	PointerShapeNESWResize   = crosswords.PointerShapeNESWResize
+	PointerShapeNWSEResize   = crosswords.PointerShapeNWSEResize
+	PointerShapeZoomIn       = crosswords.PointerShapeZoomIn
+	PointerShapeZoomOut      = crosswords.PointerShapeZoomOut
+	PointerShapeAlias        = crosswords.PointerShapeAlias
+	PointerShapeCopy         = crosswords.PointerShapeCopy
+	PointerShapeNotAllowed   = crosswords.PointerShapeNotAllowed
+	PointerShapeNoDrop       = crosswords.PointerShapeNoDrop
+	PointerShapeGrab         = crosswords.PointerShapeGrab
+	PointerShapeGrabbing     = crosswords.PointerShapeGrabbing
+)
+
 // ColorRGB is the unified RGB color (uint8 channels) the OSC palette + the dynamic-color query reply carry; aliased from crosswords so a host's [Surface.SetColorResolver] returns *vt.ColorRGB without importing crosswords.
 type ColorRGB = crosswords.ColorRGB
 
@@ -105,7 +148,7 @@ const (
 	ClipboardSelection = crosswords.ClipboardSelection
 )
 
-// SpecialColor is the xterm special + dynamic color family the OSC 5/10..19 forms address (the non-palette overrides), aliased from crosswords so a host reads SpecialColorAction.Kind without importing crosswords.
+// SpecialColor is the special + dynamic color family the OSC 5/10..19, OSC 4 256..260, and OSC 21 forms address (the non-palette overrides), aliased from crosswords so a host reads SpecialColorAction.Kind without importing crosswords.
 type SpecialColor = crosswords.SpecialColor
 
 // ProgramStatusRecord is one OSC 7501 program status record (a report applied to the terminal), aliased from crosswords so a host reads ProgramStatusAction.Records without importing crosswords.

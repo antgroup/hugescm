@@ -101,6 +101,7 @@ type MouseEvent struct {
 type Event struct {
 	Kind EventKind
 	KeyEvent
+	Win32 bool       // EventKey came from a Win32 input-mode record
 	Focus bool       // EventFocus: bSetFocus
 	Mouse MouseEvent // EventMouse
 }
@@ -286,7 +287,7 @@ const (
 // New returns a ready Parser.
 func New() *Parser { return &Parser{state: sGround} }
 
-// SetVTInput mirrors ENABLE_VIRTUAL_TERMINAL_INPUT: it decides whether ESC+char is raw text or an Alt+key event.
+// SetVTInput mirrors ENABLE_VIRTUAL_TERMINAL_INPUT: ESC+key and ordinary VT key sequences pass through as raw text.
 func (p *Parser) SetVTInput(on bool) { p.vtInput = on }
 
 // RawOSC returns and clears the OSC/DCS bytes completed during the last Feed; the slice aliases the parser buffer.
@@ -364,11 +365,11 @@ func (p *Parser) appendKey(press keypress) {
 	p.events = append(p.events, Event{Kind: EventKey, KeyEvent: down}, Event{Kind: EventKey, KeyEvent: up})
 }
 
-// emitRaw appends a single KeyEvent with no automatic up (win32-input-mode reports down/up itself).
+// emitRaw appends a single Win32 input-mode KeyEvent with no automatic up.
 func (p *Parser) emitRaw(k KeyEvent) {
 	p.flushUTF8()
 	p.keyOut = append(p.keyOut, k)
-	p.events = append(p.events, Event{Kind: EventKey, KeyEvent: k})
+	p.events = append(p.events, Event{Kind: EventKey, KeyEvent: k, Win32: true})
 }
 
 // emitText appends a raw byte run as down+up key records, one pair per UTF-16 unit.
@@ -673,6 +674,10 @@ func (p *Parser) dispatch(final byte) {
 			p.emitFocus(true)
 			return
 		}
+		if p.vtInput {
+			p.emitText(p.seq)
+			return
+		}
 		p.emit(keypress{vkey: VKTab, ch: 0x09, scan: scanFor(VKTab)})
 		return
 	case 'O': // CSI O (no params) is focus-out in the input direction
@@ -681,6 +686,10 @@ func (p *Parser) dispatch(final byte) {
 			return
 		}
 	case '~': // generic nav/fkeys
+		if p.vtInput {
+			p.emitText(p.seq)
+			return
+		}
 		id := p.param(0, 0)
 		if vkey, ok := genericFinal[id]; ok {
 			press := keypress{vkey: vkey, scan: scanFor(vkey), mods: decodeMods(p.param(1, 1))}
@@ -694,6 +703,10 @@ func (p *Parser) dispatch(final byte) {
 		p.emitText(p.seq)
 		return
 	case 'Z': // back-tab = Shift+Tab
+		if p.vtInput {
+			p.emitText(p.seq)
+			return
+		}
 		p.emit(keypress{vkey: VKTab, ch: 0x09, scan: scanFor(VKTab), mods: ShiftPressed})
 		return
 	case '_': // Win32-input-mode: CSI Vk;Sc;Uc;Kd;Cs;Rc _
@@ -703,6 +716,10 @@ func (p *Parser) dispatch(final byte) {
 	if vkey, ok := csiFinal[final]; ok { // A/B/C/D/H/F/P/Q/R/S
 		// CSI Pl;Pc R with parameters is a CPR reply, not modified F3.
 		if final == 'R' && len(p.params) > 0 {
+			p.emitText(p.seq)
+			return
+		}
+		if p.vtInput {
 			p.emitText(p.seq)
 			return
 		}
@@ -796,6 +813,10 @@ func (p *Parser) mouseMods(cb int) uint32 {
 
 // dispatchSS3 handles a complete SS3 (ESC O) sequence.
 func (p *Parser) dispatchSS3(final byte) {
+	if p.vtInput {
+		p.emitText(p.seq)
+		return
+	}
 	vkey, ok := ss3Final[final]
 	if !ok {
 		p.emitText(p.seq) // unknown SS3 sequence: forward verbatim

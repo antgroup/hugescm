@@ -98,6 +98,35 @@ func TestSinkTitleHook(t *testing.T) {
 	}
 }
 
+// TestSinkReassertsHostModesAfterApplicationReset pins corehost ConPTY mode_engine behavior.
+func TestSinkReassertsHostModesAfterApplicationReset(t *testing.T) {
+	s, out := newTestSink()
+	m := &fakeModel{}
+	modes := defaultPrivateModes()
+	s.modes = newOutputModeScanner(&modes)
+	s.host = &fakeSinkHost{model: m, ground: func() bool { return true }}
+	if err := s.writeOut([]byte("\x1b[?1004l")); err != nil {
+		t.Fatal(err)
+	}
+	got := takeOut(t, s, out)
+	if got != "\x1b[?1004l\x1b[?1004h" {
+		t.Fatalf("focus reset wire = %q", got)
+	}
+	if string(m.got) != got {
+		t.Fatalf("model saw %q, want %q", m.got, got)
+	}
+	if modes.focusEvents {
+		t.Fatal("application focus mode should remain off locally")
+	}
+	if err := s.writeOut([]byte("\x1bc")); err != nil {
+		t.Fatal(err)
+	}
+	got = takeOut(t, s, out)
+	if got != "\x1bc\x1b[?1004h\x1b[?9001h" {
+		t.Fatalf("RIS wire = %q", got)
+	}
+}
+
 // TestSinkDefersRenderUntilGround pins the deferred model repaint across a split shell sequence.
 func TestSinkDefersRenderUntilGround(t *testing.T) {
 	s, out := newTestSink()

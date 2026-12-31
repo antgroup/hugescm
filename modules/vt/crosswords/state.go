@@ -37,12 +37,22 @@ func (t *Crosswords) FormatState() []byte {
 	current := styleSnapshot{}
 	var currentLink *grid.Hyperlink
 	out = t.appendBufferVt(out, mainGrid, cols, &current, &currentLink, mainGraphics)
+	if altActive {
+		out = appendKeyboardStackVt(out, t.inactiveKeyboardModeStack, t.inactiveKeyboardModeIdx)
+	} else {
+		out = appendKeyboardStackVt(out, t.keyboardModeStack, t.keyboardModeIdx)
+	}
 
 	// Paint the parked alt screen too, so a later swap is faithful.
 	out = append(out, "\x1b[0m\x1b[?1049h\x1b[H\x1b[2J"...)
 	current = styleSnapshot{}
 	currentLink = nil
 	out = t.appendBufferVt(out, altGrid, cols, &current, &currentLink, altGraphics)
+	if altActive {
+		out = appendKeyboardStackVt(out, t.keyboardModeStack, t.keyboardModeIdx)
+	} else {
+		out = appendKeyboardStackVt(out, t.inactiveKeyboardModeStack, t.inactiveKeyboardModeIdx)
+	}
 	if !altActive {
 		out = append(out, "\x1b[?1049l"...)
 	}
@@ -52,6 +62,27 @@ func (t *Crosswords) FormatState() []byte {
 	out = t.appendScrollRegionVt(out)
 	out = t.appendModeVt(out)
 	return t.appendCursorVt(out)
+}
+
+// appendKeyboardStackVt replays a screen's kitty keyboard-mode ring as pushes so a fresh terminal restores its top and pop order.
+func appendKeyboardStackVt(out []byte, stack [keyboardModeStackMaxDepth]uint8, idx int) []byte {
+	if idx < 0 || idx >= keyboardModeStackMaxDepth {
+		idx = 0
+	}
+	nonzero := false
+	for _, v := range stack {
+		if v != 0 {
+			nonzero = true
+			break
+		}
+	}
+	if !nonzero {
+		return out
+	}
+	for step := 1; step <= keyboardModeStackMaxDepth; step++ {
+		out = append(out, fmt.Sprintf("\x1b[>%du", stack[(idx+step)%keyboardModeStackMaxDepth])...)
+	}
+	return out
 }
 
 // appendBufferVt prints history then screen; CRLF between rows scrolls history into the client.
@@ -101,7 +132,7 @@ func (t *Crosswords) appendRowVt(out []byte, g *grid.Grid, line grid.Line, cols 
 		}
 		out = append(out, []byte(string(c))...)
 		if ex := g.ExtrasContent(cell.ExtrasID()); ex != nil {
-			for _, z := range ex.Zerowidth {
+			for _, z := range ex.ZeroWidth {
 				out = append(out, []byte(string(z))...)
 			}
 		}
@@ -114,7 +145,7 @@ func (t *Crosswords) appendRowVt(out []byte, g *grid.Grid, line grid.Line, cols 
 	return out
 }
 
-func (t *Crosswords) stateLastContentCol(g *grid.Grid, row *grid.Row, cols int) int {
+func (t *Crosswords) stateLastContentCol(g *grid.Grid, row grid.RowRef, cols int) int {
 	for col := cols - 1; col >= 0; col-- {
 		cell := row.At(grid.Column(col))
 		if cell.IsSpacer() {
@@ -160,14 +191,42 @@ func (t *Crosswords) styleOfGrid(g *grid.Grid, c grid.Cell) styleSnapshot {
 }
 
 func (t *Crosswords) appendPaletteVt(out []byte) []byte {
-	if t.palette == nil {
-		return out
+	if t.palette != nil {
+		for index, color := range t.palette {
+			if color == nil {
+				continue
+			}
+			switch index {
+			case int(grid.NamedForeground):
+				out = append(out, fmt.Sprintf("\x1b]10;rgb:%02x/%02x/%02x\x1b\\", color.R, color.G, color.B)...)
+			case int(grid.NamedBackground):
+				out = append(out, fmt.Sprintf("\x1b]11;rgb:%02x/%02x/%02x\x1b\\", color.R, color.G, color.B)...)
+			case int(grid.NamedCursor):
+				out = append(out, fmt.Sprintf("\x1b]12;rgb:%02x/%02x/%02x\x1b\\", color.R, color.G, color.B)...)
+			default:
+				if index > 255 {
+					continue
+				}
+				out = append(out, fmt.Sprintf("\x1b]4;%d;rgb:%02x/%02x/%02x\x1b\\", index, color.R, color.G, color.B)...)
+			}
+		}
 	}
-	for index, color := range t.palette {
-		if color == nil || index > 255 {
+	for index, color := range t.specialColors {
+		kind := SpecialColor(index)
+		if color == nil || (kind > SpecialItalic && kind < SpecialMouseForeground) {
 			continue
 		}
-		out = append(out, fmt.Sprintf("\x1b]4;%d;rgb:%02x/%02x/%02x\x1b\\", index, color.R, color.G, color.B)...)
+		code := kind.oscSetCode()
+		switch {
+		case kind <= SpecialItalic:
+			out = append(out, fmt.Sprintf("\x1b]5;%d;rgb:%02x/%02x/%02x\x1b\\", kind, color.R, color.G, color.B)...)
+		case kind <= SpecialHighlightForeground:
+			out = append(out, fmt.Sprintf("\x1b]%d;rgb:%02x/%02x/%02x\x1b\\", code, color.R, color.G, color.B)...)
+		default:
+			if special, ok := kittyColorSpecialFor(kind); ok {
+				out = append(out, fmt.Sprintf("\x1b]21;%s=rgb:%02x/%02x/%02x\x1b\\", special.keyName(), color.R, color.G, color.B)...)
+			}
+		}
 	}
 	return out
 }
@@ -243,6 +302,7 @@ func (t *Crosswords) appendModeVt(out []byte) []byte {
 	set(true, int(PrivateAlternateScroll), t.mode.Has(ModeAlternateScroll))
 	set(true, int(PrivateReportFocusInOut), t.mode.Has(ModeFocusInOut))
 	set(true, int(PrivateBracketedPaste), t.mode.Has(ModeBracketedPaste))
+	set(true, int(PrivatePasteEvents), t.mode.Has(ModePasteEvents))
 	// Mouse event/encoding modes are mutually exclusive and each reset clears the family, so set the active one last.
 	mouse := 0
 	switch {
@@ -288,6 +348,7 @@ func (t *Crosswords) appendModeVt(out []byte) []byte {
 	set(true, int(PrivateReverseWrapExtended), t.mode.Has(ModeReverseWrapExtended))
 	set(true, int(PrivateSixelDisplayMode), t.mode.Has(ModeSixelDisplay))
 	set(true, int(PrivateSixelCursorRight), t.mode.Has(ModeSixelCursorRight))
+	set(true, int(PrivateSixelPrivPalette), t.mode.Has(ModeSixelPrivPalette))
 	set(true, int(PrivateReverseVideo), t.mode.Has(ModeReverseVideo))
 	if t.mode.Has(ModeAppKeypad) {
 		out = append(out, "\x1b="...)
@@ -295,6 +356,9 @@ func (t *Crosswords) appendModeVt(out []byte) []byte {
 		out = append(out, "\x1b>"...)
 	}
 	out = append(out, fmt.Sprintf("\x1b[%c q", t.decscusrCode())...)
+	if t.modifyOtherKeys != 0 {
+		out = append(out, fmt.Sprintf("\x1b[>4;%dm", t.modifyOtherKeys)...)
+	}
 	return out
 }
 

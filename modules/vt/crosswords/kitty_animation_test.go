@@ -633,9 +633,9 @@ func TestKittyAnimationEviction(t *testing.T) {
 	const frame16MB = 2000 * 2000 * 4 // 16MB per frame of image 1
 
 	// Image 1: 2000×2000 (16MB) — its frames drive the ledger.
-	term.storeKittyImage(1, 0, graphics.GraphicData{Width: 2000, Height: 2000, Pixels: make([]byte, frame16MB)})
+	term.storeKittyImage(1, 0, graphics.GraphicData{Width: 2000, Height: 2000, Pixels: make([]byte, frame16MB)}, false)
 	// Image 2: a 100MB bystander the flood must shed to keep appending.
-	term.storeKittyImage(2, 0, graphics.GraphicData{Width: 1, Height: 1, Pixels: make([]byte, 100<<20)})
+	term.storeKittyImage(2, 0, graphics.GraphicData{Width: 1, Height: 1, Pixels: make([]byte, 100<<20)}, false)
 
 	delta := kittyAnimRGBA(1, 1, func(int, int) [4]byte { return [4]byte{7, 7, 7, 255} })
 	evicted, enospc, frames := false, false, 0
@@ -683,7 +683,7 @@ func TestKittyAnimationEviction(t *testing.T) {
 func TestKittyAnimationEnsureENOSPC(t *testing.T) {
 	term := newTerm(4, 8, 10)
 	// 200MB store: store+root exceeds the 256MB cap; anim never attaches.
-	term.storeKittyImage(1, 0, graphics.GraphicData{Width: 100, Height: 100, Pixels: make([]byte, 200<<20)})
+	term.storeKittyImage(1, 0, graphics.GraphicData{Width: 100, Height: 100, Pixels: make([]byte, 200<<20)}, false)
 	before := term.gfxLedgerTotal()
 
 	sr := sendKittyAPCWithReply(t, term, "a=a,i=1,s=3")
@@ -702,7 +702,7 @@ func TestKittyAnimationEnsureENOSPC(t *testing.T) {
 	}
 	// A pre-existing animation survives a failed append (no rollback).
 	term2 := newTerm(4, 8, 10)
-	term2.storeKittyImage(2, 0, graphics.GraphicData{Width: 2000, Height: 2000, Pixels: make([]byte, 120<<20)})
+	term2.storeKittyImage(2, 0, graphics.GraphicData{Width: 2000, Height: 2000, Pixels: make([]byte, 120<<20)}, false)
 	delta2 := kittyAnimRGBA(1, 1, func(int, int) [4]byte { return [4]byte{5, 5, 5, 255} })
 	if rsp := kittySendFrame(t, term2, "i=2,f=32,s=1,v=1,x=0,y=0", delta2); !strings.Contains(rsp, ";OK") {
 		t.Fatalf("first append on the 120MB image failed: %q", rsp)

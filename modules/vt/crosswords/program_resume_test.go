@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,9 +55,9 @@ func TestResumeSpecGoldenReports(t *testing.T) {
 	if len(nvim.Report.Argv) != 3 || nvim.Report.Argv[0] != want[0] || nvim.Report.Argv[1] != want[1] || nvim.Report.Argv[2] != want[2] {
 		t.Fatalf("nvim argv = %q, want %q", nvim.Report.Argv, want)
 	}
-	clearRes := readProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100, false)
-	if !clearRes.Report.Clear || clearRes.Report.Argv != nil || clearRes.Report.Pid != 74877 {
-		t.Fatalf("clear report = %+v", clearRes.Report)
+	clearSpec := readProgramResume([]byte("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"), resumeTestToken, 100, false)
+	if !clearSpec.Report.Clear || clearSpec.Report.Argv != nil || clearSpec.Report.Pid != 74877 {
+		t.Fatalf("clear report = %+v", clearSpec.Report)
 	}
 	lazy := readProgramResume([]byte("pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"), resumeTestToken, 200, false)
 	if got := lazy.Report.Argv; len(got) != 1 || got[0] != "lazygit" || lazy.Report.Cwd != "/home/user/src/project" {
@@ -559,4 +560,45 @@ func FuzzResumeScanner(f *testing.F) {
 		var sc ResumeScanner
 		sc.Feed(data, func([]byte, int) {})
 	})
+}
+
+// TestResumeTimeOverflowSafe pins the window helper against extreme report times: subtraction must never wrap into a passing window.
+func TestResumeTimeOverflowSafe(t *testing.T) {
+	for _, tc := range []struct {
+		report, now int64
+		want        bool
+	}{
+		{math.MaxInt64, -1, false},
+		{math.MinInt64, 1, false},
+		{math.MinInt64, 0, false},
+		{math.MaxInt64, math.MaxInt64 - 10, true},
+		{math.MinInt64, math.MinInt64 + 10, true},
+		{0, 0, true},
+		{100, 40, true},
+		{100, 39, false},
+	} {
+		if got := ProgramResumeTimeOK(tc.report, tc.now, ProgramResumeWindow); got != tc.want {
+			t.Errorf("ProgramResumeTimeOK(%d,%d) = %v, want %v", tc.report, tc.now, got, tc.want)
+		}
+	}
+	if ProgramResumeTimeOK(0, 0, -1) {
+		t.Error("negative window accepted")
+	}
+}
+
+// TestResumeQualifiedQueueStaysUnique pins the eviction-order queue: repeated accepts for one pid must not grow it.
+func TestResumeQualifiedQueueStaysUnique(t *testing.T) {
+	term := New(2, 4, 0, CursorShapeBlock)
+	for i := range 1000 {
+		term.recordResumeAcceptTimeLocked(7, int64(1795543200+i))
+	}
+	if len(term.resumeQualified) != 1 || len(term.resumeAccepted) != 1 {
+		t.Fatalf("queue=%d map=%d, want 1/1", len(term.resumeQualified), len(term.resumeAccepted))
+	}
+	for i := int64(1); i <= maxResumeAcceptedMemory+10; i++ {
+		term.recordResumeAcceptTimeLocked(100+i, int64(i))
+	}
+	if len(term.resumeQualified) > maxResumeAcceptedMemory || len(term.resumeAccepted) > maxResumeAcceptedMemory {
+		t.Fatalf("queue=%d map=%d, want both <= %d", len(term.resumeQualified), len(term.resumeAccepted), maxResumeAcceptedMemory)
+	}
 }

@@ -1,5 +1,11 @@
 package crosswords
 
+// ResizeRequest is a program's request to resize the window (CSI 8 ; rows ; cols t or DECCOLM); 0 keeps that dimension.
+type ResizeRequest struct {
+	Rows    int
+	Columns int
+}
+
 // Delegate: nil-safe OSC fan-out; callbacks in Surface lock, schedule-only.
 type Delegate interface {
 	// OnTitle: OSC 0/2 set the window title. Empty string = cleared.
@@ -16,8 +22,14 @@ type Delegate interface {
 	OnKittyDnd(e DND72Event)
 	// OnProgress: OSC 9;4; HasProgress = a percent was sent.
 	OnProgress(report ProgressReport)
+	// OnPointerShape: OSC 22 changed the active screen's effective pointer shape.
+	OnPointerShape(shape PointerShape)
 	// OnMouseShiftCapture: XTSHIFTESCAPE (CSI > s); host owns semantics.
 	OnMouseShiftCapture(on bool)
+	// OnResizeWindow: CSI 8 ; rows ; cols t or DECCOLM asked the host to resize the window; hosts may ignore.
+	OnResizeWindow(req ResizeRequest)
+	// OnWindowVisibility: XTWINOPS CSI 1 t asks to show/de-iconify the window, CSI 2 t to hide/iconify it.
+	OnWindowVisibility(visible bool)
 	// OnClipboardStore: OSC 52 store; base64 payload decoded to UTF-8 text.
 	OnClipboardStore(kind ClipboardKind, text string)
 	// OnClipboardLoad: OSC 52 load (?); reply writes the OSC 52 reply to PTY.
@@ -32,16 +44,22 @@ type Delegate interface {
 	OnColorQuery(index int) *ColorRGB
 	// OnCommandExit: OSC 133 ;D command-finished mark; -1 = exit-less form.
 	OnCommandExit(code int)
+	// OnCommandStarted: OSC 133 ;C reported a command line and optional expanded form.
+	OnCommandStarted(cmdline, expanded string)
+	// OnUserVar: OSC 1337 SetUserVar set or removed one variable.
+	OnUserVar(name, value string, set bool)
 	// OnProgramStatus: OSC 7501 snapshot per mutation; nil/empty = no records.
 	OnProgramStatus(records []ProgramStatusRecord)
 	// OnProgramResume: OSC 7577's judged report — the verdict already carries
 	// the mac/time gates; records, liveness, persistence, and restore are host
 	// policy (see program_resume.go).
 	OnProgramResume(read ProgramResumeRead)
-	// OnSpecialColorChange: OSC 5 / 13..19 set (non-nil) or reset (nil).
+	// OnSpecialColorChange: OSC 5 / 13..19 / 4 aliases / 21 special set (non-nil) or reset (nil).
 	OnSpecialColorChange(kind SpecialColor, color *ColorRGB)
 	// OnSpecialColorQuery: no-override answer; nil keeps spec silence.
 	OnSpecialColorQuery(kind SpecialColor) *ColorRGB
+	// OnTransfer: OSC 5113 Ask/Done action (Reply bytes are written to the PTY by the core); schedule-only.
+	OnTransfer(action TransferAction)
 	// OnUnknownSequence: unhandled escape; observational, core ignores.
 	OnUnknownSequence(kind UnknownSeqKind, name string)
 }
@@ -84,7 +102,10 @@ func (noOpDelegate) OnDesktopNotification(string, string)        {}
 func (noOpDelegate) OnOSC99Notification(OSC99Notification)       {}
 func (noOpDelegate) OnKittyDnd(DND72Event)                       {}
 func (noOpDelegate) OnProgress(ProgressReport)                   {}
+func (noOpDelegate) OnPointerShape(PointerShape)                 {}
 func (noOpDelegate) OnMouseShiftCapture(bool)                    {}
+func (noOpDelegate) OnResizeWindow(ResizeRequest)                {}
+func (noOpDelegate) OnWindowVisibility(bool)                     {}
 func (noOpDelegate) OnClipboardStore(ClipboardKind, string)      {}
 func (noOpDelegate) OnClipboardLoad(ClipboardKind, func(string)) {}
 func (noOpDelegate) OnKittyClipWrite(req KittyClipWriteRequest, finish func(KittyClipStatus)) {
@@ -96,10 +117,13 @@ func (noOpDelegate) OnKittyClipRead(req KittyClipReadRequest, reply func(KittyCl
 func (noOpDelegate) OnColorChange(int, *ColorRGB)                 {}
 func (noOpDelegate) OnColorQuery(int) *ColorRGB                   { return nil }
 func (noOpDelegate) OnCommandExit(int)                            {}
+func (noOpDelegate) OnCommandStarted(string, string)              {}
+func (noOpDelegate) OnUserVar(string, string, bool)               {}
 func (noOpDelegate) OnProgramStatus([]ProgramStatusRecord)        {}
 func (noOpDelegate) OnProgramResume(ProgramResumeRead)            {}
 func (noOpDelegate) OnSpecialColorChange(SpecialColor, *ColorRGB) {}
 func (noOpDelegate) OnSpecialColorQuery(SpecialColor) *ColorRGB   { return nil }
+func (noOpDelegate) OnTransfer(TransferAction)                    {}
 func (noOpDelegate) OnUnknownSequence(UnknownSeqKind, string)     {}
 
 // SetDelegate installs the host fan-out; nil reverts to the no-op default.

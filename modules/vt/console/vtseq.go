@@ -64,6 +64,14 @@ func FocusTracking(on bool) []byte {
 	return []byte("\x1b[?1004l")
 }
 
+// MouseInputMode is the conhost API mouse-input switch: any-event tracking plus SGR encoding (?1003;1006 h/l).
+func MouseInputMode(on bool) []byte {
+	if on {
+		return []byte("\x1b[?1003;1006h")
+	}
+	return []byte("\x1b[?1003;1006l")
+}
+
 // Title encodes a console title as OSC 0, dropping C0 controls that would break the BEL framing.
 func Title(title string) []byte {
 	out := make([]byte, 0, len(title)+5)

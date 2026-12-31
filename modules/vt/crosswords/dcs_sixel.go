@@ -1,4 +1,5 @@
 // DCS seam on [Crosswords]: Hook/Put/PutSlice/Unhook drive one active session — bare `q` → Sixel decoder, `$ q` → DECRQSS, `+ q` → XTGETTCAP (per-name hit→reply / miss→silence from the capability table), `= 1|2 s` → the legacy synchronized-update BSU/ESU arming the same ?2026 window terminal_sync.go drives.
+
 package crosswords
 
 import (
@@ -10,6 +11,7 @@ import (
 
 // Hook is parser.Perform.Hook: final `q` + intermediate `$` → DECRQSS, `q` + `+` → XTGETTCAP, `s` + `=` → legacy synchronized-update BSU/ESU (param 1 arms, 2 disarms), bare `q` → Sixel; the intermediate checks are required because DECRQSS/XTGETTCAP share final `q` with Sixel and would misroute as raster data otherwise.
 func (t *Crosswords) Hook(params *parser.Params, intermediates []byte, ignore bool, action rune) {
+	t.clearPendingPrepend()
 	switch {
 	case action == 'q' && !ignore && len(intermediates) == 1 && intermediates[0] == '$':
 		// DECRQSS. Open the session; body (the setting mnemonic) accumulates.
@@ -20,7 +22,11 @@ func (t *Crosswords) Hook(params *parser.Params, intermediates []byte, ignore bo
 		t.xtgettcapActive = true
 		t.xtgettcapBody = t.xtgettcapBody[:0]
 	case action == 'q' && !ignore && len(intermediates) == 0:
-		t.sixel = newSixelParser(params, t.sixelPalette)
+		var shared []ColorRGB
+		if !t.mode.Has(ModeSixelPrivPalette) {
+			shared = t.sixelPalette
+		}
+		t.sixel = newSixelParser(params, shared)
 	case action == 's' && !ignore && len(intermediates) == 1 && intermediates[0] == '=':
 		// Legacy sync markers `DCS = 1 s` (BSU) / `DCS = 2 s` (ESU) — must gate presentation like CSI ?2026; this is the live-ingress arm (armed ingress is buffered pre-parser, markers caught by advanceSyncCsi's scan).
 		param := 0
@@ -71,6 +77,7 @@ func (t *Crosswords) appendXTGETCAP(b []byte) {
 
 // Put feeds one byte to the active session (rare — the Williams parser bulk-calls PutSlice); errors drop.
 func (t *Crosswords) Put(b byte) {
+	t.clearPendingPrepend()
 	if t.decrqssActive {
 		t.appendDECRQSS([]byte{b})
 		return
@@ -86,6 +93,7 @@ func (t *Crosswords) Put(b byte) {
 
 // PutSlice feeds a bulk DCS passthrough run (the Williams fast-path); overrides PerformDefaults.PutSlice so the run reaches the decoder instead of looping the no-op Put.
 func (t *Crosswords) PutSlice(b []byte) {
+	t.clearPendingPrepend()
 	if t.decrqssActive {
 		t.appendDECRQSS(b)
 		return
@@ -104,6 +112,7 @@ func (t *Crosswords) PutSlice(b []byte) {
 
 // Unhook finalizes the active session: DECRQSS replies, Sixel decodes its raster and places the image into the inline store at the cursor (right-of-image move); decode errors drop.
 func (t *Crosswords) Unhook() {
+	t.clearPendingPrepend()
 	if t.decrqssActive {
 		t.decrqssActive = false
 		// decrqssBody resets on the next Hook; reply from the current snapshot first.
@@ -127,7 +136,7 @@ func (t *Crosswords) Unhook() {
 	// The registers the raster used carry forward — even when the raster itself is empty (a
 	// palette-definition-only stream still re-arms the device palette): the next image that names
 	// no colors of its own keeps drawing with them.
-	if len(palette) > 0 {
+	if len(palette) > 0 && !t.mode.Has(ModeSixelPrivPalette) {
 		t.sixelPalette = palette
 	}
 	if gd.Width <= 0 || gd.Height <= 0 {
@@ -234,17 +243,17 @@ func writeSgrReply(t *Crosswords, out []byte) []byte {
 	}
 	out = pushColor(out, st.FG, true)
 	out = pushColor(out, st.BG, false)
-	switch st.UnderlineColor.Kind {
+	switch st.UnderlineColor.Kind() {
 	case grid.ColorIndexed:
 		out = append(out, ";58;5;"...)
-		out = strconv.AppendUint(out, uint64(st.UnderlineColor.Index), 10)
+		out = strconv.AppendUint(out, uint64(st.UnderlineColor.Index()), 10)
 	case grid.ColorSpec:
 		out = append(out, ";58;2;"...)
-		out = strconv.AppendUint(out, uint64(st.UnderlineColor.R), 10)
+		out = strconv.AppendUint(out, uint64(st.UnderlineColor.R()), 10)
 		out = append(out, ';')
-		out = strconv.AppendUint(out, uint64(st.UnderlineColor.G), 10)
+		out = strconv.AppendUint(out, uint64(st.UnderlineColor.G()), 10)
 		out = append(out, ';')
-		out = strconv.AppendUint(out, uint64(st.UnderlineColor.B), 10)
+		out = strconv.AppendUint(out, uint64(st.UnderlineColor.B()), 10)
 	}
 	out = append(out, 'm')
 	return out

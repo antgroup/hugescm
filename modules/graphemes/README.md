@@ -103,7 +103,7 @@ We implement [ECMA-48](https://ecma-international.org/publications-and-standards
 ```
 goos: darwin
 goarch: arm64
-pkg: github.com/clipperhouse/uax29/graphemes/comparative
+pkg: github.com/clipperhouse/modules/graphemes/comparative
 cpu: Apple M2
 
 BenchmarkGraphemesMixed/clipperhouse/uax29-8  	    142635 ns/op	 245.12 MB/s    0 B/op	   0 allocs/op

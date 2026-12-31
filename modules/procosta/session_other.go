@@ -7,10 +7,19 @@ package procosta
 import (
 	"context"
 	"errors"
+	"os"
 )
 
 // cleanupPathEnv is the identity here: no shell spawns, so there is no PATH to clean.
 func cleanupPathEnv(p string) string { return p }
+
+// findShell returns $SHELL or sh; no process can spawn on this platform.
+func findShell() string {
+	if sh, ok := os.LookupEnv("SHELL"); ok && sh != "" {
+		return sh
+	}
+	return "sh"
+}
 
 // setWinsize is a no-op: no PTY master exists to size.
 func (s *Session) setWinsize(cols, rows, cellW, cellH uint16) error { return nil }

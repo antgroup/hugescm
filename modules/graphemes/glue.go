@@ -2,42 +2,55 @@ package graphemes
 
 import "unicode/utf8"
 
-// glue.go — the UAX-29 pair-glue predicate over the SAME trie the segmenter
-// walks (GraphemeBreakProperty.txt, Unicode 18.0.0 — the segmenter's own
-// table; no second table). RFC 0005's judgment-table source: the terminal
-// print path's lookahead asks "does the pair (a, b) GUARANTEE a UAX-29 break"
-// — true negative ⇒ the cluster starting at a is the single codepoint a and
-// the caller may bypass full segmentation. The predicate answers conservatively
-// (glue) for every rule whose verdict needs context the pair cannot see.
-//
-// Removability (RFC 0005 §7): if the segmenter itself grows a print fast
-// path, this predicate is deletable — nothing else consumes it.
+// glue.go — UAX-29 pair-glue predicate over the segmenter's trie; answers
+// glue whenever the pair cannot see the rule's verdict.
 
-// afterGlueSet: properties their SUCCESSOR glues to (X × p ⇒ no break before
-// the successor): GB9 (Extend|ZWJ — Variation Selectors are Extend in this
-// table), GB9a (SpacingMark).
+// afterGlueSet: successor glues — GB9 Extend|ZWJ, GB9a SpacingMark.
 const afterGlueSet = _Extend | _ZWJ | _SpacingMark
 
 // GlueAfter reports whether a cluster boundary between a and b is NOT
-// guaranteed (a conservative yes just sends the caller back to full
-// segmentation — the iterator stays the single source of truth). CR/LF/C0/C1
-// never reach printable runs (the VT parser executes them before Print), so
-// GB3/4/5 need no arms.
-//
-// Rule walk (every arm names its rule; false ⇒ GB999 decides pair-locally):
-//   - afterGlueSet: GB9 / GB9a — b glues backward whatever a is.
-//   - _InCBConsonant on b: GB9c's armed-chain state is pair-invisible —
-//     conservative (InCB Linker/Extend codes are ⊂ Extend here, GB9 covers
-//     them; the consonant is the load-bearing pair-local read).
-//   - RI × RI: GB12/13 parity since the last break — conservative (an odd
-//     run's pair DOES break, the pair cannot tell).
-//   - _Prepend on a: GB9b (Prepend × anything).
-//   - _ZWJ on a: GB11's ExtPict lookbehind — conservative (a bare ZWJ after
-//     non-ExPict DOES break; the pair cannot see the chain).
-//   - GB6/7/8 are pair-local (no lookbehind): spelled exactly — Hangul Jamo
-//     chains glue, and a precomposed syllable followed by a non-jamo breaks
-//     (Korean text keeps the fast lane).
+// guaranteed — a conservative yes just sends the caller back to full
+// segmentation. false ⇒ GB999 decides pair-locally: both-ASCII (the hot
+// lookup-bypass), afterGlueSet (GB9/9a), b consonant (GB9c), RI × RI
+// (GB12/13), a Prepend (GB9b), a ZWJ (GB11), and GB6/7/8 spelled exactly.
+// CR/LF/C0/C1 never reach printable runs, so GB3/4/5 need no arms.
 func GlueAfter(a, b rune) bool {
+	if a < 0x80 && b < 0x80 {
+		return false
+	}
+	if b >= 0 && b < 0x10000 && !bmpBit(&glueSecondBMP, b) {
+		if a >= 0 && a < 0x10000 {
+			return bmpBit(&glueFirstBMP, a)
+		}
+		return runeProperty(a).is(glueFirstMask)
+	}
+	return glueAfterSlow(a, b)
+}
+
+const (
+	glueSecondMask = afterGlueSet | _InCBConsonant | _RegionalIndicator | _L | _V | _LV | _LVT | _T
+	glueFirstMask  = _Prepend | _ZWJ
+)
+
+var glueSecondBMP, glueFirstBMP [0x10000 / 8]uint8
+
+func init() {
+	for r := range rune(0x10000) {
+		p := runeProperty(r)
+		if p.is(glueSecondMask) {
+			glueSecondBMP[r>>3] |= 1 << (r & 7)
+		}
+		if p.is(glueFirstMask) {
+			glueFirstBMP[r>>3] |= 1 << (r & 7)
+		}
+	}
+}
+
+func bmpBit(bits *[0x10000 / 8]uint8, r rune) bool {
+	return bits[r>>3]&(1<<(r&7)) != 0
+}
+
+func glueAfterSlow(a, b rune) bool {
 	if a < 0x80 && b < 0x80 {
 		return false
 	}
@@ -67,29 +80,23 @@ func GlueAfter(a, b rune) bool {
 	return false
 }
 
-// ExtendedPictographic reports whether r carries the Extended_Pictographic
-// property (emoji bases) from the segmenter's own table — the gate the legacy
-// terminal print path consults before attaching a variation selector (rio
-// mod.rs:3595 / ghostty Terminal.zig:1524 share the same gate).
+// IsPrepend reports r's Grapheme_Cluster_Break=Prepend (UAX #29 GB9b).
+func IsPrepend(r rune) bool { return runeProperty(r).is(_Prepend) }
+
+// ExtendedPictographic reports r's Extended_Pictographic from the segmenter
+// table — the print path's variation-selector attach gate.
 func ExtendedPictographic(r rune) bool {
 	return runeProperty(r).is(_ExtendedPictographic)
 }
 
-// EmojiPresentation reports whether r defaults to emoji presentation
-// (UTS #51 Emoji_Presentation=Yes) from the segmenter's own table — the gate
-// the terminal render path consults when picking a face for a bare cluster
-// lead: color faces are preferred for the emoji-presentation set, text faces
-// for the rest. VS15/VS16 requests are resolved by the caller before this
-// lookup (a selector names its presentation explicitly, overriding the
-// default). Regional indicators and skin-tone modifiers carry the property
-// with the rest of the emoji-presentation set.
+// EmojiPresentation reports r's default emoji presentation (UTS #51), the
+// render face-pick gate; VS15/VS16 resolve before this lookup.
 func EmojiPresentation(r rune) bool {
 	return runeProperty(r).is(_EmojiPresentation)
 }
 
 // runeProperty answers the trie property of one rune, no allocation; an
-// unencodable rune answers as RuneError (valid break, width 1) — the same
-// answer the segmenter gives the U+FFFD the decoder substitutes.
+// unencodable rune answers as RuneError (valid break, width 1).
 func runeProperty(r rune) property {
 	return lookupRune(r)
 }

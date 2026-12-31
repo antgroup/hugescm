@@ -1,4 +1,4 @@
-// decode.go is pkg/graphics' codec: a buffer of image data (PNG/JPEG/GIF via
+// decode.go is modules/graphics' codec: a buffer of image data (PNG/JPEG/GIF via
 // the stdlib decoder registry) → a [GraphicData]. It is the Go port of
 // rio-graphics' `GraphicData::from_dynamic_image` — the only accepted model is
 // RGBA8 (the RGB branch in the reference is noted-commented out), so any
@@ -8,6 +8,7 @@
 // rio-graphics gates decode behind the `image` feature (it pulls the `image`
 // crate). The Go port uses stdlib registries (image/png, jpeg, gif) registered
 // for their init — no extra dep.
+
 package graphics
 
 import (
@@ -37,9 +38,9 @@ func DecodeImage(id GraphicID, data []byte) (GraphicData, error) {
 	if err != nil {
 		return GraphicData{}, err
 	}
-	if cfg.Width > MAX_GRAPHIC_DIMENSIONS[0] || cfg.Height > MAX_GRAPHIC_DIMENSIONS[1] {
+	if cfg.Width > MaxGraphicDimension || cfg.Height > MaxGraphicDimension {
 		return GraphicData{}, fmt.Errorf("graphics: image %dx%d exceeds the %dx%d cap",
-			cfg.Width, cfg.Height, MAX_GRAPHIC_DIMENSIONS[0], MAX_GRAPHIC_DIMENSIONS[1])
+			cfg.Width, cfg.Height, MaxGraphicDimension, MaxGraphicDimension)
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {

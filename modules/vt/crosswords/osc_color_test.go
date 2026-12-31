@@ -300,9 +300,9 @@ func TestOSCDynamicChainCrossesThePaletteBoundary(t *testing.T) {
 	}
 }
 
-func TestOSC4NamedSlotsUnchanged(t *testing.T) {
-	// The documented divergence anchor: xterm/ghostty address the special attribute colors as "palette length + N" in OSC 4 (4;256..260). serow's OSC 4 parses its index as u8, so such an index is REJECTED outright — the named slots are reachable only through OSC 10/11/12 + 110/111/112, and OSC 5/105 is the only route to the specials. No palette or special state may move off a rejected sequence.
-	term, _, _ := newSpyTerm(1, 4, 0)
+func TestOSC4SpecialAliases(t *testing.T) {
+	// xterm/ghostty address the special attribute colors as palette length + N in OSC 4 (4;256..260).
+	term, spy, pty := newSpyTerm(1, 4, 0)
 	feed(term, "\x1b]4;0;rgb:12/34/56\x07")
 	feed(term, "\x1b]4;256;rgb:12/34/56\x07")
 	if c := term.ReadPaletteColor(0); c == nil || *c != (ColorRGB{0x12, 0x34, 0x56}) {
@@ -311,8 +311,33 @@ func TestOSC4NamedSlotsUnchanged(t *testing.T) {
 	if c := term.ReadPaletteColor(int(grid.NamedForeground)); c != nil {
 		t.Fatalf("OSC 4;256 set a NamedColor slot: %v", c)
 	}
-	if c := term.specialColorGet(SpecialBold); c != nil {
-		t.Fatalf("OSC 4;256 leaked into the special table: %v", c)
+	if c := term.specialColorGet(SpecialBold); c == nil || *c != (ColorRGB{0x12, 0x34, 0x56}) {
+		t.Fatalf("OSC 4;256 did not set bold special: %v", c)
+	}
+	// Query echoes the OSC 4 alias prefix with the xterm 16-bit color encoding.
+	feed(term, "\x1b]4;256;?\x07")
+	if got, want := pty.String(), "\x1b]4;256;rgb:1212/3434/5656\x07"; got != want {
+		t.Fatalf("OSC 4;256 query=%q want %q", got, want)
+	}
+	pty.Reset()
+	// Upper alias maps to italic; 261 is out of family and stops the list.
+	feed(term, "\x1b]4;260;#0a0b0c;261;#ffffff\x07")
+	if c := term.specialColorGet(SpecialItalic); c == nil || *c != (ColorRGB{0x0a, 0x0b, 0x0c}) {
+		t.Fatalf("OSC 4;260 did not set italic special: %v", c)
+	}
+	// OSC 104 aliases reset the special slots; the highlight fan-out fires.
+	feed(term, "\x1b]104;256\x07")
+	if term.specialColorGet(SpecialBold) != nil {
+		t.Fatal("OSC 104;256 did not reset bold special")
+	}
+	if spy.specialKind != SpecialBold || spy.specialSet {
+		t.Fatalf("OSC 104;256 fan-out kind=%d set=%v", spy.specialKind, spy.specialSet)
+	}
+	// OSC 104 all stays palette-only (specials reset through 105 or explicit aliases).
+	feed(term, "\x1b]4;256;#010203\x07")
+	feed(term, "\x1b]104\x07")
+	if term.specialColorGet(SpecialBold) == nil {
+		t.Fatal("OSC 104 (all) cleared a special slot")
 	}
 }
 

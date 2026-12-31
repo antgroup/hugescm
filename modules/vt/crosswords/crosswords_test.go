@@ -17,9 +17,10 @@ func feed(t *Crosswords, s string) {
 // rowRunes returns the visible cells' characters of logical line l, with blank cells (C==0) rendered as ' '. Mirrors how a renderer reads a row.
 func rowRunes(t *Crosswords, l grid.Line) []rune {
 	row := t.grid.Row(l)
-	rs := make([]rune, row.Len())
-	for i := range row.Inner {
-		if c := row.Inner[i].Char(); c != 0 {
+	cells := row.All()
+	rs := make([]rune, len(cells))
+	for i := range cells {
+		if c := cells[i].Char(); c != 0 {
 			rs[i] = c
 		} else {
 			rs[i] = ' '
@@ -322,13 +323,10 @@ func TestGridIteratorSurvivesNarrowRows(t *testing.T) {
 	for range 6 {
 		feed(term, "\n")
 	}
-	// Truncate one history row to width 2 (simulate a narrow online-grown row).
-	two := term.grid.Row(grid.Line(-2))
-	if two == nil {
-		t.Fatal("setup: no history row at Line(-2)")
-	}
-	if two.Len() > 2 {
-		two.Inner = two.Inner[:2]
+	// Narrow the stored rows to width 2 (a stale geometry narrower than the grid columns).
+	term.grid.Raw().ShrinkAllRows(2)
+	if two := term.grid.Row(grid.Line(-2)); !two.Valid() || two.Len() != 2 {
+		t.Fatalf("setup: wide row at Line(-2) len=%d", two.Len())
 	}
 	// Advance from history into the narrow row — must not panic; may end early.
 	it := term.grid.IterFrom(grid.NewPos(grid.Line(-3), 0))

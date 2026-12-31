@@ -1,4 +1,5 @@
 // Transmit-only kitty image store + virtual-placement machinery: TransmitTime doubles as the texture generation, isKittyUploaded/ensureKittyUpload gate the first virtual placement (re-placing never resends; a retransmit re-queues via the time mismatch), and resolveVirtualPlacement is the id-0 → lowest-id fallback.
+
 package crosswords
 
 import (
@@ -13,6 +14,9 @@ import (
 func (t *Crosswords) ensureKittyStores() {
 	if t.kittyImages == nil {
 		t.kittyImages = make(map[uint32]graphics.GraphicData)
+	}
+	if t.kittyImplicit == nil {
+		t.kittyImplicit = make(map[uint32]struct{})
 	}
 	if t.kittyTextureContents == nil {
 		t.kittyTextureContents = make(map[uint32]time.Time)
@@ -39,8 +43,13 @@ const kittyVirtualPlacementBytes = 64
 const kittyVirtualPlacementMaxEntries = 4096
 
 // storeKittyImage stores (or replaces) a transmit-only kitty image at imageID — pixels wait for a placement before the GPU; imageNumber rides for d=n deletion, newest-wins. TransmitTime doubles as the texture generation: a re-store of the SAME id must advance strictly past the prior store and recorded upload time or the new pixels never re-upload. The ledger adjusts on replace; the pool evicts oldest-first.
-func (t *Crosswords) storeKittyImage(imageID uint32, imageNumber uint32, gd graphics.GraphicData) {
+func (t *Crosswords) storeKittyImage(imageID uint32, imageNumber uint32, gd graphics.GraphicData, implicit bool) {
 	t.ensureKittyStores()
+	if implicit {
+		t.kittyImplicit[imageID] = struct{}{}
+	} else {
+		delete(t.kittyImplicit, imageID)
+	}
 	// "Now" by default, bumped strictly past any same-or-later stamp; the convergence runs over ALL copies of the id — active store, the global texture record, and the parked screen's store — or a swap-back would serve a stale GPU texture for an id retransmitted on the other screen.
 	now := time.Now()
 	if prev, ok := t.kittyImages[imageID]; ok && !prev.TransmitTime.Before(now) {
@@ -188,6 +197,7 @@ func (t *Crosswords) placeVirtualGraphic(p kittyVirtualPlacement) {
 	t.kittyVirtualPlacements[key] = p
 	t.gfxLedger.charge(kittyVirtualPlacementKey(p.imageID, p.placementID), kittyVirtualPlacementBytes)
 	t.kittyVirtualVersion++
+	t.reapAnonymousKittyImages()
 	t.markFullyDamaged()
 }
 
@@ -212,7 +222,7 @@ func (t *Crosswords) KittyImageVersion() uint64 { return t.kittyImageVersion }
 // placeKitty dispatches a=p: fresh pixels are stored first; the virtual path (U=1) runs ensureKittyUpload + placeVirtualGraphic, the direct path inline-places at the cursor. A payload-less re-place uses whatever pixels are CURRENTLY stored, so re-placing after a frame switch re-renders the new frame.
 func (t *Crosswords) placeKitty(rsp kittyResponse) {
 	if rsp.graphicData != nil {
-		t.storeKittyImage(rsp.imageID, rsp.imageNumber, *rsp.graphicData)
+		t.storeKittyImage(rsp.imageID, rsp.imageNumber, *rsp.graphicData, rsp.anonymous)
 	}
 	if rsp.virtualPlace {
 		t.ensureKittyUpload(rsp.imageID)
@@ -293,5 +303,56 @@ func (t *Crosswords) KittyPendingImages() []kittyPendingImage {
 
 // ResetKittyPendingImages clears the upload queue (test helper).
 func (t *Crosswords) ResetKittyPendingImages() {
-	t.kittyPendingImages = t.kittyPendingImages[:0]
+	t.kittyPendingImages = compactSlice(t.kittyPendingImages[:0])
+}
+
+// kittyImageHasPlacement reports whether an inline or virtual placement still references imageID.
+func (t *Crosswords) kittyImageHasPlacement(imageID uint32) bool {
+	for i := range t.graphics {
+		if t.graphics[i].ID.Get() == uint64(imageID) {
+			return true
+		}
+	}
+	for k := range t.kittyVirtualPlacements {
+		if k.imageID == imageID {
+			return true
+		}
+	}
+	return false
+}
+
+// reapAnonymousKittyImages frees anonymous images whose last placement is gone.
+func (t *Crosswords) reapAnonymousKittyImages() {
+	if len(t.kittyImplicit) == 0 {
+		return
+	}
+	var dead []uint32
+	for id := range t.kittyImplicit {
+		if _, ok := t.kittyImages[id]; !ok {
+			delete(t.kittyImplicit, id)
+			continue
+		}
+		if !t.kittyImageHasPlacement(id) {
+			dead = append(dead, id)
+		}
+	}
+	for _, id := range dead {
+		t.deleteKittyImages(id)
+	}
+}
+
+// deleteUnplacedKittyImages frees every stored image with no placement (ED 2 / ED 3).
+func (t *Crosswords) deleteUnplacedKittyImages() {
+	if len(t.kittyImages) == 0 {
+		return
+	}
+	var dead []uint32
+	for id := range t.kittyImages {
+		if !t.kittyImageHasPlacement(id) {
+			dead = append(dead, id)
+		}
+	}
+	for _, id := range dead {
+		t.deleteKittyImages(id)
+	}
 }

@@ -1,4 +1,5 @@
 // Query/report CSI families: XTWINOPS (14/16 pixel sizes, 18/21 cells/title, 22/23 title push/pop), DECSTR (`CSI ! p`), DA3 (`CSI = c`), DECXCPR (`CSI ? 6 n`) and kitty's `CSI ? 996 n`. Pixel reports stay silent only before [SetCellSize] (sizes unknowable).
+
 package crosswords
 
 import (
@@ -18,14 +19,32 @@ func (t *Crosswords) windowOps(get func() ([]uint16, bool)) {
 	}
 	op := fn(0)
 	switch op {
-	case 14: // report window size in pixels: "CSI 4 ; height ; width t".
-		if t.viewWPx > 0 && t.viewHPx > 0 {
-			t.reportPxPair('4', t.viewHPx, t.viewWPx)
+	case 1, 2: // show/de-iconify or hide/iconify the window.
+		t.delegate.OnWindowVisibility(op == 1)
+	case 14: // report window size in pixels: "CSI 4 ; height ; width t" (device px).
+		if _, _, hpx, wpx, ok := t.deviceGridGeometry(); ok {
+			t.reportPxPair('4', float64(hpx), float64(wpx))
 		}
-	case 16: // report cell size in pixels: "CSI 6 ; height ; width t".
+	case 16: // report cell size in pixels: "CSI 6 ; height ; width t" (device px).
 		if t.cellWPx > 0 && t.cellHPx > 0 {
-			t.reportPxPair('6', t.cellHPx, t.cellWPx)
+			t.reportPxPair('6', t.cellHPx*t.pxScale(), t.cellWPx*t.pxScale())
 		}
+	case 8: // resize the text area in cells: "CSI 8 ; rows ; cols t" (0 keeps a dimension).
+		rows, cols := 0, 0
+		if g, ok := get(); ok {
+			if len(g) > 0 {
+				rows = int(g[0])
+			}
+			if g, ok := get(); ok {
+				if len(g) > 0 {
+					cols = int(g[0])
+				}
+				if _, ok := get(); ok {
+					return // ghostty ignores CSI 8 t with more than three parameters
+				}
+			}
+		}
+		t.delegate.OnResizeWindow(ResizeRequest{Rows: rows, Columns: cols})
 	case 18: // report screen size in cells: "CSI 8 ; rows ; cols t".
 		t.writeTTYf("\x1b[8;%d;%dt", t.grid.ScreenLines(), t.grid.Columns())
 	case 21: // report the window title: "OSC l {title} ST" (xterm's report form).
@@ -43,7 +62,14 @@ func (t *Crosswords) windowOps(get func() ([]uint16, bool)) {
 	}
 }
 
-// reportPxPair renders "\x1b[{code};{h};{w}t" for the pixel-size reports (14t window / 16t cell); values are free unsigned ints, no protocol scaling.
+func (t *Crosswords) pxScale() float64 {
+	if t.gfxScale < 1 {
+		return 1
+	}
+	return t.gfxScale
+}
+
+// reportPxPair renders "\x1b[{code};{h};{w}t" for the pixel-size reports (14t window / 16t cell) in device px.
 func (t *Crosswords) reportPxPair(code byte, hPx, wPx float64) {
 	t.writeTTYf("\x1b[%d;%d;%dt", code-'0', int(math.Round(hPx)), int(math.Round(wPx)))
 }
@@ -68,6 +94,7 @@ func (t *Crosswords) popTitle() {
 
 // softReset is DECSTR (`CSI ! p`, "soft terminal reset"): presentation-mode defaults (cursor visible, IRM/DECOM off, autowrap on, app keypad/cursor off), charset/SGR/saved-cursor/scroll-region defaults, sync disarm, full damage. NOT touched: cursor position (DECSTR ≠ RIS), DECSCUSR shape, the paste/focus/mouse mode groups, mode-2027.
 func (t *Crosswords) softReset() {
+	t.clearPendingPrepend()
 	t.mode = t.mode.
 		Set(ModeShowCursor|ModeLineWrap, true).
 		Set(ModeInsert|ModeOrigin|ModeAppCursor|ModeAppKeypad, false)

@@ -1,6 +1,6 @@
 package vt
 
-// api_surface_pin_test.go — exported-API golden pin over the pkg/vt family; any exported decl/method/field change lands here loud, regen: SEROW_VT_API_WRITE_GOLDEN=1 go test ./modules/vt -run TestAPISurfacePin.
+// api_surface_pin_test.go — exported-API golden pin over the modules/vt family; any exported decl/method/field change lands here loud, regen: SEROW_VT_API_WRITE_GOLDEN=1 go test ./modules/vt -run TestAPISurfacePin.
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// surfacePkgs are the delivery-facing pkg/vt packages, walked by relative dir.
+// surfacePkgs are the delivery-facing modules/vt packages, walked by relative dir.
 var surfacePkgs = []string{".", "parser", "crosswords", "grid", "console", "console/vtparse"}
 
 func TestAPISurfacePin(t *testing.T) {

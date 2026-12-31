@@ -70,6 +70,12 @@ const (
 	ModeNCSM Mode = 1 << 44
 	// ModeWin32Input is win32-input-mode (?9001): the console host asks for full Win32 key events.
 	ModeWin32Input Mode = 1 << 45
+	// ModePasteEvents is kitty mode 5522 (?5522): pastes arrive as OSC 5522 paste events.
+	ModePasteEvents Mode = 1 << 46
+	// ModeEnableMode3 is DECSET 40 (?40): enables DECCOLM (?3) side effects and resize requests.
+	ModeEnableMode3 Mode = 1 << 47
+	// ModeSixelPrivPalette is xterm ?1070: sixel rasters use a private palette and leave the shared one alone.
+	ModeSixelPrivPalette Mode = 1 << 48
 )
 
 // ModeMouse is the union of the mouse-reporting bits.
@@ -108,6 +114,7 @@ type NamedPrivateMode uint16
 const (
 	PrivateCursorKeys            NamedPrivateMode = 1
 	PrivateColumnMode            NamedPrivateMode = 3
+	PrivateEnableMode3           NamedPrivateMode = 40
 	PrivateOrigin                NamedPrivateMode = 6
 	PrivateLineWrap              NamedPrivateMode = 7
 	PrivateReportX10MouseClicks  NamedPrivateMode = 9
@@ -146,6 +153,8 @@ const (
 	PrivateSixelDisplayMode NamedPrivateMode = 80
 	// PrivateSixelCursorRight (?8452): cursor beside raster right edge.
 	PrivateSixelCursorRight NamedPrivateMode = 8452
+	// PrivateSixelPrivPalette (?1070): sixel rasters keep a private palette.
+	PrivateSixelPrivPalette NamedPrivateMode = 1070
 	// The reportable xterm/DEC toggles below track set/reset state only; xterm answers DECRQM for each (?68 DECKBUM excepted — xterm doesn't support it).
 	PrivateSmoothScroll    NamedPrivateMode = 4
 	PrivateReverseVideo    NamedPrivateMode = 5
@@ -161,6 +170,8 @@ const (
 	PrivateNoClearOnColumnMode NamedPrivateMode = 95
 	// PrivateWin32Input (?9001) is win32-input-mode, set by the Windows console host.
 	PrivateWin32Input NamedPrivateMode = 9001
+	// PrivatePasteEvents (?5522): pastes arrive as OSC 5522 paste events.
+	PrivatePasteEvents NamedPrivateMode = 5522
 )
 
 // NamedPrivateModeFromRaw decodes a raw mode to constant or sentinel.

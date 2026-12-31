@@ -1,4 +1,5 @@
 // glyph_colrv0.go is the fmt=colrv0 payload lane (rio specs/glyph-protocol.md §8.6) and the fmt=colrv1 sibling (§8.7, byte-identical container + the 34-byte v1 header bound check, deep paint-graph checks deferred to render time): the length-prefixed container (outline array + OpenType COLR + CPAL) unwraps and validates at register time — every carried outline re-runs the §8.2 audit, the outline budget sums per registration, and the table structure is checked (spec SHOULD) so a broken table never reaches the rasterizer.
+
 package crosswords
 
 import (
@@ -20,6 +21,7 @@ const (
 	glyphFmtGlyf   uint8 = 0
 	glyphFmtColrv0 uint8 = 1
 	glyphFmtColrv1 uint8 = 2
+	glyphFmtVG     uint8 = 3
 )
 
 // decodeColrv0Container unwraps the §8.6/§8.7 layout — n_glyphs, then glyph records, then COLR (non-empty), then CPAL (may be empty for fg-only layers) — with zero trailing tolerance. The fmt=colrv1 sibling skips the v0 table validation (its gate is validateColrv1Header at the call site; deep checks defer to render time).

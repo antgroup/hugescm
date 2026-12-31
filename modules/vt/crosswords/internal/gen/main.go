@@ -1,5 +1,6 @@
 // Command gen writes plain_wide_tables.go: the bulk printer's plain-wide class
 // as static bitmaps, so package init no longer scans the BMP.
+
 package main
 
 import (

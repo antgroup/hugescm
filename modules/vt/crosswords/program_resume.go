@@ -48,11 +48,13 @@ type ProgramResumeRead struct {
 
 // ProgramResumeTimeOK reports whether reportTime sits within window seconds of now, both directions (replay guard and future skew share the window).
 func ProgramResumeTimeOK(reportTime, now, window int64) bool {
-	d := reportTime - now
-	if d < 0 {
-		d = -d
+	if window < 0 {
+		return false
 	}
-	return d <= window
+	if reportTime >= now {
+		return uint64(reportTime-now) <= uint64(window)
+	}
+	return uint64(now-reportTime) <= uint64(window)
 }
 
 // resumeImplemented is the key set this terminal implements; a need= naming a key outside it rejects the report (the future-proofing hook).
@@ -87,7 +89,7 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 
 	// Strict pair parse of the pre-mac body. Unknown keys parse but carry no semantics (protocol extension hatch — unless need names them). A mac sighting here repeats the terminating mac key, which the grammar forbids. The pairs outcome stays grammatical: the time gate below must run before any rejection, because only a passed time check licenses one.
 	seenKeys := map[string]bool{}
-	var pidVal, timeVal, cwd, clearVal, need []byte
+	var pidVal, timeVal, cwd, clearSeq, need []byte
 	var argvElements [][]byte
 	pairsOK := true
 	for pair := range bytes.SplitSeq(head, []byte(":")) {
@@ -112,7 +114,7 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 		case "cwd":
 			cwd = value
 		case "clear":
-			clearVal = value
+			clearSeq = value
 		case "need":
 			need = value
 		}
@@ -142,11 +144,11 @@ func readProgramResume(body []byte, token string, seqLen int, windows bool) Prog
 		return r
 	}
 
-	wantClear := clearVal != nil
+	wantClear := clearSeq != nil
 	wantArgv := argvElements != nil
 	switch {
 	case wantClear && wantArgv: // exactly one of the two
-	case wantClear && string(clearVal) != "1":
+	case wantClear && string(clearSeq) != "1":
 	case !wantClear && !wantArgv:
 	case wantClear:
 		r.Report.Clear = true
@@ -413,7 +415,11 @@ func (t *Crosswords) recordResumeAcceptTimeLocked(pid, tm int64) {
 	if t.resumeAccepted == nil {
 		t.resumeAccepted = make(map[int64]int64, maxResumeAcceptedMemory)
 	}
-	if _, ok := t.resumeAccepted[pid]; !ok && len(t.resumeAccepted) >= maxResumeAcceptedMemory {
+	if _, ok := t.resumeAccepted[pid]; ok {
+		t.resumeAccepted[pid] = tm
+		return
+	}
+	if len(t.resumeAccepted) >= maxResumeAcceptedMemory {
 		for len(t.resumeQualified) > 0 {
 			oldest := t.resumeQualified[0]
 			t.resumeQualified = t.resumeQualified[1:]

@@ -9,6 +9,9 @@ const oscFixedLen = 2048
 // maxOscBytes caps the accumulator; past it bytes drop, truncated latches.
 const maxOscBytes = 8 << 20
 
+// oscRetainCap bounds the overflow buffer kept between OSCs; larger spills release.
+const oscRetainCap = 256 << 10
+
 // oscBuffer: fixed inline buffer, one heap spill; truncated latches.
 type oscBuffer struct {
 	fixed     [oscFixedLen]byte
@@ -24,7 +27,7 @@ func (b *oscBuffer) len() int {
 	return len(b.overflow)
 }
 
-func (b *oscBuffer) push(ch byte) {
+func (b *oscBuffer) push(byteVal byte) {
 	// len() is the right check in both phases (fixedLen pre-spill).
 	if b.len() >= maxOscBytes {
 		b.truncated = true
@@ -32,14 +35,14 @@ func (b *oscBuffer) push(ch byte) {
 	}
 	if len(b.overflow) == 0 {
 		if b.fixedLen < oscFixedLen {
-			b.fixed[b.fixedLen] = ch
+			b.fixed[b.fixedLen] = byteVal
 			b.fixedLen++
 			return
 		}
 		// Spill once: promote contents to the heap, then append.
 		b.overflow = append(b.overflow, b.fixed[:b.fixedLen]...)
 	}
-	b.overflow = append(b.overflow, ch)
+	b.overflow = append(b.overflow, byteVal)
 }
 
 // extendFromSlice: bulk append; past maxOscBytes drops like push.
@@ -85,9 +88,14 @@ func (b *oscBuffer) copyRange(start, end int) []byte {
 	return out
 }
 
-func (b *oscBuffer) clear() {
+func (b *oscBuffer) clear() bool {
 	b.fixedLen = 0
 	b.truncated = false
-	// Keep overflow capacity: one large paste won't re-allocate next time.
+	if cap(b.overflow) > oscRetainCap {
+		b.overflow = nil
+		return true
+	}
+	// Keep modest overflow capacity: one paste won't re-allocate next time.
 	b.overflow = b.overflow[:0]
+	return false
 }

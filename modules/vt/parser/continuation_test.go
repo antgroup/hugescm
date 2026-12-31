@@ -88,7 +88,9 @@ func TestContinuationStringStatesSupported(t *testing.T) {
 func TestContinuationCapsStrings(t *testing.T) {
 	for _, prefix := range []string{"\x1bPq", "\x1b_", "\x1bX", "\x1b^"} {
 		p := New()
-		p.Advance(newDispatcher(), append([]byte(prefix), bytes.Repeat([]byte("x"), maxStringContinuationBytes)...))
+		discard := &PerformDefaults{}
+		discard.Self = discard
+		p.Advance(discard, append([]byte(prefix), bytes.Repeat([]byte("x"), maxStringContinuationBytes)...))
 		if _, ok := p.Continuation(); ok {
 			t.Fatalf("oversized string continuation accepted for %q", prefix)
 		}

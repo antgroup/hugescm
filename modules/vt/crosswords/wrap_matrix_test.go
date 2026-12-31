@@ -150,46 +150,41 @@ func TestWrapMatrixCursorMovesClearPendingWrap(t *testing.T) {
 	wrapMWantCursor(t, term, 1, 4, true, "writing the last cell parked again")
 }
 
-// TestWrapMatrixLFKeepsPendingWrap — ghostty "linefeed unsets pending wrap" (Terminal.zig:7683). NB: ghostty index() unsets pending_wrap, so after `LF` on a parked cursor the next char prints at (row+1, lastCol); basco linefeed() does NOT clear shouldWrap (divergence), so the next print triggers a full wrapline from (row+1, lastCol): the wrap flag lands as a WRAPLINE bit on that row's blank last cell and the char is pushed down one more row.
-func TestWrapMatrixLFKeepsPendingWrap(t *testing.T) {
+// TestWrapMatrixLFResetsPendingWrap — LF drops a pending wrap (xterm; rio 0.6.0): after `LF` on a parked cursor the next char prints at (row+1, lastCol).
+func TestWrapMatrixLFResetsPendingWrap(t *testing.T) {
 	term := newTerm(4, 5, 0)
 	feed(term, "hello")
 	wrapMWantCursor(t, term, 0, 4, true, "parked")
 	feed(term, "\n")
-	// Divergence: ghostty ends here with pending_wrap=false; basco keeps it.
-	wrapMWantCursor(t, term, 1, 4, true, "LF kept pending wrap (divergence)")
+	wrapMWantCursor(t, term, 1, 4, false, "LF dropped pending wrap")
 	assertRow(t, term, grid.Line(1), "", "row1 still blank after LF")
 	feed(term, "A")
-	// Divergence: ghostty would put 'A' at (1,4) parking it; basco wraps again from the carried state: A lands on row2 col0-ish and the carried cell (1,4) gets the WRAPLINE bit.
-	wrapMWantCursor(t, term, 2, 1, false, "A wrapped twice (divergence)")
-	assertRow(t, term, grid.Line(2), "A", "A landed on row2")
-	if cell := cellAt(term, 1, grid.Column(4)); !cell.WrapLine() {
-		t.Fatalf("carried cell (1,4) lost the WRAPLINE bit: %+v", cell)
-	}
+	wrapMWantCursor(t, term, 1, 4, true, "A filled the last cell and parked")
+	assertRow(t, term, grid.Line(1), "    A", "A landed in the last column")
+	assertRow(t, term, grid.Line(2), "", "row2 untouched")
 }
 
-// TestWrapMatrixLFWithPendingWrapScrolls — LF on a parked cursor at the bottom row scrolls the screen; the pending wrap survives the scroll (same divergence as TestWrapMatrixLFKeepsPendingWrap — ghostty index() would clear it) so the next print wraps off-screen once more.
+// TestWrapMatrixLFWithPendingWrapScrolls — LF on a parked cursor at the bottom row scrolls the screen and drops the pending wrap.
 func TestWrapMatrixLFWithPendingWrapScrolls(t *testing.T) {
 	term := newTerm(2, 5, 0)
 	feed(term, "hello")
 	wrapMWantCursor(t, term, 0, 4, true, "parked row0")
-	feed(term, "\n") // moves to row1, keeps the pending wrap (divergence)
-	wrapMWantCursor(t, term, 1, 4, true, "at bottom row, still parked")
+	feed(term, "\n") // moves to row1, wrap dropped
+	wrapMWantCursor(t, term, 1, 4, false, "at bottom row, wrap dropped")
 	feed(term, "\n") // LF at the bottom → scrollUpRelative; 'hello' drops off
 	assertRow(t, term, grid.Line(0), "", "row0 blank after scroll")
 	assertRow(t, term, grid.Line(1), "", "row1 blank after scroll")
-	wrapMWantCursor(t, term, 1, 4, true, "pending wrap survived the scroll (divergence)")
+	wrapMWantCursor(t, term, 1, 4, false, "no pending wrap survived the scroll")
 }
 
-// TestWrapMatrixLNMDoesNotCarriageReturn — ghostty "linefeed mode automatic carriage return" (Terminal.zig:7700) expects "123456\nX" with mode 20 on. NB: ghostty LNM makes LF act as CR; basco: mode 20 is registered in the mode table (NamedModeLineFeedNewLine) but linefeed() ignores it (divergence, P3 candidate), so X prints at the carried column.
-func TestWrapMatrixLNMDoesNotCarriageReturn(t *testing.T) {
+// TestWrapMatrixLNMDoesCarriageReturn — LNM (mode 20) makes LF do a carriage return too.
+func TestWrapMatrixLNMDoesCarriageReturn(t *testing.T) {
 	term := newTerm(10, 10, 0)
-	feed(term, "\x1b[20h") // LNM on (ghostty: LF → CR+LF)
+	feed(term, "\x1b[20h") // LNM on (LF → CR+LF)
 	feed(term, "123456\nX")
 	assertRow(t, term, grid.Line(0), "123456", "row0")
-	// Divergence: ghostty puts X at (1,0); basco keeps the column.
-	assertRow(t, term, grid.Line(1), "      X", "X at the carried column (divergence)")
-	wrapMWantCursor(t, term, 1, 7, false, "cursor after X")
+	assertRow(t, term, grid.Line(1), "X", "X at column 0")
+	wrapMWantCursor(t, term, 1, 1, false, "cursor after X")
 }
 
 // TestWrapMatrixDECAWMOffParksAndOverwrites — ghostty's disabled-wraparound model with narrow chars (Terminal.zig:1467/1491 semantics): printing at the last column still parks (pending wrap set) even when DECAWM is off, and the next print overwrites the parked cell in place (never wraps). Matches.
@@ -309,7 +304,7 @@ func TestWrapMatrixWideCharCombiningCluster(t *testing.T) {
 			t.Fatalf("lead cell C=%q Wide=%v want 中/WideWide", cell.Char(), cell.Wide())
 		}
 		ex := term.grid.ExtrasContent(cell.ExtrasID())
-		if ex == nil || len(ex.Zerowidth) != 1 || ex.Zerowidth[0] != 0x0300 {
+		if ex == nil || len([]rune(ex.ZeroWidth)) != 1 || []rune(ex.ZeroWidth)[0] != 0x0300 {
 			t.Fatalf("lead zero-width tail = want [0x0300]")
 		}
 		if cell := cellAt(term, 0, grid.Column(1)); cell.Wide() != grid.WideSpacer {

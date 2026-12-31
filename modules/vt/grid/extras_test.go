@@ -10,7 +10,7 @@ func TestExtrasSweepSoundness(t *testing.T) {
 	g := New(4, 8, 10)
 
 	// A live id: referenced by a cell (Put auto-marks) + NoteExtras (the pointer-write path's belt).
-	live := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0301}})
+	live := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	if live == 0 {
 		t.Fatal("first alloc returned the none-sentinel")
 	}
@@ -19,22 +19,22 @@ func TestExtrasSweepSoundness(t *testing.T) {
 	g.NoteExtras(0)
 
 	// A dead id: nobody references it.
-	dead := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0302}})
+	dead := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0302})})
 
 	// Push past the reclaim cadence with unique content — the sweep must run
 	// (at least twice) and free everything unreferenced.
 	for i := range extrasReclaimCadence + 16 {
-		_ = g.ExtrasAlloc(CellExtra{Zerowidth: []rune{rune(0x1000 + i)}})
+		_ = g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{rune(0x1000 + i)})})
 	}
 	if g.extras.allocsSinceReclaim >= extrasReclaimCadence {
 		t.Fatalf("sweep cadence ran away: %d allocs since reclaim", g.extras.allocsSinceReclaim)
 	}
 
 	ex := g.ExtrasContent(live)
-	if ex == nil || len(ex.Zerowidth) != 1 || ex.Zerowidth[0] != 0x0301 {
+	if ex == nil || len([]rune(ex.ZeroWidth)) != 1 || []rune(ex.ZeroWidth)[0] != 0x0301 {
 		t.Fatalf("live slot swept (corruption): %+v", ex)
 	}
-	if ex2 := g.ExtrasContent(dead); ex2 != nil && len(ex2.Zerowidth) == 1 && ex2.Zerowidth[0] == 0x0302 {
+	if ex2 := g.ExtrasContent(dead); ex2 != nil && len([]rune(ex2.ZeroWidth)) == 1 && []rune(ex2.ZeroWidth)[0] == 0x0302 {
 		t.Fatalf("dead slot never reclaimed: table %d slots", g.extras.Len())
 	}
 	if g.extras.Len() > 2*extrasReclaimCadence {
@@ -42,8 +42,8 @@ func TestExtrasSweepSoundness(t *testing.T) {
 	}
 
 	// Free-list reuse must not produce stale content: a fresh alloc resolves.
-	fresh := g.ExtrasAlloc(CellExtra{Zerowidth: []rune{0x0404}})
-	if fx := g.ExtrasContent(fresh); fx == nil || fx.Zerowidth[0] != 0x0404 {
+	fresh := g.ExtrasAlloc(CellExtra{ZeroWidth: string([]rune{0x0404})})
+	if fx := g.ExtrasContent(fresh); fx == nil || []rune(fx.ZeroWidth)[0] != 0x0404 {
 		t.Fatalf("fresh slot unresolved: id=%d -> %+v", fresh, fx)
 	}
 	if caught := g.ExtrasContent(0); caught != nil {
@@ -54,12 +54,12 @@ func TestExtrasSweepSoundness(t *testing.T) {
 // TestExtrasInterning pins content sharing: identical content yields ONE id, distinct content a new one, empty content the sentinel.
 func TestExtrasInterning(t *testing.T) {
 	var ts ExtrasTable
-	a := ts.Alloc(CellExtra{Zerowidth: []rune{0x0301}})
-	b := ts.Alloc(CellExtra{Zerowidth: []rune{0x0301}})
+	a := ts.Alloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
+	b := ts.Alloc(CellExtra{ZeroWidth: string([]rune{0x0301})})
 	if a != b || a == 0 {
 		t.Fatalf("interning failed: a=%d b=%d", a, b)
 	}
-	c := ts.Alloc(CellExtra{Zerowidth: []rune{0x0301, 0x0302}})
+	c := ts.Alloc(CellExtra{ZeroWidth: string([]rune{0x0301, 0x0302})})
 	if c == a {
 		t.Fatal("distinct content interned to one slot")
 	}
@@ -71,16 +71,16 @@ func TestExtrasInterning(t *testing.T) {
 // TestExtrasSlotReuseVisibility pins the reuse contract: a sweep-freed slot's content does NOT resurrect through later lookups, and free-list reuse hands the same id to the new content (no reader may hold a Get pointer across an alloc).
 func TestExtrasSlotReuseVisibility(t *testing.T) {
 	var ts ExtrasTable
-	id := ts.Alloc(CellExtra{Zerowidth: []rune{'x'}})
+	id := ts.Alloc(CellExtra{ZeroWidth: string([]rune{'x'})})
 	// Simulate: unreferenced -> swept; then a different content reuses the id.
 	live := make([]bool, len(ts.slots))
 	ts.SweepUnmarked(live)
-	reused := ts.Alloc(CellExtra{Zerowidth: []rune{'y'}})
+	reused := ts.Alloc(CellExtra{ZeroWidth: string([]rune{'y'})})
 	if reused != id {
 		t.Fatalf("expected free-list reuse of id %d, got %d", id, reused)
 	}
 	got := ts.Get(id)
-	if len(got.Zerowidth) != 1 || got.Zerowidth[0] != 'y' {
+	if len([]rune(got.ZeroWidth)) != 1 || []rune(got.ZeroWidth)[0] != 'y' {
 		t.Fatalf("reused slot reads stale content: %+v", got)
 	}
 	if _, ok := ts.lookup[ExtrasKey{ZW: "x"}]; ok {
@@ -158,14 +158,11 @@ func TestExtrasSweepEndToEndPinIntact(t *testing.T) {
 	}
 }
 
-// TestExtrasTableKeysTrackSlots pins the keys/slots parallel invariant across alloc, sweep reuse, and load.
+// TestExtrasTableKeysTrackSlots pins that slot keys stay derivable across alloc, sweep reuse, and load.
 func TestExtrasTableKeysTrackSlots(t *testing.T) {
 	var xt ExtrasTable
 	check := func(label string) {
 		t.Helper()
-		if len(xt.keys) != len(xt.slots) {
-			t.Fatalf("%s: keys=%d slots=%d", label, len(xt.keys), len(xt.slots))
-		}
 		for id := 1; id < len(xt.slots); id++ {
 			if xt.slots[id].IsEmpty() {
 				continue
@@ -177,8 +174,8 @@ func TestExtrasTableKeysTrackSlots(t *testing.T) {
 		}
 	}
 
-	a := xt.Alloc(CellExtra{Zerowidth: []rune{'a', 0x301}})
-	xt.Alloc(CellExtra{Zerowidth: []rune{'b'}})
+	a := xt.Alloc(CellExtra{ZeroWidth: string([]rune{'a', 0x301})})
+	xt.Alloc(CellExtra{ZeroWidth: string([]rune{'b'})})
 	check("alloc")
 
 	live := make([]bool, len(xt.slots))
@@ -186,9 +183,70 @@ func TestExtrasTableKeysTrackSlots(t *testing.T) {
 	xt.SweepUnmarked(live)
 	check("sweep")
 
-	xt.Alloc(CellExtra{Zerowidth: []rune{'c'}})
+	xt.Alloc(CellExtra{ZeroWidth: string([]rune{'c'})})
 	check("reuse")
 
-	xt.Load([]CellExtra{{}, {Zerowidth: []rune{'x'}}})
+	xt.Load([]CellExtra{{}, {ZeroWidth: string([]rune{'x'})}})
 	check("load")
+}
+
+// TestExtrasSweepTrimsCacheBacking pins cache economy: a sweep drops trailing dead slots, releases oversized slot/free backing, and drops the empty lookup map.
+func TestExtrasSweepTrimsCacheBacking(t *testing.T) {
+	var xt ExtrasTable
+	for i := range 512 {
+		xt.Alloc(CellExtra{ZeroWidth: strconv.Itoa(i)})
+	}
+	if len(xt.slots) < 512 || cap(xt.slots) < 512 {
+		t.Fatalf("setup: slots=%d cap=%d", len(xt.slots), cap(xt.slots))
+	}
+	xt.SweepUnmarked(make([]bool, len(xt.slots)))
+	if len(xt.slots) != 1 {
+		t.Fatalf("trailing dead slots retained: len=%d want 1", len(xt.slots))
+	}
+	if cap(xt.slots) > 4*len(xt.slots)+64 {
+		t.Fatalf("oversized slot backing retained: cap=%d len=%d", cap(xt.slots), len(xt.slots))
+	}
+	if len(xt.free) != 0 || xt.free != nil && cap(xt.free) > 64 {
+		t.Fatalf("free list retained after trim: len=%d cap=%d", len(xt.free), cap(xt.free))
+	}
+	if xt.lookup != nil {
+		t.Fatalf("empty lookup map retained with %d entries", len(xt.lookup))
+	}
+	if id := xt.Alloc(CellExtra{ZeroWidth: "again"}); id != 1 {
+		t.Fatalf("alloc after trim id=%d want 1", id)
+	}
+}
+
+// TestExtrasTextBlockInternsByContent pins content identity for pointer-held TextBlocks: distinct pointers with equal fields share one slot and key.
+func TestExtrasTextBlockInternsByContent(t *testing.T) {
+	a := CellExtra{TextBlock: &TextBlock{Text: "AB", Scale: 2, Width: 2}}
+	b := CellExtra{TextBlock: &TextBlock{Text: "AB", Scale: 2, Width: 2}}
+	if ExtrasKeyOf(a) != ExtrasKeyOf(b) {
+		t.Fatalf("equal TextBlock pointers keyed differently: %+v vs %+v", ExtrasKeyOf(a), ExtrasKeyOf(b))
+	}
+	var xt ExtrasTable
+	idA, idB := xt.Alloc(a), xt.Alloc(b)
+	if idA == 0 || idA != idB {
+		t.Fatalf("distinct-pointer equal blocks did not intern: %d vs %d", idA, idB)
+	}
+	if got := xt.Get(idA).Block(); got.Text != "AB" || got.Scale != 2 || got.Width != 2 {
+		t.Fatalf("interned block = %+v", got)
+	}
+}
+
+// TestRowRefResetDropsLineMeta: direct row reset clears console metadata in the extras table.
+func TestRowRefResetDropsLineMeta(t *testing.T) {
+	s := NewStorage(2, 4)
+	r := NewRow(4)
+	r.SetLineFlags(LineWrapped)
+	r.SetCommandExitCode(7)
+	s.setRowFromBuf(Line(0), r)
+	ref := s.Row(Line(0))
+	if e := s.rowExtras.get(ref.loc()); e.lineFlags != LineWrapped || e.exitCode != 7 {
+		t.Fatalf("setup meta = %+v", e)
+	}
+	ref.Reset(0)
+	if e := s.rowExtras.get(s.Row(Line(0)).loc()); e != (rowExtra{}) {
+		t.Fatalf("RowRef.Reset left meta %+v", e)
+	}
 }

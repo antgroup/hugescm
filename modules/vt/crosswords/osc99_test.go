@@ -304,3 +304,29 @@ func TestOSC99ReportedCap(t *testing.T) {
 		t.Fatalf("post-RIS close report leaked: %q", pty.String())
 	}
 }
+
+// TestOSC99AccumulatorCaps bounds per-assembly state: oversized metadata drops, repeated d=0 parts cap the assembled text and icon/type lists.
+func TestOSC99AccumulatorCaps(t *testing.T) {
+	term, spy, _ := newSpyTerm(1, 4, 0)
+	feed(term, "\x1b]99;i=big:"+strings.Repeat("k=v:", osc99MaxMeta)+":d=1;T\x1b\\")
+	if len(spy.osc99) != 0 {
+		t.Fatalf("oversized metadata produced %d events", len(spy.osc99))
+	}
+	for range 20 {
+		feed(term, "\x1b]99;i=cap:p=buttons:d=0;"+strings.Repeat("x", osc99MaxAssembled)+"\x1b\\")
+	}
+	for range 100 {
+		feed(term, "\x1b]99;i=cap:n=ic:t=ty:d=0;\x1b\\")
+	}
+	feed(term, "\x1b]99;i=cap:d=1;done\x1b\\")
+	if len(spy.osc99) != 1 {
+		t.Fatalf("events = %d, want 1", len(spy.osc99))
+	}
+	n := spy.osc99[0]
+	if got := utf8.RuneCountInString(strings.Join(n.Buttons, " ")); got > osc99MaxAssembled {
+		t.Fatalf("buttons text = %d runes, want <= %d", got, osc99MaxAssembled)
+	}
+	if len(n.Icons) > osc99MaxList || len(n.Types) > osc99MaxList {
+		t.Fatalf("icons/types = %d/%d, want <= %d", len(n.Icons), len(n.Types), osc99MaxList)
+	}
+}

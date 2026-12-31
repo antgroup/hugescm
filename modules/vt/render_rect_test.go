@@ -12,12 +12,12 @@ import (
 func TestRenderRectReproducesModel(t *testing.T) {
 	const def = console.Attr(0x07)
 	g := grid.New(3, 8, 0)
-	red := g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorIndexed, Index: 1}})
+	red := g.StyleAlloc(grid.Style{FG: grid.IndexedColor(1)})
 	rgb := g.StyleAlloc(grid.Style{
-		FG:    grid.Color{Kind: grid.ColorSpec, R: 0x10, G: 0x20, B: 0x30},
+		FG:    grid.RGBColor(0x10, 0x20, 0x30),
 		Flags: grid.FlagBold | grid.FlagUnderline,
 	})
-	extras := g.ExtrasAlloc(grid.CellExtra{Zerowidth: []rune{0x0301}})
+	extras := g.ExtrasAlloc(grid.CellExtra{ZeroWidth: string([]rune{0x0301})})
 	row := g.Row(0)
 	row.Put(0, grid.MakeCell('a', 0, 0, 0, grid.WideNarrow))
 	row.Put(1, grid.MakeCell('b', red, 0, 0, grid.WideNarrow))
@@ -25,10 +25,10 @@ func TestRenderRectReproducesModel(t *testing.T) {
 	row.Put(3, grid.MakeCell('中', 0, 0, 0, grid.WideWide))
 	row.Put(4, grid.MakeCell('中', 0, 0, 0, grid.WideSpacer))
 	row.Put(5, grid.MakeCell('e', 0, extras, grid.FlagGrapheme, grid.WideNarrow))
-	row.Put(6, grid.BackgroundCell(grid.Color{Kind: grid.ColorIndexed, Index: 4}))
+	row.Put(6, grid.BackgroundCell(grid.IndexedColor(4)))
 	row.Put(7, grid.MakeCell(' ', 0, 0, 0, grid.WideNarrow))
 	g.SetCursorPos(grid.NewPos(grid.Line(1), grid.Column(2)))
-	pen := grid.Style{FG: grid.Color{Kind: grid.ColorIndexed, Index: 2}}
+	pen := grid.Style{FG: grid.IndexedColor(2)}
 	g.SetPenStyle(pen)
 
 	rect := console.Rect{Left: 0, Top: 0, Right: 7, Bottom: 2}

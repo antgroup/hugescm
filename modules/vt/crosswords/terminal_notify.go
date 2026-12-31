@@ -1,4 +1,5 @@
 // Kitty terminal→client notify family: DEC mode 2031 (color-scheme change reports), the `CSI ? 996 n` query they pair with, and DEC mode 2048 (in-band size reports `CSI 48 ; rows ; cols ; hpx ; wpx t`). ?2031 set/reset only RECORDS the mode; the ?997 report fires on a real host-side flip fed via [Crosswords.SetColorScheme]. ?996 n is answered whenever the scheme is KNOWN regardless of 2031; "unknown" (the host never called SetColorScheme) stays silent rather than guess which side the theme is on.
+
 package crosswords
 
 import (
@@ -54,33 +55,35 @@ func pxSaturate(v float64) uint64 {
 	return uint64(v)
 }
 
-// SizeReport2048 builds the mode-2048 in-band size report for the committed geometry (rounded half-up like the XTWINOPS 14/16 reports), or nil with the mode unarmed or geometry uncommitted (no SetCellSize / zero dims / NaN — don't guess an unknown cell size); callers hold the model lock.
-func (t *Crosswords) SizeReport2048() []byte {
-	if !t.mode.Has(ModeInBandSizeReports) {
-		return nil
-	}
+// deviceGridGeometry returns rows/cols plus the DEVICE-pixel grid area; ok=false without committed cell metrics.
+func (t *Crosswords) deviceGridGeometry() (rows, cols int, hpx, wpx uint64, ok bool) {
 	if !(t.cellWPx > 0) || !(t.cellHPx > 0) {
-		// >0 on a NaN is false, so this gate covers zero, negative, and NaN cell sizes in one pass.
-		return nil
+		return 0, 0, 0, 0, false
 	}
-	rows := t.grid.ScreenLines()
-	cols := t.grid.Columns()
+	rows = t.grid.ScreenLines()
+	cols = t.grid.Columns()
 	if rows < 1 {
 		rows = 1
 	}
 	if cols < 1 {
 		cols = 1
 	}
-	// DEVICE pixels: fold the renderer's device scale first, then round the grid product once — the report is the canvas a pixel-protocol client should rasterize at, so a HiDPI scale must reach the child through the handshake (a logical report renders soft, GPU-upscaled). The XTWINOPS 14t answer keeps the host-measured LOGICAL viewport (legacy xterm, unscaled by design); the two intentionally disagree on a scaled display.
-	scale := t.gfxScale
-	if scale < 1 {
-		scale = 1
-	}
-	cellHDev := t.cellHPx * scale
-	cellWDev := t.cellWPx * scale
+	scale := t.pxScale()
 	// Product first, round second: rounding per-cell then multiplying drifts a fractional cell over a whole grid row.
-	hpx := pxSaturate(math.Round(float64(rows) * cellHDev))
-	wpx := pxSaturate(math.Round(float64(cols) * cellWDev))
+	hpx = pxSaturate(math.Round(float64(rows) * t.cellHPx * scale))
+	wpx = pxSaturate(math.Round(float64(cols) * t.cellWPx * scale))
+	return rows, cols, hpx, wpx, true
+}
+
+// SizeReport2048 builds the mode-2048 in-band size report for the committed geometry (rounded half-up like the XTWINOPS 14/16 reports), or nil with the mode unarmed or geometry uncommitted (no SetCellSize / zero dims / NaN — don't guess an unknown cell size); callers hold the model lock.
+func (t *Crosswords) SizeReport2048() []byte {
+	if !t.mode.Has(ModeInBandSizeReports) {
+		return nil
+	}
+	rows, cols, hpx, wpx, ok := t.deviceGridGeometry()
+	if !ok {
+		return nil
+	}
 	buf := make([]byte, 0, 40)
 	buf = append(buf, "\x1b[48;"...)
 	buf = strconv.AppendUint(buf, uint64(rows), 10)

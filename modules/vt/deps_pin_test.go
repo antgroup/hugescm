@@ -1,6 +1,6 @@
 package vt
 
-// deps_pin_test.go — the copy-out closure pin promised by README §Copying: pkg/vt imports nothing beyond stdlib, its own subtree, and the three named helper packages.
+// deps_pin_test.go — the copy-out closure pin promised by README §Copying: modules/vt imports nothing beyond stdlib, its own subtree, and the three named helper packages.
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestVtClosureMatchesCopyOutSet — non-test closure must equal the README §Copying set exactly (pkg/graphics + uax29/graphemes + displaywidth + pkg/vt subtree).
+// TestVtClosureMatchesCopyOutSet — non-test closure must equal the README §Copying set exactly (modules/graphics + modules/graphemes + displaywidth + modules/vt subtree).
 func TestVtClosureMatchesCopyOutSet(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".", "./parser", "./crosswords", "./grid", "./console").Output()
 	if err != nil {
@@ -54,7 +54,7 @@ func TestVtClosureMatchesCopyOutSet(t *testing.T) {
 		}
 	}
 	if !self {
-		t.Fatal("pkg/vt absent from its own closure — the go list call is mis-aimed")
+		t.Fatal("modules/vt absent from its own closure — the go list call is mis-aimed")
 	}
 	for _, want := range []string{graphics, uax29, dw} {
 		if !slices.Contains(pkgs, want) {

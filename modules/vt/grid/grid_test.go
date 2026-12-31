@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// Grid-level scroll + iterator tests (column-reflow tests live in the resize tests); occ assertions read Row.occ because a written-but-zero cell diverges from a content scan (LineLength).
+// Grid-level scroll + iterator tests (column-reflow tests live in the resize tests); occ assertions read Row.Occ() because a written-but-zero cell diverges from a content scan (LineLength).
 
 func fillCol0(g *Grid, lines int) {
 	for i := range lines {
@@ -25,8 +25,8 @@ func TestGridScrollUp(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != rune(l+2) {
 			t.Errorf("row %d col0 C=%q want %d", l, got, l+2)
 		}
-		if row.occ != 1 {
-			t.Errorf("row %d occ=%d want 1", l, row.occ)
+		if row.Occ() != 1 {
+			t.Errorf("row %d occ=%d want 1", l, row.Occ())
 		}
 	}
 	for l := 8; l < 10; l++ {
@@ -34,8 +34,8 @@ func TestGridScrollUp(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != 0 {
 			t.Errorf("row %d col0 C=%q want 0 (cleared)", l, got)
 		}
-		if row.occ != 0 {
-			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.occ)
+		if row.Occ() != 0 {
+			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.Occ())
 		}
 	}
 }
@@ -53,8 +53,8 @@ func TestGridScrollDown(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != 0 {
 			t.Errorf("row %d col0 C=%q want 0 (cleared)", l, got)
 		}
-		if row.occ != 0 {
-			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.occ)
+		if row.Occ() != 0 {
+			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.Occ())
 		}
 	}
 	for l := 2; l < 10; l++ {
@@ -63,8 +63,8 @@ func TestGridScrollDown(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != rune(l-2) {
 			t.Errorf("row %d col0 C=%q want %d", l, got, l-2)
 		}
-		if row.occ != 1 {
-			t.Errorf("row %d occ=%d want 1", l, row.occ)
+		if row.Occ() != 1 {
+			t.Errorf("row %d occ=%d want 1", l, row.Occ())
 		}
 	}
 }
@@ -83,8 +83,8 @@ func TestGridScrollDownWithHistory(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != 0 {
 			t.Errorf("row %d col0 C=%q want 0 (cleared)", l, got)
 		}
-		if row.occ != 0 {
-			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.occ)
+		if row.Occ() != 0 {
+			t.Errorf("row %d occ=%d want 0 (cleared)", l, row.Occ())
 		}
 	}
 	for l := 2; l < 10; l++ {
@@ -92,8 +92,8 @@ func TestGridScrollDownWithHistory(t *testing.T) {
 		if got := row.At(Column(0)).Char(); got != rune(l-2) {
 			t.Errorf("row %d col0 C=%q want %d", l, got, l-2)
 		}
-		if row.occ != 1 {
-			t.Errorf("row %d occ=%d want 1", l, row.occ)
+		if row.Occ() != 1 {
+			t.Errorf("row %d occ=%d want 1", l, row.Occ())
 		}
 	}
 }

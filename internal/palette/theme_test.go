@@ -27,17 +27,17 @@ func TestResolveColor(t *testing.T) {
 		isFG bool
 		want style.Color
 	}{
-		{"default fg", grid.Color{Kind: grid.ColorDefault}, true, th.FG},
-		{"default bg", grid.Color{Kind: grid.ColorDefault}, false, th.BG},
-		{"named fg", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedForeground}, true, th.FG},
-		{"named bg", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedBackground}, false, th.BG},
-		{"ansi red", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}, true, th.ANSI[1]},
-		{"bright black", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightBlack}, true, th.ANSI[8]},
-		{"bright white", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightWhite}, true, th.ANSI[15]},
-		{"light foreground", grid.Color{Kind: grid.ColorNamed, Named: grid.NamedLightForeground}, true, th.ANSI[15]},
-		{"indexed ansi", grid.Color{Kind: grid.ColorIndexed, Index: 4}, true, th.ANSI[4]},
-		{"indexed cube", grid.Color{Kind: grid.ColorIndexed, Index: 196}, true, style.RGB(255, 0, 0)},
-		{"spec", grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3}, true, style.RGB(1, 2, 3)},
+		{"default fg", grid.Color(0), true, th.FG},
+		{"default bg", grid.Color(0), false, th.BG},
+		{"named fg", grid.NamedColorOf(grid.NamedForeground), true, th.FG},
+		{"named bg", grid.NamedColorOf(grid.NamedBackground), false, th.BG},
+		{"ansi red", grid.NamedColorOf(grid.NamedRed), true, th.ANSI[1]},
+		{"bright black", grid.NamedColorOf(grid.NamedLightBlack), true, th.ANSI[8]},
+		{"bright white", grid.NamedColorOf(grid.NamedLightWhite), true, th.ANSI[15]},
+		{"light foreground", grid.NamedColorOf(grid.NamedLightForeground), true, th.ANSI[15]},
+		{"indexed ansi", grid.IndexedColor(4), true, th.ANSI[4]},
+		{"indexed cube", grid.IndexedColor(196), true, style.RGB(255, 0, 0)},
+		{"spec", grid.RGBColor(1, 2, 3), true, style.RGB(1, 2, 3)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -46,7 +46,7 @@ func TestResolveColor(t *testing.T) {
 			}
 		})
 	}
-	if got := th.ResolveColor(grid.Color{Kind: grid.ColorNamed, Named: grid.NamedColor(999)}, true, rs); got != th.FG {
+	if got := th.ResolveColor(grid.NamedColorOf(grid.NamedColor(999)), true, rs); got != th.FG {
 		t.Errorf("unknown named color = %v, want default fg", got)
 	}
 	if got := PaletteSpecial(nil, th.FG, grid.NamedForeground); got != th.FG {
@@ -113,6 +113,13 @@ func TestColorSlots(t *testing.T) {
 	}
 	if got := th.SpecialColor(crosswords.SpecialHighlightForeground); got == nil || *got != (crosswords.ColorRGB{R: th.FG.R, G: th.FG.G, B: th.FG.B}) {
 		t.Errorf("highlight foreground = %+v", got)
+	}
+	if got := th.SpecialColor(crosswords.SpecialCursorText); got == nil || *got != (crosswords.ColorRGB{R: th.BG.R, G: th.BG.G, B: th.BG.B}) {
+		t.Errorf("cursor text fallback = %+v, want background", got)
+	}
+	th.CursorAccent = style.RGB(1, 2, 3)
+	if got := th.SpecialColor(crosswords.SpecialCursorText); got == nil || *got != (crosswords.ColorRGB{R: 1, G: 2, B: 3}) {
+		t.Errorf("cursor text = %+v, want 1/2/3", got)
 	}
 	if got := th.SpecialColor(crosswords.SpecialColor(99)); got != nil {
 		t.Errorf("unknown special color = %+v, want nil", got)

@@ -92,8 +92,8 @@ func TestFormatterKeepsStyledBlankTails(t *testing.T) {
 		feed string
 		want string
 	}{
-		{"bg-printed-spaces", "\x1b[44m   \x1b[0m", "\x1b[0;44m   "},
-		{"bg-only-erase", "\x1b[44m\x1b[K", "\x1b[0;44m        "},
+		{"bg-printed-spaces", "\x1b[44m   \x1b[0m", "\x1b[44m   "},
+		{"bg-only-erase", "\x1b[44m\x1b[K", "\x1b[48;5;4m        "},
 		{"inverse", "\x1b[7m \x1b[0m", "\x1b[0;7m "},
 		{"underline", "\x1b[4m \x1b[0m", "\x1b[0;4m "},
 		{"strikeout", "\x1b[9m \x1b[0m", "\x1b[0;9m "},
@@ -107,11 +107,11 @@ func TestFormatterKeepsStyledBlankTails(t *testing.T) {
 			}
 		})
 	}
-	// A foreground-only run paints nothing on its spaces: keep trimming it.
+	// Written spaces are content even when only the foreground is styled (rio 0.6.0).
 	term := newTerm(2, 8, 0)
 	feed(term, "\x1b[31m   \x1b[0m")
-	if snap := term.ContentsFormatted(); bytes.Contains(snap, []byte("   ")) {
-		t.Fatalf("fg-only blank run should trim: %q", snap)
+	if snap := term.ContentsFormatted(); !bytes.Contains(snap, []byte("\x1b[31m   ")) {
+		t.Fatalf("fg-only written spaces must be kept: %q", snap)
 	}
 }
 
@@ -123,7 +123,7 @@ func TestCellTextIncludesZeroWidthMarks(t *testing.T) {
 		c := cellAt(term, row, grid.Column(col))
 		out := []rune{c.Char()}
 		if ex := term.grid.ExtrasContent(c.ExtrasID()); ex != nil {
-			out = append(out, ex.Zerowidth...)
+			out = append(out, []rune(ex.ZeroWidth)...)
 		}
 		return string(out)
 	}

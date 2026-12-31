@@ -13,10 +13,10 @@ func block66(meta, payload string) string {
 }
 
 // requireBlockRef asserts one cell's hydrated block ref.
-func requireBlockRef(t *testing.T, rs *RenderState, line, col int, role grid.BlockRole, leadLine, leadCol int32, label string) {
+func requireBlockRef(t *testing.T, rs *RenderState, line, col int, role grid.BlockRole, leadLine, leadCol int, label string) {
 	t.Helper()
 	rc := rs.Cell(line, col)
-	if rc.Block.Role != role || rc.Block.Line != leadLine || rc.Block.Col != leadCol {
+	if rc.Block.Role != role || int(rc.Block.Line) != leadLine || int(rc.Block.Col) != leadCol {
 		t.Fatalf("%s: cell (%d,%d) block = %+v, want role %d lead (%d,%d)", label, line, col, rc.Block, role, leadLine, leadCol)
 	}
 }
@@ -32,14 +32,14 @@ func TestRenderState_OSC66BlockHydration(t *testing.T) {
 	if !lead.IsBlockLead() {
 		t.Fatalf("lead cell (0,0) = %+v", lead.Block)
 	}
-	if lead.Extra == nil || lead.Extra.TextBlock.Scale != 2 || lead.Extra.TextBlock.Width != 2 || lead.Extra.TextBlock.Text != "AB" {
+	if lead.Extra == nil || lead.Extra.Block().Scale != 2 || lead.Extra.Block().Width != 2 || lead.Extra.Block().Text != "AB" {
 		t.Fatalf("lead params = %+v", lead.Extra)
 	}
 	if lead.C != 'A' {
 		t.Fatalf("lead char = %q", lead.C)
 	}
 	// Geometry: s*w columns × s rows, derived via the exported extent helper.
-	w, h := s.term.TextBlockExtent(lead.Extra.TextBlock)
+	w, h := s.term.TextBlockExtent(lead.Extra.Block())
 	if w != 4 || h != 2 {
 		t.Fatalf("extent = %dx%d, want 4x2", w, h)
 	}
@@ -97,7 +97,7 @@ func TestRenderState_OSC66AdjacentSameParamBlocks(t *testing.T) {
 	requireBlockRef(t, rs, 1, 3, grid.BlockFollowerBelow, 0, 2, "block b below")
 
 	// Both leads carry their own cluster; same shape, different text.
-	if a, b := rs.Cell(0, 0).Extra.TextBlock, rs.Cell(0, 2).Extra.TextBlock; a.Text != "a" || b.Text != "b" {
+	if a, b := rs.Cell(0, 0).Extra.Block(), rs.Cell(0, 2).Extra.Block(); a.Text != "a" || b.Text != "b" {
 		t.Fatalf("split leads = %q / %q", a.Text, b.Text)
 	}
 }
@@ -139,4 +139,27 @@ func TestRenderState_IncrementalMatchesFullSnapshot_OSC66Blocks(t *testing.T) {
 		injectStep("EL clears the block row", "\x1b[1;1H\x1b[2K"),
 		injectStep("plain text after blocks", "plain\r\n"),
 	})
+}
+
+func TestRenderState_OSC66BlockRefsFollowScrollRotation(t *testing.T) {
+	s := newTestSurface(t, 20, 5)
+	rs := s.NewRenderState()
+	rs.Update()
+	s.Inject([]byte("\x1b[2;1H" + block66("s=2:w=2", "AB"))) // block at rows 1..2
+	rs.Update()
+	requireBlockRef(t, rs, 1, 0, grid.BlockLead, 1, 0, "before scroll")
+	s.Inject([]byte("\x1b[5;1H\n")) // output scroll up by one row
+	rs.Update()
+
+	full := s.NewRenderState()
+	full.Update()
+	for l := range 5 {
+		for c := range 20 {
+			if got, want := rs.Cell(l, c).Block, full.Cell(l, c).Block; got != want {
+				t.Fatalf("cell (%d,%d) block=%+v, want %+v after rotation", l, c, got, want)
+			}
+		}
+	}
+	requireBlockRef(t, rs, 0, 0, grid.BlockLead, 0, 0, "lead after scroll")
+	requireBlockRef(t, rs, 1, 0, grid.BlockFollowerBelow, 0, 0, "follower after scroll")
 }

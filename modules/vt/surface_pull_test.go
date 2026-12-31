@@ -408,11 +408,11 @@ func TestEraseFillsResolveInlineBg(t *testing.T) {
 	last := rs.Columns() - 1
 
 	// EL fill at row 5 col `last`: named green bg (SGR 42 -> named 2).
-	if c := rs.Cell(5, last); c.BG.Kind != grid.ColorNamed || c.BG.Named != grid.NamedGreen {
+	if c := rs.Cell(5, last); c.BG.Kind() != grid.ColorNamed || c.BG.Named() != grid.NamedGreen {
 		t.Errorf("row-5 EL fill bg = %+v, want NamedNamedGreen", c.BG)
 	}
 	// The 2K erase on row 6 carries the truecolor spec bg.
-	if c := rs.Cell(6, last); c.BG.Kind != grid.ColorSpec || c.BG.R != 9 || c.BG.G != 8 || c.BG.B != 7 {
+	if c := rs.Cell(6, last); c.BG.Kind() != grid.ColorSpec || c.BG.R() != 9 || c.BG.G() != 8 || c.BG.B() != 7 {
 		t.Errorf("row-6 2K fill bg = %+v, want ColorSpec{9,8,7}", c.BG)
 	}
 	// Snapshot text renders the fills as trimmable spaces, not NULs.
@@ -493,5 +493,20 @@ func TestWideGlyphSelectionNoHalfCut(t *testing.T) {
 					c.name, lo, hi, leadIn, spacerIn)
 			}
 		})
+	}
+}
+
+func TestMouseMotionShiftBypassHonorsShiftCapture(t *testing.T) {
+	s := newTestSurface(t, 80, 24)
+	s.Inject([]byte("\x1b[?1003h\x1b[?1006h"))
+	if s.MouseMotion(5, 2, 0, ModShift) {
+		t.Fatal("Shift motion reported without XTSHIFTESCAPE")
+	}
+	s.Inject([]byte("\x1b[>1s"))
+	if !s.MouseShiftCapture() {
+		t.Fatal("XTSHIFTESCAPE did not turn on")
+	}
+	if !s.MouseMotion(6, 2, 0, ModShift) {
+		t.Fatal("Shift motion was withheld with XTSHIFTESCAPE on")
 	}
 }

@@ -14,7 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 )
 
-// ApplySpecialColor drains one OSC selection color set or reset.
+// ApplySpecialColor drains one OSC special color set or reset.
 func (tv *View) ApplySpecialColor(a vt.SpecialColorAction) {
 	tv.oscSelMu.Lock()
 	var rgb s.Color
@@ -32,11 +32,44 @@ func (tv *View) ApplySpecialColor(a vt.SpecialColorAction) {
 		if a.Set {
 			tv.OscSelFG = &rgb
 		}
+	case crosswords.SpecialCursorText:
+		tv.oscCursorText = nil
+		if a.Set {
+			tv.oscCursorText = &rgb
+		}
+	case crosswords.SpecialVisualBell:
+		tv.oscVisualBell = nil
+		if a.Set {
+			tv.oscVisualBell = &rgb
+		}
 	}
 	tv.oscSelMu.Unlock()
 	if f := tv.invalidate.Load(); f != nil {
 		(*f)()
 	}
+}
+
+// BellColor returns the pane bell-flash color; a program-set OSC 21 visual_bell wins.
+func (tv *View) BellColor() s.Color {
+	tv.oscSelMu.Lock()
+	defer tv.oscSelMu.Unlock()
+	if tv.oscVisualBell != nil {
+		return *tv.oscVisualBell
+	}
+	return tv.chrome.AccentBorder
+}
+
+// CursorTextColor returns the glyph color under a block cursor; a program-set OSC 21 cursor_text wins.
+func (tv *View) CursorTextColor() s.Color {
+	tv.oscSelMu.Lock()
+	defer tv.oscSelMu.Unlock()
+	if tv.oscCursorText != nil {
+		return *tv.oscCursorText
+	}
+	if tv.Theme.CursorAccent.A != 0 {
+		return tv.Theme.CursorAccent
+	}
+	return tv.Theme.BG
 }
 
 // ApplyTitle stores one OSC 0/2 window title.

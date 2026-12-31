@@ -318,3 +318,27 @@ func TestBinaryStateActiveAPIPage(t *testing.T) {
 		t.Fatalf("restored hidden primary = %q, want m", got)
 	}
 }
+
+func TestFormatStatePreservesDynamicAndSpecialColors(t *testing.T) {
+	source := newTerm(4, 20, 0)
+	feed(source, "\x1b]10;rgb:ff/00/11\x07")  // foreground
+	feed(source, "\x1b]11;rgb:00/ff/22\x07")  // background
+	feed(source, "\x1b]12;rgb:33/44/55\x07")  // cursor
+	feed(source, "\x1b]5;0;rgb:11/22/33\x07") // bold special
+	feed(source, "\x1b]13;rgb:44/55/66\x07")  // pointer foreground
+	feed(source, "\x1b]19;rgb:77/88/99\x07")  // highlight foreground
+
+	dest := replayState(t, source)
+	for _, slot := range []grid.NamedColor{grid.NamedForeground, grid.NamedBackground, grid.NamedCursor} {
+		want, got := source.ReadPaletteColor(int(slot)), dest.ReadPaletteColor(int(slot))
+		if (want == nil) != (got == nil) || (want != nil && *want != *got) {
+			t.Fatalf("palette slot %d = %v, want %v", slot, got, want)
+		}
+	}
+	for _, kind := range []SpecialColor{SpecialBold, SpecialMouseForeground, SpecialHighlightForeground} {
+		want, got := source.specialColorGet(kind), dest.specialColorGet(kind)
+		if (want == nil) != (got == nil) || (want != nil && *want != *got) {
+			t.Fatalf("special color %d = %v, want %v", kind, got, want)
+		}
+	}
+}

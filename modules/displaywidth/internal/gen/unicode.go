@@ -127,7 +127,7 @@ func downloadFile(url, filepath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }() // best-effort close
+	defer resp.Body.Close() // nolint:errcheck // best-effort close
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("bad status: %s", resp.Status)
@@ -137,7 +137,7 @@ func downloadFile(url, filepath string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }() // best-effort close
+	defer out.Close() // nolint:errcheck // best-effort close
 
 	_, err = io.Copy(out, resp.Body)
 	if err != nil {
@@ -154,7 +154,7 @@ func parseEastAsianWidth(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }() // best-effort close
+	defer file.Close() // nolint:errcheck // best-effort close
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -210,7 +210,7 @@ func parseEmojiData(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }() // best-effort close
+	defer file.Close() // nolint:errcheck // best-effort close
 
 	scanner := bufio.NewScanner(file)
 
@@ -311,7 +311,7 @@ func parseEmojiVariationSequences(filename string, data *UnicodeData) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = file.Close() }() // best-effort close
+	defer file.Close() // nolint:errcheck // best-effort close
 
 	scanner := bufio.NewScanner(file)
 	lineNum := 0

@@ -78,10 +78,14 @@ func ReadCells(g *grid.Grid, r Rect, defaultAttr Attr) []Cell {
 	return readCells(g, g.Buffer(0, g.ScreenLines()), r, defaultAttr)
 }
 
+// maxReadCells caps one console projection against absurd buffer rects.
+const maxReadCells = 16 << 20
+
 // styleKey separates bg-only cells (which store color bits) from table style ids in the run cache.
 type styleKey struct {
-	id     uint32
-	bgOnly bool
+	id       uint32
+	bgOnly   bool
+	bgPacked uint64
 }
 
 // readCells projects r through v, reusing the last attribute across a run of identical styles.
@@ -92,8 +96,12 @@ func readCells(g *grid.Grid, v grid.BufferView, r Rect, defaultAttr Attr) []Cell
 	if x0 > x1 || y0 > y1 {
 		return nil
 	}
+	area := (x1 - x0 + 1) * (y1 - y0 + 1)
+	if area <= 0 || area > maxReadCells {
+		return nil
+	}
 	blank := Cell{Rune: ' ', Attr: ProjectAttr(grid.Style{}, defaultAttr)}
-	out := make([]Cell, 0, (x1-x0+1)*(y1-y0+1))
+	out := make([]Cell, 0, area)
 	var lastKey styleKey
 	var lastAttr Attr
 	haveAttr := false
@@ -105,6 +113,10 @@ func readCells(g *grid.Grid, v grid.BufferView, r Rect, defaultAttr Attr) []Cell
 				continue
 			}
 			key := styleKey{id: c.StyleID(), bgOnly: c.IsBGOnly()}
+			if key.bgOnly {
+				key.id = 0
+				key.bgPacked = uint64(c)
+			}
 			attr := lastAttr
 			if !haveAttr || key != lastKey {
 				attr = ProjectAttr(gridStyle(g, c), defaultAttr)
@@ -142,7 +154,7 @@ func glyphOf(g *grid.Grid, c grid.Cell) uint16 {
 	if c.HasGrapheme() {
 		return 0xFFFD
 	}
-	if ex := g.ExtrasContent(c.ExtrasID()); ex != nil && len(ex.Zerowidth) > 0 {
+	if ex := g.ExtrasContent(c.ExtrasID()); ex != nil && len(ex.ZeroWidth) > 0 {
 		return 0xFFFD
 	}
 	r := c.Char()
@@ -164,7 +176,7 @@ func ReadHistoryRow(g *grid.Grid, line grid.Line, defaultAttr Attr) []Cell {
 }
 
 // projectCell projects one row cell, resolving its style and wide-pair glyph.
-func projectCell(g *grid.Grid, row *grid.Row, x int, defaultAttr Attr) Cell {
+func projectCell(g *grid.Grid, row grid.RowRef, x int, defaultAttr Attr) Cell {
 	c := row.At(grid.Column(x))
 	attr := ProjectAttr(gridStyle(g, c), defaultAttr)
 	unit := glyphOf(g, c)

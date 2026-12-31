@@ -44,6 +44,9 @@ type RenderState struct {
 
 	// rows[i] is a DEEP copy of viewport row i, detached from the grid and frozen until its content changes.
 	rows [][]grid.RenderCell
+	// above is the frozen row directly above the viewport (grid line -displayOffset-1) for pull rendering.
+	above      []grid.RenderCell
+	aboveValid bool
 	// dirty[i] is the render-skip hint; [ResetDirty] clears it locally, never the grid.
 	dirty []bool
 	// meta[i] is viewport row i's shell-integration metadata, refreshed
@@ -130,6 +133,7 @@ func (rs *RenderState) Update() {
 	defer lockHoldAt("renderstate.update")()
 
 	term := s.term
+	prevByID := len(rs.snapByID)
 	if rs.snapByID != nil {
 		clear(rs.snapByID)
 	}
@@ -168,22 +172,25 @@ func (rs *RenderState) Update() {
 	}
 
 	// Snapshot each visible row: read+reset the grid row's Dirty, then copy only the rows that changed.
+	warm := !g.HasColdPages()
 	for i := range screenLines {
 		gridLine := grid.Line(int32(i) - int32(displayOffset))
-		gridRow := g.Row(gridLine)
-		rs.meta[i] = RowMeta{Prompt: gridRow.SemanticPrompt, CommandLine: gridRow.CommandLine, ExitCode: gridRow.CommandExitCode}
-		dirty := gridRow.Dirty
+		prompt, commandLine, exitCode := g.RowPromptMeta(gridLine)
+		rs.meta[i] = RowMeta{Prompt: prompt, CommandLine: commandLine, ExitCode: exitCode}
+		var dirty bool
+		var rowLen int
+		if warm {
+			dirty, rowLen = g.TakeRowDirtyWarm(gridLine)
+		} else {
+			dirty, rowLen = g.TakeRowDirty(gridLine)
+		}
 		rs.dirty[i] = dirty || fullDamage
-		gridRow.Dirty = false
 		prev := rs.rows[i]
-		if rotate && !dirty && prev != nil && len(prev) == gridRow.Len() {
+		if !dirty && prev != nil && len(prev) == rowLen && (rotate || !fullDamage) {
 			continue
 		}
-		if !dirty && !fullDamage && prev != nil && len(prev) == gridRow.Len() {
-			rs.rows[i] = prev // unchanged row: keep the frozen earlier snapshot
-			continue
-		}
-		rs.rows[i] = rs.copyRowInto(rs.takeSpare(gridRow.Len()), g, gridRow, i)
+		gridRow := g.Row(gridLine)
+		rs.rows[i] = rs.copyRowInto(rs.takeSpare(rowLen), g, gridRow, i)
 		rs.putSpare(prev)
 		// The CADENCE check runs after the copied row is assigned into rs.rows, so a rebuild cannot drop its entries.
 		if rs.snapExtrasNew > snapExtrasCap {
@@ -194,6 +201,20 @@ func (rs *RenderState) Update() {
 		rs.spare = rs.spare[:screenLines]
 	}
 	rs.updateCommandAbove(g, displayOffset)
+
+	// Row above the viewport: independent of the visible rows' dirty bits (never cleared here), copied for pull rendering.
+	rs.aboveValid = !rs.altScreen && displayOffset < int(rs.historySize)
+	if rs.aboveValid {
+		gridRow := g.Row(grid.Line(-int32(displayOffset) - 1))
+		if cap(rs.above) < gridRow.Len() {
+			rs.above = make([]grid.RenderCell, gridRow.Len())
+		} else {
+			rs.above = rs.above[:gridRow.Len()]
+		}
+		rs.copyRowInto(rs.above, g, gridRow, 0)
+	}
+
+	rs.trimSnapByID(prevByID)
 
 	// Cursor: the grid position is reported even when the viewport is scrolled.
 	cursor := g.CursorPos()
@@ -207,16 +228,16 @@ func (rs *RenderState) Update() {
 	rs.hasSelection = mapSelection(term.SelectionRange(), displayOffset, screenLines, rs.columns, &rs.selection)
 
 	// Overlay snapshot: a copy of the inline-image store, frame-stable across the lock-free render.
-	rs.overlays = append(rs.overlays[:0], term.ReadGraphics()...)
+	rs.overlays = resetSlice(rs.overlays, term.ReadGraphics())
 
 	// Kitty U=1 snapshot: placement registry + transmit-only store, copied under the same lock.
 	if v := term.KittyVirtualVersion(); v != rs.virtualVersion {
 		rs.virtualVersion = v
-		rs.virtualPlacements = append(rs.virtualPlacements[:0], term.ReadKittyVirtualPlacements()...)
+		rs.virtualPlacements = resetSlice(rs.virtualPlacements, term.ReadKittyVirtualPlacements())
 	}
 	if v := term.KittyImageVersion(); v != rs.virtualImagesVersion {
 		rs.virtualImagesVersion = v
-		rs.virtualImages = append(rs.virtualImages[:0], term.ReadKittyImages()...)
+		rs.virtualImages = resetSlice(rs.virtualImages, term.ReadKittyImages())
 	}
 
 	// Glyph Protocol snapshot: reloaded only when the glossary stamp moved; Record bytes alias vt-owned storage.
@@ -246,6 +267,13 @@ func (rs *RenderState) Update() {
 	}
 }
 
+// trimSnapByID releases oversized per-frame lookup buckets after a heavy-extras frame drops back to sparse.
+func (rs *RenderState) trimSnapByID(prev int) {
+	if prev > snapExtrasCap && len(rs.snapByID)*4 < prev {
+		rs.snapByID = nil
+	}
+}
+
 // takeSpare pops a reusable buffer of at least n cells.
 func (rs *RenderState) takeSpare(n int) []grid.RenderCell {
 	if k := len(rs.spare); k > 0 {
@@ -256,6 +284,13 @@ func (rs *RenderState) takeSpare(n int) []grid.RenderCell {
 		}
 	}
 	return make([]grid.RenderCell, n)
+}
+
+// resetSlice replaces dst with src and clears any reused tail so dropped payloads stop pinning buffers.
+func resetSlice[T any](dst []T, src []T) []T {
+	dst = append(dst[:0], src...)
+	clear(dst[:cap(dst)][len(dst):])
+	return dst
 }
 
 // putSpare retires a replaced row buffer for reuse; it keeps only its capacity.
@@ -275,66 +310,76 @@ func (rs *RenderState) rotateSnapshotRows(shift int) {
 		}
 		copy(rs.rows, rs.rows[shift:])
 		clear(rs.rows[n-shift:])
-		return
+	} else {
+		k := -shift
+		for _, row := range rs.rows[n-k:] {
+			rs.putSpare(row)
+		}
+		copy(rs.rows[k:], rs.rows[:n-k])
+		clear(rs.rows[:k])
 	}
-	k := -shift
-	for _, row := range rs.rows[n-k:] {
-		rs.putSpare(row)
+	for _, row := range rs.rows {
+		for i := range row {
+			if b := &row[i].Block; b.Role != grid.BlockNone && b.Line >= 0 {
+				b.Line -= int32(shift)
+			}
+		}
 	}
-	copy(rs.rows[k:], rs.rows[:n-k])
-	clear(rs.rows[:k])
 }
 
 // copyRow returns a detached copy of a grid row, rehydrating extras and resolving block roles top-down against the rows above.
-func (rs *RenderState) copyRow(g *grid.Grid, gridRow *grid.Row, line int) []grid.RenderCell {
+func (rs *RenderState) copyRow(g *grid.Grid, gridRow grid.RowRef, line int) []grid.RenderCell {
 	return rs.copyRowInto(make([]grid.RenderCell, gridRow.Len()), g, gridRow, line)
 }
 
 // copyRowInto fills dst from gridRow; dst must have the row's length.
-func (rs *RenderState) copyRowInto(dst []grid.RenderCell, g *grid.Grid, gridRow *grid.Row, line int) []grid.RenderCell {
+func (rs *RenderState) copyRowInto(dst []grid.RenderCell, g *grid.Grid, gridRow grid.RowRef, line int) []grid.RenderCell {
 	src := gridRow.All()
+	dst = dst[:len(src)]
 	// Style runs resolve once per run; the run key is the cell's WHOLE packed value, not the id.
 	lastID := ^uint32(0)
-	var lastBGOnly bool
+	lastBGOnly := false
 	lastBgPacked := ^uint64(0)
 	var rcTmpl grid.RenderCell
 	var lastExtrasID uint32
 	var lastExtras *grid.CellExtra
-	for i, c := range src {
+	for i := range src {
+		c := src[i]
 		rc := &dst[i]
 		bgOnly := c.IsBGOnly()
+		sid := c.StyleID()
 		if bgOnly {
-			if lastBGOnly != bgOnly || lastBgPacked != uint64(c) {
-				lastID = c.StyleID()
-				lastBGOnly = bgOnly
+			if !lastBGOnly || lastBgPacked != uint64(c) {
+				lastID = sid
+				lastBGOnly = true
 				lastBgPacked = uint64(c)
 				// bg-only fill: the ORIGINAL-form background rides inline; no extras reference exists.
-				rcTmpl.FG = grid.Color{}
+				rcTmpl.FG = grid.Color(0)
 				rcTmpl.BG = c.BGOnlyColor()
-				rcTmpl.UnderlineColor = grid.Color{}
+				rcTmpl.UnderlineColor = grid.Color(0)
 				rcTmpl.Flags = 0
 			}
-		} else {
-			if c.StyleID() != lastID || bgOnly != lastBGOnly {
-				lastID = c.StyleID()
-				lastBGOnly = bgOnly
-				st := g.StyleContent(c.StyleID())
-				rcTmpl.FG = st.FG
-				rcTmpl.BG = st.BG
-				rcTmpl.UnderlineColor = st.UnderlineColor
-				rcTmpl.Flags = st.Flags
-			}
+		} else if sid != lastID || lastBGOnly {
+			lastID = sid
+			lastBGOnly = false
+			st := g.StyleContent(sid)
+			rcTmpl.FG = st.FG
+			rcTmpl.BG = st.BG
+			rcTmpl.UnderlineColor = st.UnderlineColor
+			rcTmpl.Flags = st.Flags
 		}
+		marks := c.Marks()
 		// Field stores, not a block assign: RenderCell's pointer field lowers to a barrier-checked move per cell.
 		rc.FG = rcTmpl.FG
 		rc.BG = rcTmpl.BG
 		rc.UnderlineColor = rcTmpl.UnderlineColor
-		rc.Flags = rcTmpl.Flags | grid.CellFlags(c.Marks()&grid.MarkFlagsSnapshot)
+		rc.Flags = rcTmpl.Flags | grid.CellFlags(marks&grid.MarkFlagsSnapshot)
 		rc.Extra = nil
 		rc.C = c.Char()
 		rc.Wide = c.Wide()
 		rc.Block = grid.BlockRef{}
 		// Extras exist only on text cells: a bg-only cell's extras field is the BgRgb blue byte.
+		lead := false
 		if !bgOnly {
 			if id := c.ExtrasID(); id != 0 {
 				ext := lastExtras
@@ -352,20 +397,21 @@ func (rs *RenderState) copyRowInto(dst []grid.RenderCell, g *grid.Grid, gridRow 
 				}
 				if ext != nil {
 					rc.Extra = ext
-					if ext.TextBlock.Scale != 0 {
-						rc.Block = grid.BlockRef{Role: grid.BlockLead, Line: int32(line), Col: int32(i)}
+					if ext.Block().Scale != 0 {
+						rc.Block = grid.BlockRef{Role: grid.BlockLead, Line: int32(line), Col: uint16(i)}
+						lead = true
 					}
 				}
 			}
 		}
-		switch {
-		case rc.Block.Role == grid.BlockLead:
-		case c.Marks().Has(grid.FlagTextBlockRow):
-			l, cc, ok := blockLeadLeft(dst, i)
-			rc.Block = blockFollowerRef(grid.BlockFollowerRow, l, cc, ok)
-		case c.Marks().Has(grid.FlagTextBlockBelow):
-			l, cc, ok := rs.blockLeadAbove(line, i)
-			rc.Block = blockFollowerRef(grid.BlockFollowerBelow, l, cc, ok)
+		if !lead && marks&(grid.FlagTextBlockRow|grid.FlagTextBlockBelow) != 0 {
+			if marks.Has(grid.FlagTextBlockRow) {
+				l, cc, ok := blockLeadLeft(dst, i)
+				rc.Block = blockFollowerRef(grid.BlockFollowerRow, l, cc, ok)
+			} else {
+				l, cc, ok := rs.blockLeadAbove(line, i)
+				rc.Block = blockFollowerRef(grid.BlockFollowerBelow, l, cc, ok)
+			}
 		}
 	}
 	return dst
@@ -376,7 +422,7 @@ func blockFollowerRef(role grid.BlockRole, line, col int, ok bool) grid.BlockRef
 	if !ok {
 		return grid.BlockRef{Role: role, Line: -1}
 	}
-	return grid.BlockRef{Role: role, Line: int32(line), Col: int32(col)}
+	return grid.BlockRef{Role: role, Line: int32(line), Col: uint16(col)}
 }
 
 // blockLeadLeft walks a copied row left over same-row followers to the block's lead position.
@@ -438,12 +484,18 @@ func (rs *RenderState) snapExtra(g *grid.Grid, id uint32) *grid.CellExtra {
 // rebuildSnapExtras re-derives the intern map from the snapshot's rows, dropping unreferenced entries.
 func (rs *RenderState) rebuildSnapExtras() {
 	fresh := make(map[grid.ExtrasKey]*grid.CellExtra)
-	for _, row := range rs.rows {
+	add := func(row []grid.RenderCell) {
 		for i := range row {
 			if rc := &row[i]; rc.Extra != nil {
 				fresh[grid.ExtrasKeyOf(*rc.Extra)] = rc.Extra
 			}
 		}
+	}
+	for _, row := range rs.rows {
+		add(row)
+	}
+	if rs.aboveValid {
+		add(rs.above)
 	}
 	rs.snapExtras = fresh
 	rs.snapExtrasNew = 0
@@ -539,6 +591,36 @@ func (rs *RenderState) CursorVisible() bool { return rs.cursorVisible }
 // DisplayOffset returns the viewport's scroll-into-history offset (0 = the live screen).
 func (rs *RenderState) DisplayOffset() int { return rs.displayOffset }
 
+// AboveRow returns the frozen row above the viewport, or nil when none exists (live top, alt screen).
+func (rs *RenderState) AboveRow() []grid.RenderCell {
+	if !rs.aboveValid {
+		return nil
+	}
+	return rs.above
+}
+
+// AboveView wraps the row above the viewport as a one-row RenderState (palette/glossary carried from rs), nil when none.
+func (rs *RenderState) AboveView() *RenderState {
+	if !rs.aboveValid {
+		return nil
+	}
+	return &RenderState{
+		rows:            [][]grid.RenderCell{rs.above},
+		dirty:           []bool{true},
+		columns:         rs.columns,
+		cursorLine:      -1,
+		cursorCol:       -1,
+		cursorShape:     crosswords.CursorShapeHidden,
+		displayOffset:   rs.displayOffset,
+		altScreen:       rs.altScreen,
+		historySize:     rs.historySize,
+		palette:         rs.palette,
+		paletteSet:      rs.paletteSet,
+		glossary:        rs.glossary,
+		glossaryVersion: rs.glossaryVersion,
+	}
+}
+
 // HistorySize returns the scrollback rows the viewport can climb into; 0 when there is no history.
 func (rs *RenderState) HistorySize() int { return int(rs.historySize) }
 
@@ -577,14 +659,14 @@ func (rs *RenderState) updateCommandAbove(g *grid.Grid, offset int) {
 	rs.aboveOK = false
 	rs.aboveMeta = RowMeta{}
 	top := grid.Line(-offset)
-	if g.Row(top).SemanticPrompt == grid.SemanticPromptPrompt {
+	if prompt, _, _ := g.RowPromptMeta(top); prompt == grid.SemanticPromptPrompt {
 		return
 	}
 	oldest := -g.HistorySize()
 	for r := int(top) - 1; r >= oldest; r-- {
-		row := g.Row(grid.Line(int32(r)))
-		if row.SemanticPrompt == grid.SemanticPromptPrompt {
-			rs.aboveMeta = RowMeta{Prompt: row.SemanticPrompt, CommandLine: row.CommandLine, ExitCode: row.CommandExitCode}
+		prompt, commandLine, exitCode := g.RowPromptMeta(grid.Line(int32(r)))
+		if prompt == grid.SemanticPromptPrompt {
+			rs.aboveMeta = RowMeta{Prompt: prompt, CommandLine: commandLine, ExitCode: exitCode}
 			rs.aboveOK = true
 			return
 		}
@@ -660,14 +742,14 @@ func (rs *RenderState) ClusterText(line, col int) (string, bool) {
 		return "", false
 	}
 	c := row[col]
-	if c.Extra == nil || len(c.Extra.Zerowidth) == 0 {
+	if c.Extra == nil || len(c.Extra.ZeroWidth) == 0 {
 		return "", false
 	}
 	var b strings.Builder
 	if c.C != 0 {
 		b.WriteRune(c.C)
 	}
-	for _, z := range c.Extra.Zerowidth {
+	for _, z := range c.Extra.ZeroWidth {
 		b.WriteRune(z)
 	}
 	return b.String(), true

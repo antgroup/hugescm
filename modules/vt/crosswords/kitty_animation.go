@@ -1,4 +1,5 @@
 // Kitty graphics animation spine (a=f transmit / a=c compose / a=a control, riding ghostty + kitty spec semantics). Frames compose EAGERLY into full W*H*4 RGBA buffers: frames[i] is protocol frame i+2, and rootPixels is a private restorable copy of frame 1. The store's Pixels IS the display projection — never mutated in place; every display change is a fresh copy + TransmitTime bump via landKittyDisplayPixels (the key pkg/render's texture cache reads). Frames join their image's entry in the unified graphics pool under the hard cap: a frame lands only if the POST-append total fits under kittyStoreCapBytes, else "ENOSPC" with nothing charged; RIS, d=A, a=d,i, and a same-id retransmit sweep it.
+
 package crosswords
 
 import (
@@ -130,6 +131,9 @@ func (t *Crosswords) landKittyDisplayPixels(imageID uint32, data []byte) {
 	now := time.Now()
 	if !gd.TransmitTime.Before(now) {
 		now = gd.TransmitTime.Add(time.Nanosecond)
+	}
+	if prev, ok := t.inactiveGraphicsScreen.kittyImages[imageID]; ok && !prev.TransmitTime.Before(now) {
+		now = prev.TransmitTime.Add(time.Nanosecond)
 	}
 	if rec, ok := t.kittyTextureContents[imageID]; ok && !rec.Before(now) {
 		now = rec.Add(time.Nanosecond)

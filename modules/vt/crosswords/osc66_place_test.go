@@ -58,7 +58,7 @@ func TestOSC66PlaceSplitGeometry(t *testing.T) {
 	if pos := term.grid.CursorPos(); pos.Row != 0 || pos.Col != 4 {
 		t.Fatalf("cursor = %v, want (0,4)", pos)
 	}
-	if !term.grid.Row(0).Dirty || !term.grid.Row(1).Dirty {
+	if !term.grid.Row(0).Dirty() || !term.grid.Row(1).Dirty() {
 		t.Fatalf("placed rows not dirty")
 	}
 }
@@ -307,13 +307,13 @@ func TestOSC66CombiningAttachesToBlockLead(t *testing.T) {
 		t.Fatal("attached mark did not set the grapheme marker")
 	}
 	e := term.grid.ExtrasContent(lead.ExtrasID())
-	if e == nil || len(e.Zerowidth) != 1 || e.Zerowidth[0] != 0x0301 {
+	if e == nil || len([]rune(e.ZeroWidth)) != 1 || []rune(e.ZeroWidth)[0] != 0x0301 {
 		t.Fatalf("lead extras = %+v, want one U+0301", e)
 	}
-	if e.TextBlock.Scale != 2 || e.TextBlock.Text != "e" {
-		t.Fatalf("TextBlock lost across the attach: %+v", e.TextBlock)
+	if e.Block().Scale != 2 || e.Block().Text != "e" {
+		t.Fatalf("TextBlock lost across the attach: %+v", e.Block())
 	}
-	if w, h := term.TextBlockExtent(e.TextBlock); w != 2 || h != 2 {
+	if w, h := term.TextBlockExtent(e.Block()); w != 2 || h != 2 {
 		t.Fatalf("extent drifted after attach: %dx%d", w, h)
 	}
 }

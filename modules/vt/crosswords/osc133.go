@@ -45,6 +45,24 @@ func (t *Crosswords) atOsc133Running() bool {
 	return t.osc133.seen && t.osc133.kind == osc133Output
 }
 
+// saveOsc133Input records the shell modes a command changed; only the first C of a command saves.
+func (t *Crosswords) saveOsc133Input() {
+	if t.osc133InputSaved {
+		return
+	}
+	t.osc133InputSaved = true
+	t.osc133PasteEvents = t.mode.Has(ModePasteEvents)
+}
+
+// restoreOsc133Input gives the shell back the modes a command left changed.
+func (t *Crosswords) restoreOsc133Input() {
+	if !t.osc133InputSaved {
+		return
+	}
+	t.mode = t.mode.Set(ModePasteEvents, t.osc133PasteEvents)
+	t.osc133InputSaved = false
+}
+
 // parseSemanticPromptKind classifies an A/N/P body: k=c/k=s continues the prompt
 // above ( Continuation), k=i/k=r/absent start one (Prompt).
 func parseSemanticPromptKind(params [][]byte) (grid.SemanticPrompt, bool) {
@@ -141,7 +159,7 @@ func (t *Crosswords) markOsc133Wrap() {
 	if t.osc133.kind == osc133Output {
 		return
 	}
-	t.grid.Row(t.grid.CursorPos().Row).SemanticPrompt = grid.SemanticPromptContinuation
+	t.grid.Row(t.grid.CursorPos().Row).SetSemanticPrompt(grid.SemanticPromptContinuation)
 	t.grid.PromptMetadataChanged()
 }
 
@@ -150,9 +168,9 @@ func (t *Crosswords) markOsc133Wrap() {
 func (t *Crosswords) markOsc133Land() {
 	switch {
 	case t.osc133.clearEol:
-		t.osc133 = osc133Flow{kind: osc133Output}
+		t.osc133 = osc133Flow{kind: osc133Output, seen: t.osc133.seen}
 	case t.osc133.kind != osc133Output:
-		t.grid.Row(t.grid.CursorPos().Row).SemanticPrompt = grid.SemanticPromptContinuation
+		t.grid.Row(t.grid.CursorPos().Row).SetSemanticPrompt(grid.SemanticPromptContinuation)
 		t.grid.PromptMetadataChanged()
 	}
 }
@@ -164,16 +182,16 @@ func (t *Crosswords) beginOutputCommand(cmdline string) {
 	pos := t.grid.CursorPos()
 	if cmdline != "" {
 		if line, ok := t.promptRowUp(pos.Row); ok {
-			row := t.grid.Row(line)
-			row.CommandLine = clampCommandLine(cmdline)
-			row.CommandExitCode = 0
+			t.grid.SetRowCommandLine(line, clampCommandLine(cmdline))
+			t.grid.SetRowCommandExitCode(line, 0)
 			t.grid.PromptMetadataChanged()
 		}
 	}
 	t.osc133 = osc133Flow{kind: osc133Output, seen: true}
 	if int(pos.Col) == 0 {
-		if row := t.grid.Row(pos.Row); row.SemanticPrompt != grid.SemanticPromptNone {
-			row.SemanticPrompt = grid.SemanticPromptNone
+		row := t.grid.Row(pos.Row)
+		if row.SemanticPrompt() != grid.SemanticPromptNone {
+			row.SetSemanticPrompt(grid.SemanticPromptNone)
 			t.grid.PromptMetadataChanged()
 		}
 	}
@@ -186,8 +204,7 @@ func (t *Crosswords) recordCommandExit(code int, hasCode bool) {
 		return
 	}
 	if line, ok := t.promptRowUp(t.grid.CursorPos().Row); ok {
-		row := t.grid.Row(line)
-		row.CommandExitCode = code
+		t.grid.SetRowCommandExitCode(line, code)
 		t.grid.PromptMetadataChanged()
 	}
 }
@@ -196,7 +213,7 @@ func (t *Crosswords) recordCommandExit(code int, hasCode bool) {
 func (t *Crosswords) promptRowUp(row grid.Line) (grid.Line, bool) {
 	oldest := -t.grid.HistorySize()
 	for r := int(row); r >= oldest; r-- {
-		if t.grid.Row(grid.Line(int32(r))).SemanticPrompt == grid.SemanticPromptPrompt {
+		if t.grid.Row(grid.Line(int32(r))).SemanticPrompt() == grid.SemanticPromptPrompt {
 			return grid.Line(int32(r)), true
 		}
 	}
@@ -216,10 +233,11 @@ func (t *Crosswords) handleVSCodeOSC(params [][]byte) {
 		if pos := t.grid.CursorPos(); int(pos.Col) == 0 {
 			t.clearPromptWrapAbove(pos.Row)
 		}
-		row := t.grid.Row(t.grid.CursorPos().Row)
-		row.SemanticPrompt = grid.SemanticPromptPrompt
-		row.CommandLine = ""
-		row.CommandExitCode = 0
+		rowLine := t.grid.CursorPos().Row
+		row := t.grid.Row(rowLine)
+		row.SetSemanticPrompt(grid.SemanticPromptPrompt)
+		t.grid.SetRowCommandLine(rowLine, "")
+		t.grid.SetRowCommandExitCode(rowLine, 0)
 		t.grid.PromptMetadataChanged()
 		t.pendingCommand = ""
 		t.programStatusPromptTick()

@@ -1,4 +1,5 @@
 // osc72dnd.go is the kitty drag & drop (OSC 72) drop-target state machine, a Go port of ghostty's dnd_drop.zig; responses ride the PTY writer and embedder events fan out through Delegate.OnKittyDnd.
+
 package crosswords
 
 import (

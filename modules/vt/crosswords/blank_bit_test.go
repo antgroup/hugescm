@@ -101,7 +101,7 @@ func TestEraseWithBackgroundDamagesAndDropsBlank(t *testing.T) {
 func TestPromptMarkedBlankRowStillDamages(t *testing.T) {
 	term := newTerm(12, 40, 12)
 	feed(term, "\x1b]133;A\x1b\\")
-	if term.grid.Row(0).SemanticPrompt == grid.SemanticPromptNone {
+	if term.grid.Row(0).SemanticPrompt() == grid.SemanticPromptNone {
 		t.Fatal("OSC 133 A did not mark the row")
 	}
 	if !term.grid.Row(0).Blank() {
@@ -109,7 +109,7 @@ func TestPromptMarkedBlankRowStillDamages(t *testing.T) {
 	}
 	resetDamage(term)
 	feed(term, "\x1b[2J")
-	if term.grid.Row(0).SemanticPrompt != grid.SemanticPromptNone {
+	if term.grid.Row(0).SemanticPrompt() != grid.SemanticPromptNone {
 		t.Fatal("ED 2 left the prompt mark on a blank row")
 	}
 	if !term.fullDamage {

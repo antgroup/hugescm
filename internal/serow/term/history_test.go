@@ -122,7 +122,7 @@ func TestTerminalHistoryKeepsSGR(t *testing.T) {
 				continue
 			}
 			fg := row[col].FG
-			if fg.Kind != grid.ColorNamed || fg.Named != grid.NamedGreen {
+			if fg.Kind() != grid.ColorNamed || fg.Named() != grid.NamedGreen {
 				t.Fatalf("restored prompt ink = %+v, want named green", fg)
 			}
 			return

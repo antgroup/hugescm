@@ -1,5 +1,6 @@
 // Sixel decoder: DCS q <data> ST → graphics.GraphicData.
 // 1024 color registers, 4096² dimension cap.
+
 package crosswords
 
 import (
@@ -238,7 +239,7 @@ func (p *sixelParser) ensureSize(width, height int) error {
 	if p.width >= width && p.height >= height {
 		return nil
 	}
-	if width > graphics.MAX_GRAPHIC_DIMENSIONS[0] || height > graphics.MAX_GRAPHIC_DIMENSIONS[1] {
+	if width > graphics.MaxGraphicDimension || height > graphics.MaxGraphicDimension {
 		return errSixelTooBig
 	}
 	if len(p.pixels) == 0 {

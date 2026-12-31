@@ -37,6 +37,9 @@ func (s *Surface) Reader(defaultAttr console.Attr) console.Reader {
 
 // RenderVT serializes a page rect as explicit VT; the caller emits it to remote consumers.
 func (s *Surface) RenderVT(page console.Page, rect console.Rect, defaultAttr console.Attr) []byte {
+	if s.reent.detect("RenderVT") {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g := s.pageGridLocked(page)
@@ -193,11 +196,11 @@ func (r *surfaceReader) HistoryRows(limit int) []console.HistoryRow {
 	out := make([]console.HistoryRow, 0, n-start)
 	for i := start; i < n; i++ {
 		line := top + grid.Line(int32(i))
-		row := g.Row(line)
+		flags, exitCode := g.RowLineMeta(line)
 		out = append(out, console.HistoryRow{
 			Cells:    console.ReadHistoryRow(g, line, r.defaultAttr),
-			Flags:    row.LineFlags,
-			ExitCode: row.CommandExitCode,
+			Flags:    flags,
+			ExitCode: exitCode,
 		})
 	}
 	return out

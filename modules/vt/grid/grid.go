@@ -21,7 +21,7 @@ type Grid struct {
 	displayOffset int
 
 	// below holds console buffer rows written below the viewport, keyed by line+belowShift.
-	below map[int]*Row
+	below map[int]*RowBuf
 	// belowShift counts rows promoted into the viewport so keys need no rekeying.
 	belowShift int
 	// right holds console buffer cells beyond the viewport width, keyed by line and column.
@@ -75,8 +75,9 @@ func (g *Grid) SetTrackReflowRemap(track bool) { g.trackReflowRemap = track }
 
 // New builds a Grid of lines×columns with the given scrollback cap.
 func New(lines, columns, maxScrollLimit int) *Grid {
+	lines = max(lines, 0)
 	return &Grid{
-		raw:            WithCapacity(lines, columns),
+		raw:            NewStorage(lines, columns),
 		maxScrollLimit: maxScrollLimit,
 		lines:          lines,
 		columns:        columns,
@@ -109,10 +110,17 @@ func (g *Grid) SetPenStyle(s Style) {
 
 // SyncPenStyle interns pen into template at materialization points.
 func (g *Grid) SyncPenStyle() {
-	if !g.penDirty {
-		return
+	if g.penDirty {
+		g.syncPenStyle()
 	}
-	g.cursorTemplate = g.cursorTemplate.WithStyleID(g.StyleAlloc(g.penStyle))
+}
+
+func (g *Grid) syncPenStyle() {
+	id := uint32(0)
+	if g.penStyle != (Style{}) {
+		id = g.StyleAlloc(g.penStyle)
+	}
+	g.cursorTemplate = g.cursorTemplate.WithStyleID(id)
 	g.penDirty = false
 }
 
@@ -187,18 +195,104 @@ func (g *Grid) ResetSavedCursor() {
 	g.savedCursorOrigin = false
 }
 
-// CursorCell returns cell under cursor for mutation; sets row occ/dirty.
+// CursorCell returns cell under cursor for mutation; sets row occ/dirty; out-of-range returns nil.
 func (g *Grid) CursorCell() *Cell {
 	return g.raw.Row(g.cursorPos.Row).Mut(g.cursorPos.Col)
 }
 
 // Row returns the row at logical line L.
-func (g *Grid) Row(l Line) *Row { return g.raw.Row(l) }
+func (g *Grid) Row(l Line) RowRef { return g.raw.Row(l) }
 
-// Cell returns the cell at a position (read copy).
+// WriteASCIICells writes a short printable-ASCII run at (l, col) in one row lookup; false leaves the cells untouched when any target is not wide-narrow.
+func (g *Grid) WriteASCIICells(l Line, col int, base Cell, src string) bool {
+	if len(src) == 0 {
+		return true
+	}
+	row := g.raw.Row(l)
+	if col < 0 || len(src) > row.Len()-col {
+		return false
+	}
+	seam := !row.Blank()
+	seg := row.mutRange(col, col+len(src))
+	if seam {
+		for j := range seg {
+			if seg[j].Wide() != WideNarrow {
+				return false
+			}
+		}
+	}
+	for j := range len(src) {
+		seg[j] = base | Cell(src[j])
+	}
+	return true
+}
+
+// TakeRowDirty reads and clears a row's dirty bit with its cell length in one storage lookup.
+func (g *Grid) TakeRowDirty(l Line) (bool, int) { return g.raw.takeRowDirty(l) }
+
+// TakeRowDirtyWarm is TakeRowDirty for a storage with no cold history pages.
+func (g *Grid) TakeRowDirtyWarm(l Line) (bool, int) {
+	idx := g.raw.computeIndex(l)
+	if idx < 0 {
+		return false, 0
+	}
+	return g.raw.takeRowDirtyAt(idx)
+}
+
+// HasColdPages reports whether encoded history pages remain unmaterialized.
+func (g *Grid) HasColdPages() bool { return len(g.raw.cold) != 0 }
+
+// RowLineMeta returns the console line flags and OSC 133;D exit code for a row.
+func (g *Grid) RowLineMeta(l Line) (LineFlag, int) {
+	row := g.raw.Row(l)
+	if !row.Valid() || row.loc() == noRowLoc {
+		return 0, 0
+	}
+	e := g.raw.rowExtras.get(row.loc())
+	return e.lineFlags, e.exitCode
+}
+
+// RowPromptMeta returns row l's semantic prompt mark plus its shell-integration
+// command line and OSC 133;D exit code.
+func (g *Grid) RowPromptMeta(l Line) (SemanticPrompt, string, int) {
+	row := g.raw.Row(l)
+	if !row.Valid() {
+		return SemanticPromptNone, "", 0
+	}
+	e := row.rowMeta()
+	return row.SemanticPrompt(), e.commandLine, e.exitCode
+}
+
+// SetRowCommandLine sets row l's shell-integration command line.
+func (g *Grid) SetRowCommandLine(l Line, line string) { g.raw.Row(l).SetCommandLine(line) }
+
+// SetRowCommandExitCode sets row l's OSC 133;D exit code.
+func (g *Grid) SetRowCommandExitCode(l Line, code int) { g.raw.Row(l).SetCommandExitCode(code) }
+
+// RowCommandStart reports whether row l is the prompt that ran a command.
+func (g *Grid) RowCommandStart(l Line) bool {
+	row := g.raw.Row(l)
+	if !row.Valid() || row.loc() == noRowLoc {
+		return false
+	}
+	return g.raw.rowExtras.get(row.loc()).commandStart
+}
+
+// SetRowCommandStart sets row l's prompt-ran-a-command flag.
+func (g *Grid) SetRowCommandStart(l Line, on bool) {
+	row := g.raw.Row(l)
+	if !row.Valid() || row.loc() == noRowLoc {
+		return
+	}
+	ext := g.raw.rowExtras.get(row.loc())
+	ext.commandStart = on
+	g.raw.rowExtras.set(row.loc(), ext)
+}
+
+// Cell returns the cell at a position (read copy); out-of-range positions return the zero cell.
 func (g *Grid) Cell(p Pos) Cell { return g.raw.Row(p.Row).At(p.Col) }
 
-// CellMut returns the cell at a position for mutation (occ/dirty tracked).
+// CellMut returns the cell at a position for mutation (occ/dirty tracked); out-of-range returns nil.
 func (g *Grid) CellMut(p Pos) *Cell { return g.raw.Row(p.Row).Mut(p.Col) }
 
 // ExtrasContent resolves an Extras id to content; copy out before realloc.
@@ -234,12 +328,14 @@ func (g *Grid) reclaimExtras() {
 			live[id] = true
 		}
 	}
-	markRow := func(r *Row) {
-		if !r.HasExtras {
+	markRow := func(r RowRef) {
+		if !r.HasExtras() {
 			return
 		}
-		for j := range r.Inner {
-			if id := r.Inner[j].ExtrasID(); id != 0 {
+		lo, hi := r.scanRange()
+		cells := r.All()
+		for j := lo; j < hi; j++ {
+			if id := cells[j].ExtrasID(); id != 0 {
 				markID(id)
 			}
 		}
@@ -250,25 +346,40 @@ func (g *Grid) reclaimExtras() {
 	if id := g.savedCursorTemplate.ExtrasID(); id != 0 {
 		markID(id)
 	}
-	rows := g.raw.Rows()
-	for i := range rows {
-		markRow(&rows[i])
+	g.raw.materializeAll()
+	for i := range g.raw.rows {
+		markRow(g.raw.rowAtPhysical(i))
 	}
 	g.extras.SweepUnmarked(live)
 }
 
 // NoteExtras marks row line possibly referencing extras (pointer paths).
 func (g *Grid) NoteExtras(l Line) {
-	g.raw.Row(l).HasExtras = true
+	row := g.raw.Row(l)
+	if !row.Valid() {
+		return
+	}
+	row.SetHasExtras(true)
 }
 
 // resetFill: Row.Reset's fill; bg-only packs inline, else style-id form.
 func (g *Grid) resetFill() Cell {
+	if !g.penDirty && g.cursorTemplate.StyleID() == 0 {
+		return 0
+	}
+	return g.resetFillSlow()
+}
+
+func (g *Grid) resetFillSlow() Cell {
 	g.SyncPenStyle() // reset fills materialize the pen too (see SyncPenStyle)
 	id := g.cursorTemplate.StyleID()
 	if id == 0 {
 		return 0
 	}
+	return g.resetFillStyle(id)
+}
+
+func (g *Grid) resetFillStyle(id uint32) Cell {
 	st := g.styles.get(id)
 	if st.FG.IsDefault() && st.UnderlineColor.IsDefault() && st.Flags == 0 {
 		if bg := bgOnlyCell(st.BG); bg != 0 {
@@ -306,15 +417,17 @@ func (g *Grid) reclaimStyles() {
 		live[id] = true
 	}
 	walkedCells := 0
-	rows := g.raw.Rows()
-	for i := range rows {
-		r := &rows[i]
-		if !r.Styled {
+	g.raw.materializeAll()
+	for i := range g.raw.rows {
+		r := g.raw.rowAtPhysical(i)
+		if !r.Styled() {
 			continue
 		}
-		walkedCells += len(r.Inner)
-		for j := range r.Inner {
-			if id := r.Inner[j].StyleID(); id != 0 && int(id) < len(live) {
+		lo, hi := r.scanRange()
+		walkedCells += len(r.All())
+		cells := r.All()
+		for j := lo; j < hi; j++ {
+			if id := cells[j].StyleID(); id != 0 && int(id) < len(live) {
 				live[id] = true
 			}
 		}
@@ -371,6 +484,7 @@ func (g *Grid) RegridEvictionSkew(linesAdded int) uint64 {
 
 // UpdateHistory resizes the scrollback cap, evicting/dropping as needed.
 func (g *Grid) UpdateHistory(historySize int) {
+	historySize = max(historySize, 0)
 	cur := g.HistorySize()
 	if cur > historySize {
 		dropped := cur - historySize
@@ -381,9 +495,34 @@ func (g *Grid) UpdateHistory(historySize int) {
 	g.maxScrollLimit = historySize
 }
 
-// ScrollDisplayDelta moves the viewport by count lines (positive = up).
+// TrimHistoryTo drops oldest scrollback lines beyond limit, preserving the configured cap.
+func (g *Grid) TrimHistoryTo(limit int) {
+	limit = max(limit, 0)
+	cur := g.HistorySize()
+	if cur <= limit {
+		return
+	}
+	dropped := cur - limit
+	g.totalLinesScrolled += uint64(dropped)
+	g.raw.ShrinkLines(dropped)
+	g.displayOffset = min(g.displayOffset, limit)
+}
+
+// ScrollDisplayDelta moves the viewport by count lines (positive = up), saturating at the ends.
 func (g *Grid) ScrollDisplayDelta(count int) {
-	g.displayOffset = min(max(g.displayOffset+count, 0), g.HistorySize())
+	if count > 0 {
+		if maxOffset := g.HistorySize(); count > maxOffset-g.displayOffset {
+			g.displayOffset = maxOffset
+		} else {
+			g.displayOffset += count
+		}
+		return
+	}
+	if count < -g.displayOffset {
+		g.displayOffset = 0
+	} else {
+		g.displayOffset += count
+	}
 }
 
 // SetDisplayOffset moves the viewport to an absolute scroll-into-history offset, clamped to [0, HistorySize].
@@ -425,18 +564,38 @@ func (g *Grid) decreaseScrollLimit(count int) {
 }
 
 // ScrollUp: lines up in [start, end); a top-region scroll enters history.
+// scrollRegion validates a scroll region and clamps positions to its height.
+func (g *Grid) scrollRegion(start, end Line, positions int) (int, bool) {
+	if positions <= 0 || uint(start) >= uint(end) || uint(end) > uint(g.lines) {
+		return 0, false
+	}
+	if height := int(end) - int(start); positions > height {
+		positions = height
+	}
+	return positions, true
+}
+
 // ScrollUp moves [start, end) up; a start of 0 archives the scrolled-out rows into history.
 func (g *Grid) ScrollUp(start, end Line, positions int) {
-	if positions > 0 {
-		g.rowMoveGen++
-	}
 	if start != 0 {
 		g.ScrollUpInPlace(start, end, positions)
 		return
 	}
+	endInt := int(end)
+	if positions <= 0 || uint(endInt-1) >= uint(g.lines) {
+		return
+	}
+	if positions > endInt {
+		positions = endInt
+	}
+	g.rowMoveGen++
 	// scrolled-in viewport stays pinned: offset grows alongside history.
 	if g.displayOffset != 0 {
-		g.displayOffset = min(g.displayOffset+positions, g.maxScrollLimit)
+		if positions > g.maxScrollLimit-g.displayOffset {
+			g.displayOffset = g.maxScrollLimit
+		} else {
+			g.displayOffset += positions
+		}
 	}
 	grown := min(positions, g.maxScrollLimit-g.HistorySize())
 	g.totalLinesScrolled += uint64(positions - grown)
@@ -445,7 +604,7 @@ func (g *Grid) ScrollUp(start, end Line, positions int) {
 	}
 
 	// rotate buffer up, then swap fixed lines below region back in place.
-	g.raw.Rotate(-positions)
+	g.raw.rotateBounded(-positions)
 	screenLines := g.ScreenLines()
 	for i := screenLines - 1; i >= int(end); i-- {
 		g.raw.Swap(Line(i), Line(i-positions))
@@ -453,10 +612,14 @@ func (g *Grid) ScrollUp(start, end Line, positions int) {
 
 	// Ensure the freed rows at the bottom of the region are fully cleared.
 	fill := g.resetFill()
-	for i := int(end) - positions; i < int(end); i++ {
-		g.raw.Row(Line(i)).Reset(fill)
+	if int(end) == screenLines {
+		g.raw.resetBottomRows(positions, fill)
+	} else {
+		for i := int(end) - positions; i < int(end); i++ {
+			g.raw.resetLine(Line(i), fill)
+		}
 	}
-	if int(end) == g.ScreenLines() {
+	if int(end) == screenLines {
 		// A full-height scroll moves the console window down one buffer row per line.
 		if len(g.below) == 0 && len(g.right) == 0 {
 			if g.scrollOrigin {
@@ -468,7 +631,7 @@ func (g *Grid) ScrollUp(start, end Line, positions int) {
 	} else {
 		g.shiftRightArchiveRegion(end, positions)
 	}
-	if int(end) != g.ScreenLines() {
+	if int(end) != screenLines {
 		g.raw.MarkLinesDirty(start, int(end)-int(start))
 	}
 }
@@ -476,13 +639,15 @@ func (g *Grid) ScrollUp(start, end Line, positions int) {
 // ScrollUpInPlace moves [start, end) up within the viewport without touching
 // history or the display offset — the DL shape (ghostty never archives a delete).
 func (g *Grid) ScrollUpInPlace(start, end Line, positions int) {
-	if positions > 0 {
-		g.rowMoveGen++
+	positions, ok := g.scrollRegion(start, end, positions)
+	if !ok {
+		return
 	}
+	g.rowMoveGen++
 	if int(end)-int(start) <= positions {
 		fill := g.resetFill()
 		for i := int(start); i < int(end); i++ {
-			g.raw.Row(Line(i)).Reset(fill)
+			g.raw.resetLine(Line(i), fill)
 		}
 		g.raw.MarkLinesDirty(start, int(end)-int(start))
 		g.dropRightRange(start, end)
@@ -496,7 +661,7 @@ func (g *Grid) ScrollUpInPlace(start, end Line, positions int) {
 	// Ensure the freed rows at the bottom of the region are fully cleared.
 	fill := g.resetFill()
 	for i := int(end) - positions; i < int(end); i++ {
-		g.raw.Row(Line(i)).Reset(fill)
+		g.raw.resetLine(Line(i), fill)
 	}
 	g.dropRightRange(start, Line(int(start)+positions))
 	g.shiftRightRange(Line(int(start)+positions), end, -positions)
@@ -505,13 +670,15 @@ func (g *Grid) ScrollUpInPlace(start, end Line, positions int) {
 
 // ScrollDown: lines down [start, end); freed top rows clear to template.
 func (g *Grid) ScrollDown(start, end Line, positions int) {
-	if positions > 0 {
-		g.rowMoveGen++
+	positions, ok := g.scrollRegion(start, end, positions)
+	if !ok {
+		return
 	}
+	g.rowMoveGen++
 	if int(end)-int(start) <= positions {
 		fill := g.resetFill()
 		for i := int(start); i < int(end); i++ {
-			g.raw.Row(Line(i)).Reset(fill)
+			g.raw.resetLine(Line(i), fill)
 		}
 		g.dropRightRange(start, end)
 		return
@@ -522,10 +689,10 @@ func (g *Grid) ScrollDown(start, end Line, positions int) {
 		for i := int(end); i < screenLines; i++ {
 			g.raw.Swap(Line(i), Line(i-positions))
 		}
-		g.raw.RotateDown(positions)
+		g.raw.rotateBounded(positions)
 		fill := g.resetFill()
 		for i := range positions {
-			g.raw.Row(Line(i)).Reset(fill)
+			g.raw.resetLine(Line(i), fill)
 		}
 		for i := 0; i < int(start); i++ {
 			g.raw.Swap(Line(i), Line(i+positions))
@@ -542,27 +709,31 @@ func (g *Grid) ScrollDown(start, end Line, positions int) {
 		}
 		fill := g.resetFill()
 		for line := int(start) + positions - 1; line >= int(start); line-- {
-			g.raw.Row(Line(line)).Reset(fill)
+			g.raw.resetLine(Line(line), fill)
 		}
 		g.dropRightRange(Line(int(end)-positions), end)
 		g.shiftRightRange(start, Line(int(end)-positions), positions)
 	}
 	for i := int(start); i < int(end); i++ {
-		g.raw.Row(Line(i)).Dirty = true
+		g.raw.Row(Line(i)).SetDirty(true)
 	}
 }
 
 // ResetRegion clears rows [start, end) to cursor template; end exclusive.
 func (g *Grid) ResetRegion(start, end Line) {
+	g.ResetRegionFill(start, end, g.resetFill())
+}
+
+// ResetRegionFill resets rows [start, end) with fill, dropping stale right-cache rows.
+func (g *Grid) ResetRegionFill(start, end Line, fill Cell) {
 	if int(start) < 0 || int(start) >= g.ScreenLines() {
 		return
 	}
 	if int(end) > g.ScreenLines() {
 		end = Line(g.ScreenLines())
 	}
-	fill := g.resetFill()
 	for i := int(start); i < int(end); i++ {
-		g.raw.Row(Line(i)).Reset(fill)
+		g.raw.resetLine(Line(i), fill)
 	}
 	g.dropRightRange(start, end)
 }
@@ -573,10 +744,10 @@ func (g *Grid) ClearViewport() (archived int, changed bool) {
 scan:
 	for row := g.lines - 1; row >= 0; row-- {
 		r := g.raw.Row(Line(int32(row)))
-		if r.blank {
+		if r.Blank() {
 			continue // every cell zero: no content and no wrapline marker can live here
 		}
-		for _, v := range slices.Backward(r.Inner) {
+		for _, v := range slices.Backward(r.All()) {
 			if !v.IsEmpty() {
 				positions = row + 1
 				break scan
@@ -590,10 +761,10 @@ scan:
 	top := 0
 	for ; top < positions; top++ {
 		r := g.raw.Row(Line(int32(top)))
-		if r.blank {
+		if r.Blank() {
 			continue
 		}
-		if slices.ContainsFunc(r.Inner, func(v Cell) bool { return !v.IsEmpty() }) {
+		if slices.ContainsFunc(r.All(), func(v Cell) bool { return !v.IsEmpty() }) {
 			break
 		}
 	}
@@ -607,10 +778,10 @@ scan:
 	for line := 0; line < g.lines-positions; line++ {
 		r := g.raw.Row(Line(int32(line)))
 		// def-fill erase of blank row is bit-identical: skip Reset + dirty.
-		if def && r.blank && r.SemanticPrompt == SemanticPromptNone {
+		if def && r.Blank() && r.SemanticPrompt() == SemanticPromptNone && !r.hasCommandMeta() {
 			continue
 		}
-		r.Reset(fill)
+		g.raw.resetLine(Line(int32(line)), fill)
 		changed = true
 	}
 	return positions, changed
@@ -623,16 +794,21 @@ func (g *Grid) ViewportIsBlank() bool {
 
 // RegionIsDefBlank: rows [start, end) blank under default reset fill.
 func (g *Grid) RegionIsDefBlank(start, end Line) bool {
-	if g.resetFill() != 0 {
+	if start < 0 || end < start || g.resetFill() != 0 {
 		return false
 	}
 	for i := int(start); i < int(end) && i < g.lines; i++ {
 		r := g.raw.Row(Line(int32(i)))
-		if !r.blank || r.SemanticPrompt != SemanticPromptNone {
+		if !r.Blank() || r.SemanticPrompt() != SemanticPromptNone {
 			return false
 		}
 	}
 	return true
+}
+
+// CompressHistory packs idle scrollback pages (no visible row) into byte planes + the registered page codec.
+func (g *Grid) CompressHistory() (packed, rawBytes, storedBytes int) {
+	return g.raw.PackColdPages()
 }
 
 // ClearHistory purges scrollback and resets the display offset.
@@ -660,7 +836,7 @@ func (g *Grid) Reset() {
 	g.ClearRight()
 	fill := g.resetFill()
 	for l := int(g.TopmostLine()); l < g.ScreenLines(); l++ {
-		g.raw.Row(Line(l)).Reset(fill)
+		g.raw.resetLine(Line(l), fill)
 	}
 }
 

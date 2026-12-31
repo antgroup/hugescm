@@ -55,17 +55,19 @@ func (l *attachList) add(granted uintptr, pid, group uint32) {
 }
 
 // removeByGranted drops the client whose granted Process value matches; not-found is a no-op and the array stays compact.
-func (l *attachList) removeByGranted(granted uintptr) {
+func (l *attachList) removeByGranted(granted uintptr) (pid uint32, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := 0; i < l.count; i++ {
 		if l.entries[i].granted == granted {
+			pid = l.entries[i].pid
 			copy(l.entries[i:], l.entries[i+1:l.count])
 			l.count--
 			l.entries[l.count] = processEntry{}
-			return
+			return pid, true
 		}
 	}
+	return 0, false
 }
 
 // pids returns dedup'd client pids in attach order; GetConsoleProcessList reverses for newest-first.
@@ -112,7 +114,9 @@ func (l *attachList) hasGroup(group uint32) bool {
 }
 
 // activeCount reports attached clients for trace/logging.
-func (l *attachList) activeCount() int { //nolint:unused // used by windows-only console paths
+//
+//nolint:unused // referenced by build-tagged or assembly code
+func (l *attachList) activeCount() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.count

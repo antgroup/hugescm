@@ -27,6 +27,14 @@ type Event struct {
 	Payload string // KindOSC: payload up to the terminator
 }
 
+// Accumulator caps keep hostile streams from growing parser state without bound.
+const (
+	maxStringBytes   = 1 << 20 // OSC/DCS payload and pending raw sequence cap
+	maxParams        = 64
+	maxIntermediates = 16
+	maxParamValue    = 1 << 30
+)
+
 // Parser is the streaming state machine; the zero value is not usable, use New.
 type Parser struct {
 	state state
@@ -71,7 +79,7 @@ func (p *Parser) Feed(b []byte) []Event {
 				continue
 			}
 		}
-		if p.state != sGround || b[i] == 0x1b {
+		if (p.state != sGround || b[i] == 0x1b) && len(p.raw) < maxStringBytes {
 			p.raw = append(p.raw, b[i])
 		}
 		p.step(b[i])
@@ -226,7 +234,9 @@ func (p *Parser) stepEscape(c byte) {
 	case c == 0x18 || c == 0x1a: // CAN/SUB cancel
 		p.state = sGround
 	case c >= 0x20 && c <= 0x2f: // intermediate
-		p.intermediates = append(p.intermediates, c)
+		if len(p.intermediates) < maxIntermediates {
+			p.intermediates = append(p.intermediates, c)
+		}
 	case c >= 0x30 && c <= 0x7e: // ESC final
 		p.emit(Event{Kind: KindESC, Final: c, Inter: append([]byte(nil), p.intermediates...)})
 		p.resetEscape()
@@ -240,7 +250,12 @@ func (p *Parser) stepEscape(c byte) {
 func (p *Parser) stepCSI(c byte) {
 	switch {
 	case c >= 0x30 && c <= 0x39: // digit
-		p.currentParam = p.currentParam*10 + int(c-'0')
+		if p.currentParam < maxParamValue {
+			p.currentParam = p.currentParam*10 + int(c-'0')
+			if p.currentParam > maxParamValue {
+				p.currentParam = maxParamValue
+			}
+		}
 		p.sawDigit = true
 	case c == ';': // param separator
 		p.pushParam()
@@ -249,7 +264,9 @@ func (p *Parser) stepCSI(c byte) {
 			p.private = c
 		}
 	case c >= 0x20 && c <= 0x2f: // intermediate
-		p.intermediates = append(p.intermediates, c)
+		if len(p.intermediates) < maxIntermediates {
+			p.intermediates = append(p.intermediates, c)
+		}
 	case c >= 0x40 && c <= 0x7e: // final
 		if p.sawDigit || len(p.params) > 0 {
 			p.pushParam()
@@ -284,7 +301,9 @@ func (p *Parser) stepOSC(c byte) {
 		p.payload = p.payload[:0]
 		p.state = sGround
 	default:
-		p.payload = append(p.payload, c)
+		if len(p.payload) < maxStringBytes {
+			p.payload = append(p.payload, c)
+		}
 	}
 }
 
@@ -299,13 +318,15 @@ func (p *Parser) stepDCS(c byte) {
 		p.payload = p.payload[:0]
 		p.state = sGround
 	default:
-		p.payload = append(p.payload, c)
+		_ = c // DCS payload is skipped verbatim; no event carries it
 	}
 }
 
 // terminateOSC ends an OSC/DCS: success emits KindOSC for OSC and discards DCS; cancel drops both.
 func (p *Parser) terminateOSC(canceled bool) {
-	defer func() { p.payload = p.payload[:0] }()
+	defer func() {
+		p.payload = p.payload[:0]
+	}()
 	if canceled || p.state == sDCS {
 		return
 	}
@@ -313,7 +334,9 @@ func (p *Parser) terminateOSC(canceled bool) {
 }
 
 func (p *Parser) pushParam() {
-	p.params = append(p.params, p.currentParam) // 0 when no digits were seen
+	if len(p.params) < maxParams {
+		p.params = append(p.params, p.currentParam) // 0 when no digits were seen
+	}
 	p.currentParam = 0
 	p.sawDigit = false
 }

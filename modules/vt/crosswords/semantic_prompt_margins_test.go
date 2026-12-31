@@ -25,7 +25,7 @@ func TestILDLInMarginsKeepSemanticPrompt(t *testing.T) {
 			term := newTerm(5, 10, 0)
 			feed(term, fmt.Sprintf("\x1b[%d;1H\x1b]133;A\x07$ \x1b]133;C\x07", c.promptY+1))
 			feed(term, "\x1b[?69h"+c.margins+"\x1b[3;3H"+c.seq)
-			if got := term.grid.Row(grid.Line(c.checkY)).SemanticPrompt; got != grid.SemanticPromptPrompt {
+			if got := term.grid.Row(grid.Line(c.checkY)).SemanticPrompt(); got != grid.SemanticPromptPrompt {
 				t.Fatalf("row %d prompt=%v want prompt", c.checkY, got)
 			}
 		})

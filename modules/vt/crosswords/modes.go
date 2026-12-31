@@ -140,6 +140,7 @@ var privateModeBits = map[NamedPrivateMode]Mode{
 	PrivateCursorKeys:                    ModeAppCursor,
 	PrivateColumnMode:                    ModeColumn132,
 	PrivateOrigin:                        ModeOrigin,
+	PrivateEnableMode3:                   ModeEnableMode3,
 	PrivateShowCursor:                    ModeShowCursor,
 	PrivateReportX10MouseClicks:          ModeMouseReportX10,
 	PrivateReportMouseClicks:             ModeMouseReportClick,
@@ -174,6 +175,7 @@ var privateModeBits = map[NamedPrivateMode]Mode{
 	PrivateBackarrowKey:                  ModeBackarrowKey,
 	PrivateNoClearOnColumnMode:           ModeNCSM,
 	PrivateWin32Input:                    ModeWin32Input,
+	PrivatePasteEvents:                   ModePasteEvents,
 }
 
 // runPrivateMode implements set/unset (the `on` flag picks direction) for a DEC private mode: mutually-exclusive mouse protocols, alt-screen swap on 1049, DECCOLM on 3.
@@ -188,8 +190,19 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 	named := NamedPrivateMode(raw)
 	switch named {
 	case PrivateSwapScreenAndSetRestoreCursor:
-		// 1049 enters alt (off→on) / leaves alt (on→off) — guarded against no-op.
-		if on != t.mode.Has(ModeAltScreen) {
+		// 1049 enters alt (re-entry erases again) / leaves alt restoring the primary cursor.
+		if t.applyingParked {
+			return
+		}
+		if on {
+			if t.mode.Has(ModeAltScreen) {
+				t.grid.SetCursorShouldWrap(false)
+				t.grid.ResetRegionFill(0, gridBottom(t), grid.BackgroundCell(t.grid.PenStyle().BG))
+				t.markFullyDamaged()
+			} else {
+				t.swapAlt()
+			}
+		} else if t.mode.Has(ModeAltScreen) {
 			t.swapAlt()
 		}
 	case PrivateUseLegacyAlternateScreen:
@@ -256,17 +269,26 @@ func (t *Crosswords) runPrivateMode(raw uint16, on bool) {
 		// Ghostty homes on both directions; cursorTo resolves the home relative to the new state.
 		t.cursorTo(0, 0)
 	case PrivateColumnMode:
-		// Side effects run either way; the DECRQM-reportable 132-col selection tracks here.
-		t.mode = t.mode.Set(ModeColumn132, on)
-		t.deccolm()
+		t.deccolm(on)
+	case PrivateShowCursor:
+		if t.mode.Has(ModeShowCursor) != on {
+			set(ModeShowCursor)
+			t.damageCursor()
+		}
 	case PrivateBlinkingCursor:
-		t.blinkingCursor = on
+		if t.blinkingCursor != on {
+			t.blinkingCursor = on
+			t.damageCursor()
+		}
 	case PrivateLeftRightMargin:
 		// DECLRMM (?69) arms the DECSLRM margins — arming installs nothing (margins come from CSI Pl;Pr s); disarming clears installed margins without homing the cursor.
 		set(ModeLeftRightMargin)
 		if !on {
 			t.resetLeftRightMargins()
 		}
+	case PrivateSixelPrivPalette:
+		// ?1070 — sixel private palette: the raster neither starts from nor updates the shared registers.
+		set(ModeSixelPrivPalette)
 	case PrivateInBandSizeReports:
 		// kitty 2048: enabling reports the committed pixel geometry immediately on EVERY enable; disabling is silent; with no committed geometry (SetCellSize never ran) nothing reports and the mode still sets.
 		set(ModeInBandSizeReports)
@@ -326,15 +348,26 @@ func modeStateBool(on bool) byte {
 	return modeStateReset
 }
 
-// deccolm is DECCOLM (DECSET 3): reset the scroll region and clear the grid (side effects only); the DECSLRM margins reset too while DECLRMM itself stays armed.
-func (t *Crosswords) deccolm() {
+// deccolm is DECCOLM (?3): ignored unless ?40 armed; otherwise resets margins/region, clears, homes, and requests 132/80 columns.
+func (t *Crosswords) deccolm(on bool) {
+	if !t.mode.Has(ModeEnableMode3) {
+		t.mode = t.mode.Set(ModeColumn132, false)
+		return
+	}
+	t.mode = t.mode.Set(ModeColumn132, on)
 	t.resetLeftRightMargins()
 	t.setScrollingRegion(1, 0) // full screen
 	// ?95 (DECNCSM) suppresses the clear — xterm's VT-level-5 wording esctest pins; explicit levels 61..64 keep xterm's always-clear (the unset level keeps the pre-gate behavior).
 	if !t.mode.Has(ModeNCSM) || (t.conformanceLevel != 0 && t.conformanceLevel != 65) {
 		t.grid.ResetRegion(0, gridBottom(t))
 	}
+	t.cursorTo(0, 0)
 	t.markFullyDamaged()
+	cols := 80
+	if on {
+		cols = 132
+	}
+	t.delegate.OnResizeWindow(ResizeRequest{Rows: 0, Columns: cols})
 }
 
 // swapAlt is the ?1049 swap: entering copies the primary cursor onto the alt screen, saves it, and blanks the alt contents; leaving just swaps back. The kitty keyboard-mode stack follows its screen; modifyOtherKeys persists; the per-screen graphics state and selections swap along.
@@ -350,15 +383,15 @@ func (t *Crosswords) swapAlt() {
 	from := t.activePage
 	dst := t.PageGrid(target)
 	if entering {
-		// Entering alt (?1049): pin the primary cursor position onto the alt grid and blank the visible rows via ResetRegion (Grid.Reset would zero the cursor seam + clear scrollback); the alt cursor TEMPLATE starts DEFAULT.
+		// Entering alt (?1049): pin the primary cursor position and erase with its background; the alt template starts DEFAULT.
+		primaryBG := t.grid.PenStyle().BG
 		dst.SetCursorPos(t.grid.CursorPos())
-		// The lazy pen rides the grid — zero it with the template or a dirty pen materializes stale content on the alt screen's first reset fill; Sync makes the zero explicit (interns to the default sentinel).
 		dst.SetPenStyle(grid.Style{})
 		dst.SyncPenStyle()
 		dst.SetCursorTemplate(grid.Cell(0))
-		dst.SetCursorShouldWrap(t.grid.CursorShouldWrap())
+		dst.SetCursorShouldWrap(false)
 		t.grid.SaveCursor(t.mode.Has(ModeOrigin))
-		dst.ResetRegion(0, grid.Line(dst.ScreenLines()))
+		dst.ResetRegionFill(0, grid.Line(dst.ScreenLines()), grid.BackgroundCell(primaryBG))
 	}
 	if isAPIPage(from) {
 		t.switchPageStateful(target)
@@ -367,9 +400,15 @@ func (t *Crosswords) swapAlt() {
 	}
 	t.switchVT(target)
 	t.markFullyDamaged()
+	// Leaving the alt screen restores the primary's saved origin mode: an alt-screen program's DECOM does not outlive it.
+	if !entering {
+		_, _, savedOrigin, _ := t.grid.SavedCursorState()
+		t.mode = t.mode.Set(ModeOrigin, savedOrigin)
+	}
 	// The kitty keyboard-mode stack follows the screen it was set on (an alt-screen TUI's mode reverts on exit); modifyOtherKeys persists.
 	t.keyboardModeStack, t.inactiveKeyboardModeStack = t.inactiveKeyboardModeStack, t.keyboardModeStack
 	t.keyboardModeIdx, t.inactiveKeyboardModeIdx = t.inactiveKeyboardModeIdx, t.keyboardModeIdx
+	t.syncKeyboardModeToMode(t.currentKeyboardMode())
 	// Per-screen graphics: the sets follow their screens; sets only mutate while active, so a plain struct assignment is safe. The byte pool re-seats around the swap — the parked screen's share uncharges, the incoming screen's retakes.
 	t.reseatGraphicsLedger()
 	t.graphicsScreen, t.inactiveGraphicsScreen = t.inactiveGraphicsScreen, t.graphicsScreen
@@ -384,6 +423,30 @@ func (t *Crosswords) swapAlt() {
 	t.selection, t.altScreenSelection = t.altScreenSelection, t.selection
 }
 
+// copyCursorStyleTo carries the active template (hyperlink dropped) and re-interned pen into dst.
+func (t *Crosswords) copyCursorStyleTo(dst *grid.Grid) {
+	tmpl := *t.grid.CursorTemplate()
+	if id := tmpl.ExtrasID(); id != 0 {
+		if ext := t.grid.ExtrasContent(id); ext != nil {
+			tmpl = tmpl.WithExtrasID(dst.ExtrasAlloc(extrasWithoutHyperlink(*ext)))
+		} else {
+			tmpl = tmpl.WithExtrasID(0)
+		}
+	}
+	dst.SetPenStyle(t.grid.PenStyle())
+	dst.SetCursorTemplate(tmpl)
+	dst.SyncPenStyle()
+}
+
+// extrasWithoutHyperlink clones ext with the OSC 8 link removed (cursor swaps do not carry links).
+func extrasWithoutHyperlink(ext grid.CellExtra) grid.CellExtra {
+	ext.Hyperlink = nil
+	if ext.IsEmpty() {
+		return grid.CellExtra{}
+	}
+	return ext
+}
+
 // swapAltCopyCursor is the legacy ?47/?1047 swap: no save, no clear — the live cursor (pos + template + wrap flag) is copied onto the inactive grid symmetrically, then the grids swap; ?1047's clear-on-exit is the caller's job; selections exchange like the ?1049 path.
 func (t *Crosswords) swapAltCopyCursor() {
 	if t.applyingParked {
@@ -396,19 +459,7 @@ func (t *Crosswords) swapAltCopyCursor() {
 	}
 	dst := t.PageGrid(target)
 	dst.SetCursorPos(t.grid.CursorPos())
-	// Carry the pen VALUE and re-intern into the destination grid's own table — style ids are per-grid-l; the primary's style id resolves against the WRONG table on the alt grid.
-	tmpl := *t.grid.CursorTemplate()
-	// Same locality for the template's EXTRAS id: carry the CONTENT and re-intern into the destination table, or an OSC 8 link open across the swap resolves (and grafts) against the wrong table.
-	if id := tmpl.ExtrasID(); id != 0 {
-		if ext := t.grid.ExtrasContent(id); ext != nil {
-			tmpl = tmpl.WithExtrasID(dst.ExtrasAlloc(*ext))
-		} else {
-			tmpl = tmpl.WithExtrasID(0) // freed source id: no dangling ride
-		}
-	}
-	dst.SetPenStyle(t.grid.PenStyle())
-	dst.SetCursorTemplate(tmpl)
-	dst.SyncPenStyle() // stamps THIS table's id for the pen
+	t.copyCursorStyleTo(dst)
 	dst.SetCursorShouldWrap(t.grid.CursorShouldWrap())
 	if isAPIPage(from) {
 		t.switchPageStateful(target)

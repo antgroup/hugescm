@@ -37,7 +37,7 @@ func TestXTChecksumGateClosedIgnoresExtension(t *testing.T) {
 // --- reply codec ------------------------------------------------------------
 
 // The id echoes verbatim and the sum is 4-digit zero-padded uppercase hex (ghostty xt_checksum encode test with id 65535 / sum 0000 on a fresh screen — the empty rectangle still replies).
-func TestXTChecksumReplyCodecIdEchoAndPad(t *testing.T) {
+func TestXTChecksumReplyCodecIDEchoAndPad(t *testing.T) {
 	term := newXtcTerm(24, 80)
 	wantReply(t, term, "\x1b[65535;1;1;1;1;1*y", "\x1bP65535!~0000\x1b\\", "id echo + hex pad")
 }

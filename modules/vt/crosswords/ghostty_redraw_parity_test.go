@@ -94,7 +94,7 @@ func TestGhosttyRedrawKeepsPromptOnJoin(t *testing.T) {
 		t.Fatalf("plain=%q want %q", got, "out\nP1-abcdefghijk$")
 	}
 	for y, want := range []grid.SemanticPrompt{grid.SemanticPromptNone, grid.SemanticPromptPrompt, grid.SemanticPromptPrompt} {
-		if got := term.grid.Row(grid.Line(y)).SemanticPrompt; got != want {
+		if got := term.grid.Row(grid.Line(y)).SemanticPrompt(); got != want {
 			t.Fatalf("row %d mark=%v want %v", y, got, want)
 		}
 	}
@@ -150,7 +150,7 @@ func TestGhosttyRedrawTrueClearsBelowPromptStart(t *testing.T) {
 		1: grid.SemanticPromptPrompt,
 		2: grid.SemanticPromptContinuation,
 	} {
-		if got := term.grid.Row(grid.Line(l)).SemanticPrompt; got != want {
+		if got := term.grid.Row(grid.Line(l)).SemanticPrompt(); got != want {
 			t.Fatalf("row %d mark=%v want %v", l, got, want)
 		}
 	}
@@ -172,7 +172,7 @@ func TestGhosttyRedrawLastCursorLineOnly(t *testing.T) {
 		1: grid.SemanticPromptPrompt,
 		2: grid.SemanticPromptContinuation,
 	} {
-		if got := term.grid.Row(grid.Line(l)).SemanticPrompt; got != want {
+		if got := term.grid.Row(grid.Line(l)).SemanticPrompt(); got != want {
 			t.Fatalf("row %d mark=%v want %v", l, got, want)
 		}
 	}
@@ -266,10 +266,10 @@ func TestGhosttyRedrawLastMultilineRowsOnly(t *testing.T) {
 	if got := wrapMPlain(term); got != "line1\nline2" {
 		t.Fatalf("plain=%q want %q (cursor row only)", got, "line1\nline2")
 	}
-	if got := term.grid.Row(grid.Line(1)).SemanticPrompt; got != grid.SemanticPromptContinuation {
+	if got := term.grid.Row(grid.Line(1)).SemanticPrompt(); got != grid.SemanticPromptContinuation {
 		t.Fatalf("line2 mark=%v want continuation", got)
 	}
-	if got := term.grid.Row(grid.Line(2)).SemanticPrompt; got != grid.SemanticPromptContinuation {
+	if got := term.grid.Row(grid.Line(2)).SemanticPrompt(); got != grid.SemanticPromptContinuation {
 		t.Fatalf("blanked line3 mark=%v want continuation kept", got)
 	}
 	pos := term.grid.CursorPos()
@@ -287,7 +287,7 @@ func TestGhosttyRedrawSkippedOnAltScreen(t *testing.T) {
 	if got := wrapMPlain(term); got != "$ ls-l" {
 		t.Fatalf("alt plain=%q want the untouched prompt row", got)
 	}
-	if got := term.grid.Row(0).SemanticPrompt; got != grid.SemanticPromptPrompt {
+	if got := term.grid.Row(0).SemanticPrompt(); got != grid.SemanticPromptPrompt {
 		t.Fatalf("alt row 0 mark=%v want prompt", got)
 	}
 }
@@ -305,10 +305,10 @@ func TestGhosttyRedrawTrueKeepsLookingThroughUnmarked(t *testing.T) {
 	// Cursor moved to row 3 through two unmarked rows; the flow is input, so
 	// nothing marked the way up except the LF row.
 	feed(term, "\x1b[4;1Hplain")
-	if mark := term.grid.Row(3).SemanticPrompt; mark != grid.SemanticPromptNone {
+	if mark := term.grid.Row(3).SemanticPrompt(); mark != grid.SemanticPromptNone {
 		t.Fatalf("precondition: row 3 mark=%v, want None", mark)
 	}
-	if mark := term.grid.Row(0).SemanticPrompt; mark != grid.SemanticPromptPrompt {
+	if mark := term.grid.Row(0).SemanticPrompt(); mark != grid.SemanticPromptPrompt {
 		t.Fatalf("precondition: row 0 mark=%v, want Prompt", mark)
 	}
 	term.SetSize(6, 24)
@@ -317,7 +317,28 @@ func TestGhosttyRedrawTrueKeepsLookingThroughUnmarked(t *testing.T) {
 			t.Fatalf("post .true row %d = %q, want blank (walk found the prompt through unmarked rows)", l, got)
 		}
 	}
-	if got := term.grid.Row(0).SemanticPrompt; got != grid.SemanticPromptPrompt {
+	if got := term.grid.Row(0).SemanticPrompt(); got != grid.SemanticPromptPrompt {
 		t.Fatalf("row 0 mark=%v, want Prompt kept", got)
+	}
+}
+
+// TestPromptRedrawSameSizeKeepsPrompt: a host resize with unchanged dimensions must not clear the prompt the shell never heard about.
+func TestPromptRedrawSameSizeKeepsPrompt(t *testing.T) {
+	term := newTerm(6, 20, 0)
+	feed(term, "out\r\n\x1b]133;A;cl=line\x07PR \x1b]133;B\x07ls")
+	term.SetSize(6, 20)
+	if got := wrapMPlain(term); got != "out\nPR ls" {
+		t.Fatalf("plain=%q want %q", got, "out\nPR ls")
+	}
+}
+
+// TestReplicaResizeSkipsPromptRedraw: a host-replayed replica must keep received prompt cells across resizes; the authoritative host emits the shell redraw.
+func TestReplicaResizeSkipsPromptRedraw(t *testing.T) {
+	term := newTerm(6, 20, 0)
+	term.SetReplica(true)
+	feed(term, "out\r\n\x1b]133;A;cl=line\x07PR \x1b]133;B\x07ls")
+	term.SetSize(6, 25)
+	if got := wrapMPlain(term); got != "out\nPR ls" {
+		t.Fatalf("plain=%q want %q", got, "out\nPR ls")
 	}
 }

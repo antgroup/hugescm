@@ -105,12 +105,11 @@ func (pr *Parser) advanceCsiFromEntry(p Perform, b []byte) int {
 	// Fast common entries: final byte, or a param run led by a digit/separator.
 	switch x := b[0]; {
 	case x >= 0x40 && x <= 0x7E:
-		pr.actionCsiDispatch(p, x)
+		pr.finalizeParam()
+		pr.dispatchCSI(p, x)
 		return 1
 	case x >= 0x30 && x <= 0x39:
-		pr.actionParamnext(x)
-		pr.state = stateCsiParam
-		return 1 + pr.advanceCsiParamRun(p, b[1:])
+		return pr.advanceCsiSimpleParams(p, b)
 	case x == 0x3A:
 		pr.actionSubparam()
 		pr.state = stateCsiParam
@@ -127,43 +126,163 @@ func (pr *Parser) advanceCsiFromEntry(p Perform, b []byte) int {
 	return 1 + pr.advanceCsiParamRun(p, b[1:])
 }
 
+// advanceCsiSimpleParams parses a digits-only CSI parameter run; entry follows resetParams.
+func (pr *Parser) advanceCsiSimpleParams(p Perform, b []byte) int {
+	n := len(b)
+	params := &pr.params
+	plen := 0
+	param := uint32(0)
+	hasDigits := false
+	sep := pr.pendingSep
+	i := 0
+	for {
+		if i >= n {
+			if plen >= MaxParams {
+				return pr.csiSimpleGeneric(p, b)
+			}
+			params.count = plen
+			pr.param = uint16(param)
+			pr.paramHasDigits = hasDigits
+			pr.pendingSep = sep
+			pr.state = stateCsiParam
+			return n
+		}
+		c := b[i]
+		if c >= '0' && c <= '9' {
+			hasDigits = true
+			param = uint32(c - '0')
+			i++
+			for {
+				if i >= n {
+					if plen >= MaxParams {
+						return pr.csiSimpleGeneric(p, b)
+					}
+					params.count = plen
+					pr.param = uint16(param)
+					pr.paramHasDigits = hasDigits
+					pr.pendingSep = sep
+					pr.state = stateCsiParam
+					return n
+				}
+				c = b[i]
+				d := c - '0'
+				if d > 9 {
+					break
+				}
+				param = param*10 + uint32(d)
+				if param > 0xFFFF {
+					param = 0xFFFF
+					i++
+					for {
+						if i >= n {
+							if plen >= MaxParams {
+								return pr.csiSimpleGeneric(p, b)
+							}
+							params.count = plen
+							pr.param = uint16(param)
+							pr.paramHasDigits = hasDigits
+							pr.pendingSep = sep
+							pr.state = stateCsiParam
+							return n
+						}
+						if b[i]-'0' > 9 {
+							break
+						}
+						i++
+					}
+					c = b[i]
+					break
+				}
+				i++
+			}
+		}
+		if c == ';' {
+			// hasSubparams is false here: ':' leaves the loop before it can set the flag.
+			// The masked slot is throwaway past MaxParams; the full-cap check below replays generically.
+			params.params[plen&(MaxParams-1)] = uint16(param)
+			plen++
+			param = 0
+			hasDigits = false
+			sep = ';'
+			i++
+			continue
+		}
+		if plen >= MaxParams {
+			return pr.csiSimpleGeneric(p, b)
+		}
+		if c >= 0x40 && c <= 0x7E {
+			pr.param = uint16(param)
+			pr.paramHasDigits = hasDigits
+			params.params[plen] = uint16(param)
+			params.count = plen + 1
+			pr.dispatchCSI(p, c)
+			return i + 1
+		}
+		params.count = plen
+		pr.param = uint16(param)
+		pr.paramHasDigits = hasDigits
+		pr.pendingSep = sep
+		pr.state = stateCsiParam
+		return i + pr.advanceCsiParamRun(p, b[i:])
+	}
+}
+
+// csiSimpleGeneric replays the run through the per-byte truth after a full-params overflow.
+func (pr *Parser) csiSimpleGeneric(p Perform, b []byte) int {
+	pr.params.Clear()
+	pr.param = 0
+	pr.paramHasDigits = false
+	pr.pendingSep = 0
+	pr.state = stateCsiEntry
+	pr.advanceCsiEntry(p, b[0])
+	if pr.state != stateCsiParam {
+		return 1
+	}
+	return 1 + pr.advanceCsiParamRun(p, b[1:])
+}
+
 // advanceCsiParamRun batches digit runs to skip per-byte dispatch.
 func (pr *Parser) advanceCsiParamRun(p Perform, b []byte) int {
+	n := len(b)
 	i := 0
-	for i < len(b) {
+	for i < n {
 		x := b[i]
-		switch {
-		case x >= 0x30 && x <= 0x39: // digit
+		if d := x - '0'; d <= 9 {
 			if pr.params.IsFull() {
 				pr.ignoring = true
 				i++
-			} else {
-				param := uint64(pr.param)
-				for i < len(b) {
-					d := b[i] - '0'
-					if d > 9 {
-						break
-					}
-					if param <= 0xFFFF {
-						param = param*10 + uint64(d)
-					}
-					i++
-				}
-				if param > 0xFFFF {
-					param = 0xFFFF
-				}
-				pr.param = uint16(param)
-				pr.paramHasDigits = true
+				continue
 			}
-		case x == 0x3A:
-			pr.actionSubparam()
+			param := uint32(pr.param)*10 + uint32(d)
 			i++
-		case x == 0x3B:
+			for i < n {
+				e := b[i] - '0'
+				if e > 9 {
+					break
+				}
+				if param <= 0xFFFF {
+					param = param*10 + uint32(e)
+				}
+				i++
+			}
+			if param > 0xFFFF {
+				param = 0xFFFF
+			}
+			pr.param = uint16(param)
+			pr.paramHasDigits = true
+			continue
+		}
+		switch x {
+		case ';':
 			pr.actionParam()
+			i++
+		case ':':
+			pr.actionSubparam()
 			i++
 		default:
 			if x >= 0x40 && x <= 0x7E {
-				pr.actionCsiDispatch(p, x)
+				pr.finalizeParam()
+				pr.dispatchCSI(p, x)
 				return i + 1
 			}
 			pr.advanceCsiParam(p, x)

@@ -17,9 +17,13 @@ func legacyPrintSlice(t *Crosswords, cps []rune) {
 		}
 		return
 	}
-	g := t.widthOptions().StringGraphemes(string(cps))
+	i := 0
+	for i < len(cps) && t.continueCluster(cps[i]) {
+		i++
+	}
+	g := t.widthOptions().StringGraphemes(string(cps[i:]))
 	for g.Next() {
-		t.printCluster(g.Value(), g.Width())
+		t.printClusterRun([]rune(g.Value()))
 	}
 }
 

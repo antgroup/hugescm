@@ -1,7 +1,7 @@
-// graphics_test.go — parity tests for the pkg/graphics value-type leaf, ported
+// graphics_test.go — parity tests for the modules/graphics value-type leaf, ported
 // from rio-graphics/src/lib.rs's `check_opaque_region`. The seam contract
 // (IsFilled/ComputeDisplayDimensions/the kitty|atlas disjoint keys) is what the
-// renderer + the VT image-protocol layer agree on (parsers live in pkg/vt,
+// renderer + the VT image-protocol layer agree on (parsers live in modules/vt,
 // per rio's crate split), so these lock it.
 package graphics
 
@@ -135,14 +135,14 @@ func TestComputeDisplayDimensions(t *testing.T) {
 	if w, h := g.ComputeDisplayDimensions(8, 17.5, 0, 0, 1); w != 80 || h != 175 {
 		t.Errorf("Cells(10)/cell 8x17.5 ⇒ (%d,%d), want (80,175)", w, h)
 	}
-	// Cap at MAX_GRAPHIC_DIMENSIONS (a request far above 4096² clamps).
+	// Cap at MaxGraphicDimension (a request far above 4096² clamps).
 	g = orig
 	g.Resize = &ResizeCommand{
 		Width:  ResizeParameter{Kind: ResizePixels, N: 99_999},
 		Height: ResizeParameter{Kind: ResizePixels, N: 99_999},
 	}
-	if w, h := g.ComputeDisplayDimensions(0, 0, 0, 0, 1); w != MAX_GRAPHIC_DIMENSIONS[0] || h != MAX_GRAPHIC_DIMENSIONS[1] {
-		t.Errorf("Pixels(99999) ⇒ (%d,%d), want cap (%d,%d)", w, h, MAX_GRAPHIC_DIMENSIONS[0], MAX_GRAPHIC_DIMENSIONS[1])
+	if w, h := g.ComputeDisplayDimensions(0, 0, 0, 0, 1); w != MaxGraphicDimension || h != MaxGraphicDimension {
+		t.Errorf("Pixels(99999) ⇒ (%d,%d), want cap (%d,%d)", w, h, MaxGraphicDimension, MaxGraphicDimension)
 	}
 }
 

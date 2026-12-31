@@ -1,8 +1,10 @@
 // XTGETTCAP: compile-time cap table; miss is silent, TN rides host name.
+
 package crosswords
 
 import (
 	"bytes"
+	"encoding/hex"
 	"sort"
 )
 
@@ -250,6 +252,43 @@ var xtgettcapTable = []xtgettcapCap{
 	{"786D", []byte("\x1bP1+r786D=5C455B3C256925703325643B25703125643B25703225643B253F25703425744D25656D253B\x1b\\")},
 	// xr: XTVERSION reply regex DCS > | <text> ST (reportVersion)
 	{"7872", []byte("\x1bP1+r7872=1B503E5C7C5B202D7E5D2B611B5C\x1b\\")},
+}
+
+// TerminfoCap is one capability from the XTGETTCAP table: its short name and
+// decoded terminfo source value (HasValue false = boolean).
+type TerminfoCap struct {
+	Name     string
+	Value    []byte
+	HasValue bool
+}
+
+// TerminfoCaps returns every capability in the XTGETTCAP table, sorted by name.
+func TerminfoCaps() []TerminfoCap {
+	caps := make([]TerminfoCap, 0, len(xtgettcapTable))
+	for _, e := range xtgettcapTable {
+		nameRaw, err := hex.DecodeString(e.key)
+		if err != nil {
+			continue
+		}
+		prefix := "\x1bP1+r" + e.key
+		body := e.reply
+		if !bytes.HasPrefix(body, []byte(prefix)) || !bytes.HasSuffix(body, []byte("\x1b\\")) {
+			continue
+		}
+		body = body[len(prefix) : len(body)-2]
+		capVal := TerminfoCap{Name: string(nameRaw)}
+		if len(body) > 0 && body[0] == '=' {
+			val, derr := hex.DecodeString(string(body[1:]))
+			if derr != nil {
+				continue
+			}
+			capVal.Value = val
+			capVal.HasValue = true
+		}
+		caps = append(caps, capVal)
+	}
+	sort.Slice(caps, func(i, j int) bool { return caps[i].Name < caps[j].Name })
+	return caps
 }
 
 // xtgettcapTNKey: hex("TN"), the terminfo-entry name key.

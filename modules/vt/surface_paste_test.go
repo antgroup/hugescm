@@ -5,66 +5,57 @@ import (
 	"testing"
 )
 
-// surface_paste_test.go pins PasteNormal byte-identical to the
-// three-stage strings oracle.
+// surface_paste_test.go pins the xterm paste encoding rules from rio 0.6.0.
 
-// oraclePasteNormal is the pre-walk three-stage form:
-// two ReplaceAll, then the strip Map.
-func oraclePasteNormal(text string) string {
-	normalized := strings.ReplaceAll(text, "\r\n", "\r")
-	normalized = strings.ReplaceAll(normalized, "\n", "\r")
-	if strings.ContainsAny(normalized, pasteStrip) {
-		normalized = strings.Map(func(r rune) rune {
-			if strings.ContainsRune(pasteStrip, r) {
-				return ' '
-			}
-			return r
-		}, normalized)
+func TestEncodePasteControlBytesAndNewlines(t *testing.T) {
+	cases := []struct {
+		in        string
+		bracketed bool
+		want      string
+	}{
+		{"hello", true, "hello"},
+		{"hello", false, "hello"},
+		{"a\r\nb", true, "a\r\nb"},  // bracketed keeps line endings
+		{"a\r\nb", false, "a\r\rb"}, // unbracketed: LF becomes CR, CR stays
+		{"a\nb", true, "a\nb"},
+		{"a\nb", false, "a\rb"},
+		{"a\tb", true, "a\tb"},
+		{"a\tb", false, "a\tb"},
+		{"café ©°", true, "café ©°"},
+		{"a\u009bb", true, "a\u009bb"}, // U+009B is text, not a control byte
+		{"echo a\x1b[201~\nls\n", true, "echo a [201~\nls\n"},
 	}
-	return normalized
+	for _, tc := range cases {
+		if got := EncodePaste(tc.in, tc.bracketed); got != tc.want {
+			t.Fatalf("EncodePaste(%q,%v)=%q want %q", tc.in, tc.bracketed, got, tc.want)
+		}
+	}
 }
 
-func TestPasteNormalMatchesOracle(t *testing.T) {
-	inputs := []string{
-		"",
-		"plain text",
-		"a\r\nb",
-		"a\rb",
-		"a\nb",
-		"\n\r\n",
-		"trailing\r\n",
-		"\r\r\n\r\n",
-		"ctrl:\x00\x1b[201~stuck",
-		"mixed \x15\r\n\x17 crlf",
-		"desc 中文 wide é\r\n,b0\rf(0x)",
-		"invalid utf8 \xff\xe5 tail",
-	}
-	for _, in := range inputs {
-		if got, want := PasteNormal(in), oraclePasteNormal(in); got != want {
-			t.Fatalf("PasteNormal(%q)=%q want %q", in, got, want)
+func TestEncodePasteReplacesEveryHazardByte(t *testing.T) {
+	for i := range 256 {
+		if i >= 128 {
+			continue
 		}
-	}
-	// Deterministic pseudo-random differential over CRLF/strip-heavy
-	// byte soup; invalid UTF-8 included.
-	seed := uint32(0x2f6e2b1)
-	for nCase := range 64 {
-		n := 1 + int(seed%97)
-		buf := make([]byte, n)
-		for j := range buf {
-			seed = seed*1664525 + 1013904223
-			switch r := byte(seed >> 16); r {
-			case 10:
-				buf[j] = 10
-			case 11:
-				buf[j] = 13
-			case 12:
-				buf[j] = 0xFF
-			default:
-				buf[j] = r
+		in := "a" + string(rune(i)) + "b"
+		got := EncodePaste(in, true)
+		replaced := strings.Contains(pasteStrip, string([]byte{byte(i)}))
+		if replaced {
+			if got != "a b" {
+				t.Fatalf("byte %#02x: got %q want %q", i, got, "a b")
 			}
+		} else if got != in {
+			t.Fatalf("byte %#02x: got %q want unchanged %q", i, got, in)
 		}
-		if got, want := PasteNormal(string(buf)), oraclePasteNormal(string(buf)); got != want {
-			t.Fatalf("random case %d: PasteNormal(%q)=%q want %q", nCase, buf, got, want)
-		}
+	}
+}
+
+func TestEncodePastePreservesNonASCII(t *testing.T) {
+	in := "desc 中文 wide é\r\n,b0\rf(0x)"
+	if got, want := EncodePaste(in, true), in; got != want {
+		t.Fatalf("bracketed changed text: got %q want %q", got, want)
+	}
+	if got, want := EncodePaste(in, false), strings.ReplaceAll(in, "\n", "\r"); got != want {
+		t.Fatalf("unbracketed: got %q want %q", got, want)
 	}
 }

@@ -2,7 +2,6 @@
 package crosswords
 
 import (
-	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -324,12 +323,8 @@ func TestKittyChunkedFirstChunkOversizeKillsReplaced(t *testing.T) {
 	}
 }
 
-// TestKittyChunkedFileMediaAbandonsDirectLoad: a t=f command arriving mid-chunk cannot join a direct stash (kitty: file/shm commands abandon the load) — the stash is dropped, the replaced image dies, and the file body lands as its own transmission instead of being stitched into direct pixels.
+// TestKittyChunkedFileMediaAbandonsDirectLoad: a t=f command arriving mid-chunk still abandons the direct stash, then refuses the file medium with EBADF.
 func TestKittyChunkedFileMediaAbandonsDirectLoad(t *testing.T) {
-	dir := t.TempDir()
-	filePx := bytes.Repeat([]byte{0x77}, 16)
-	path := kittyFileTestPath(t, dir, "rescue.raw", filePx)
-
 	term := New(4, 8, 10, CursorShapeBlock)
 	ctrl, px := makeKittyRGBA(9, 2, 2)
 	sendKittyAPC(term, ctrl+";"+px)
@@ -337,17 +332,18 @@ func TestKittyChunkedFileMediaAbandonsDirectLoad(t *testing.T) {
 		t.Fatal("first chunk ok=false")
 	}
 
-	// the store lands in ApcEnd's a=t arm, so the file command drives the real APC path
-	sendKittyAPC(term, "a=t,f=32,s=4,v=1,i=9,t=f;"+base64.StdEncoding.EncodeToString([]byte(path)))
+	rsp, ok := term.parseKittyAPC([]byte("Ga=t,f=32,s=4,v=1,i=9,t=f;" + base64.StdEncoding.EncodeToString([]byte("/tmp/rescue.raw"))))
+	if !ok {
+		t.Fatal("file command ok=false")
+	}
+	if got, want := rsp.response, "\x1b_Gi=9;EBADF:Failed to read image file\x1b\\"; got != want {
+		t.Fatalf("response=%q, want %q", got, want)
+	}
 	if len(term.kittyChunked) != 0 {
 		t.Fatal("the file command left the direct stash alive")
 	}
-	gd, ok := term.kittyImages[9]
-	if !ok {
-		t.Fatal("the file media never stored under id 9")
-	}
-	if len(gd.Pixels) != len(filePx) || !bytes.Equal(gd.Pixels, filePx) {
-		t.Fatalf("stored pixels len=%d, want the 16-byte file body (not the stitched direct bytes)", len(gd.Pixels))
+	if _, ok := term.kittyImages[9]; ok {
+		t.Fatal("the refused file media stored image 9")
 	}
 }
 

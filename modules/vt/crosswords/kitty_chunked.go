@@ -1,4 +1,5 @@
 // Chunked-transmission accumulator: the kitty m=1/m=0 payload split — `kitten icat` splits every payload that does not fit one APC escape into m=1 chunks whose FIRST chunk carries the f=/s=/v=/i= metadata; continuation chunks may carry nothing but m=. Stashes charge the unified graphics pool (graphic_ledger.go), so concurrent in-flight transmissions are bounded by the 256MB pool's oldest-first LRU instead of a separate concurrency cap.
+
 package crosswords
 
 import (
@@ -57,7 +58,7 @@ func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) (bool, string) {
 		// Pin the key for continuation chunks — only a chunked command pins, so a plain command never leaks state into the next one.
 		t.kittyCurrentChunkKey = key
 		if stored, ok := t.kittyChunked[key]; ok {
-			if len(stored.cmd.payload)+len(cmd.payload) > kittyMaxGraphicBytes {
+			if len(stored.cmd.payload)+len(cmd.payload) > kittyDecodeLimit() {
 				// The chunk crosses the transmission cap mid-flight: the load dies with an ENOMEM reply (ghostty 1.1
 				// abandonLoad+checkLoadLimit does the same on every arrival; both delete the replaced image). The cap
 				// here is basco's per-transmission decode limit where upstream probes its per-screen store total, and
@@ -69,9 +70,10 @@ func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) (bool, string) {
 			stored.lastTouched = time.Now()
 			t.chargeKittyStash(key, len(stored.cmd.payload))
 			t.evictKittyPool(kittyStashKey(key), kittyStoreCapBytes)
+			t.reapAnonymousKittyImages()
 			return true, ""
 		}
-		if len(cmd.payload) > kittyMaxGraphicBytes {
+		if len(cmd.payload) > kittyDecodeLimit() {
 			// A first chunk past the cap is a transmission that never started — an explicit i= reuse still asked for the replaced image's pixels to go away; the first chunk reports the same ENOMEM as a mid-flight one (ghostty 1.1 checks the limit at load start too).
 			if id := kittyReplacedImageID(cmd); id != 0 {
 				t.deleteKittyImages(id)
@@ -92,12 +94,13 @@ func (t *Crosswords) kittyAccumulateChunk(cmd *kittyCommand) (bool, string) {
 		t.kittyChunked[key] = &kittyChunkedTransmission{cmd: stash, lastTouched: time.Now()}
 		t.chargeKittyStash(key, len(cmd.payload))
 		t.evictKittyPool(kittyStashKey(key), kittyStoreCapBytes)
+		t.reapAnonymousKittyImages()
 		return true, ""
 	}
 
 	// The stash held the transmission this final chunk belongs to: stitch — first-chunk metadata wins, the final bytes append.
 	if stored, ok := t.kittyChunked[key]; ok {
-		if len(stored.cmd.payload)+len(cmd.payload) > kittyMaxGraphicBytes {
+		if len(stored.cmd.payload)+len(cmd.payload) > kittyDecodeLimit() {
 			// Same crossing on the final stitch: drop with the ENOMEM reply (ghostty 1.1).
 			t.abandonKittyChunked(key)
 			return true, encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, "ENOMEM: chunked transmission exceeds the graphics storage limit", cmd.quiet, true)

@@ -7,11 +7,33 @@ import (
 
 // PrintSlice drives pre-decoded codepoints; bulkable stretches ride printSliceFast.
 func (t *Crosswords) PrintSlice(cps []rune) {
+	if len(t.pendingPrepend) != 0 && len(cps) > 0 {
+		if t.flushPrependRune(cps[0]) {
+			cps = cps[1:]
+			if len(cps) == 0 {
+				return
+			}
+		}
+	}
 	cluster := t.mode.Has(ModeGraphemeCluster)
-	for i := 0; i < len(cps); {
+	i := 0
+	if cluster {
+		for i < len(cps) && t.continueCluster(cps[i]) {
+			i++
+		}
+	}
+	for i < len(cps) {
+		if len(t.pendingPrepend) != 0 && t.flushPrependRune(cps[i]) {
+			i++
+			continue
+		}
 		i += t.printSliceFast(cps[i:], cluster)
 		if i >= len(cps) {
 			break
+		}
+		if cluster && t.continueCluster(cps[i]) {
+			i++
+			continue
 		}
 		if cluster {
 			if i+1 >= len(cps) || !graphemes.GlueAfter(cps[i], cps[i+1]) {
@@ -43,22 +65,14 @@ func (t *Crosswords) printSliceFast(cps []rune, cluster bool) int {
 	cols := t.grid.Columns()
 	marginWidth := int(t.marginRightEx) - int(t.marginLeft)
 	wideOK := cols >= 2 && marginWidth >= 2
-	unitBulkable := func(c rune) bool {
-		// Mirrors Print's gate ORDER: width-0 and one-wide-slice degrade before a pending wrap.
-		w := t.cpWidth(c)
-		if w == 0 {
-			return false // zero-width (combining/VS) rides the attach paths per-rune
-		}
-		if w == 2 && !wideOK {
-			return false // the one-wide-slice degrade is a per-unit Print decision
-		}
-		return true
-	}
 	i := 0
 	for i < len(cps) {
-		if !unitBulkable(cps[i]) {
-			return i // per-rune owns this unit (and Print would not consume the pending wrap)
+		first := cps[i]
+		w0 := t.cpWidth(first)
+		if w0 == 0 || (w0 == 2 && !wideOK) {
+			return i // mirrors Print's gate ORDER: width-0 and one-wide-slice degrade before a pending wrap
 		}
+		firstPlainWide := wideOK && plainWide(first)
 		if t.grid.CursorShouldWrap() {
 			t.wrapline()
 			if t.grid.CursorShouldWrap() {
@@ -87,7 +101,7 @@ func (t *Crosswords) printSliceFast(cps []rune, cluster bool) int {
 		prefixW := uint8(0)
 		held := false
 		switch {
-		case wideOK && plainWide(src[0]):
+		case firstPlainWide:
 			// Leading plain wide runes are width 2 and pair glue-free; skip both probes.
 			for n < len(src) && n < avail/2 && plainWide(src[n]) {
 				n++
@@ -148,7 +162,7 @@ func (t *Crosswords) printSliceFast(cps []rune, cluster bool) int {
 				}
 			}
 			// A plain-wide run inside mixed text skips the per-rune probes too.
-			if wideOK && c >= 0x1100 && plainWide(c) {
+			if wideOK && (u > 0 || firstPlainWide) && c >= 0x1100 && plainWide(c) {
 				limit := (avail - cellCount) / 2
 				if limit == 0 {
 					break
@@ -178,7 +192,10 @@ func (t *Crosswords) printSliceFast(cps []rune, cluster bool) int {
 					break // the cluster at u rides printClusteredTail
 				}
 			}
-			w := t.cpWidth(c)
+			w := w0
+			if u > 0 {
+				w = t.cpWidth(c)
+			}
 			if w == 0 {
 				break // zero-width (combining/VS) rides the attach paths per-rune
 			}
@@ -285,7 +302,7 @@ func (t *Crosswords) blockCellOffset(l grid.Line, col, n int) int {
 			return c - col
 		}
 		if id := cell.ExtrasID(); id != 0 {
-			if e := t.grid.ExtrasContent(id); e != nil && e.TextBlock.Scale != 0 {
+			if e := t.grid.ExtrasContent(id); e != nil && e.Block().Scale != 0 {
 				return c - col
 			}
 		}
@@ -294,7 +311,7 @@ func (t *Crosswords) blockCellOffset(l grid.Line, col, n int) int {
 }
 
 // printSliceSeams repairs wide pairs straddling [a, b), mirroring cleanWideSeam.
-func (t *Crosswords) printSliceSeams(row *grid.Row, l grid.Line, a, b int) {
+func (t *Crosswords) printSliceSeams(row grid.RowRef, l grid.Line, a, b int) {
 	cols := t.grid.Columns()
 	if a >= cols || b <= a {
 		return
@@ -319,7 +336,7 @@ func (t *Crosswords) printSliceSeams(row *grid.Row, l grid.Line, a, b int) {
 		// A write over the spacer blanks its lead at a-1 (WRAPLINE survives for reflow).
 		if a > 0 {
 			lead := t.grid.CellMut(grid.NewPos(l, grid.Column(a-1)))
-			*lead = grid.MakeCell(0, 0, 0, lead.Marks()&grid.FlagWrapLine, grid.WideNarrow)
+			*lead = grid.MakeCell(0, 0, 0, lead.RebuildMarks(), grid.WideNarrow)
 		}
 	}
 	if b-1 == a {

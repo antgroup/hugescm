@@ -66,8 +66,8 @@ func apcName(buf []byte) string {
 }
 
 // printablePreview: 0x20..0x7E pass (' '→'_'), else \xNN, capped at max.
-func printablePreview(b []byte, limit int) string {
-	dst := make([]byte, 0, min(len(b)*4, limit))
+func printablePreview(b []byte, maxVal int) string {
+	dst := make([]byte, 0, min(len(b)*4, maxVal))
 	const hexu = "0123456789ABCDEF"
 	for _, x := range b {
 		switch {
@@ -79,8 +79,8 @@ func printablePreview(b []byte, limit int) string {
 			dst = append(dst, '\\', 'x', hexu[x>>4], hexu[x&0x0f])
 		}
 	}
-	if len(dst) > limit {
-		dst = dst[:limit]
+	if len(dst) > maxVal {
+		dst = dst[:maxVal]
 	}
 	return string(dst)
 }

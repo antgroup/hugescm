@@ -76,3 +76,29 @@ func TestShiftWheelReportsWithShiftBit(t *testing.T) {
 		t.Fatalf("expected an SGR wheel-down+shift report (+4 bit) in the child stream, got %q", got)
 	}
 }
+
+func TestMouseMotionDoesNotSnapViewportAndCarriesShiftBit(t *testing.T) {
+	d := &captureDelegate{}
+	s := newTestSurfaceWith(t, d, 40, 5, 1000)
+	fillScrollback(t, s, 100)
+	s.Scroll(20)
+	s.Inject([]byte("\x1b[?1003h\x1b[?1006h"))
+	if !s.MouseMotion(5, 1, 0, ModEmpty) {
+		t.Fatal("motion must report under 1003")
+	}
+	if got := s.term.Grid().DisplayOffset(); got != 20 {
+		t.Fatalf("motion snapped viewport to %d, want 20 (write-through keeps it pinned)", got)
+	}
+	if got := d.out.String(); !bytes.Contains([]byte(got), []byte("\x1b[<32;6;2M")) {
+		t.Fatalf("expected motion report in child stream, got %q", got)
+	}
+
+	d.out.Reset()
+	s.Inject([]byte("\x1b[>1s"))
+	if !s.MouseMotion(6, 1, 0, ModShift|ModCtrl) {
+		t.Fatal("shift motion must report with XTSHIFTESCAPE")
+	}
+	if got := d.out.String(); !bytes.Contains([]byte(got), []byte("\x1b[<52;7;2M")) {
+		t.Fatalf("expected motion+shift+ctrl report (32+4+16), got %q", got)
+	}
+}

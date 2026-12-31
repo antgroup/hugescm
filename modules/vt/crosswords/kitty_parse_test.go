@@ -156,7 +156,7 @@ func TestKittyParseAPC_QueryDecodesPayload(t *testing.T) {
 	}{
 		{"valid rgba probe", "Ga=q,i=5,f=24,s=1,v=1;" + probe, "\x1b_Gi=5;OK\x1b\\"},
 		{"corrupt zlib stream", "Ga=q,i=5,f=24,o=z;" + probe, "\x1b_Gi=5;EINVAL: decompression failed\x1b\\"},
-		{"file medium unreadable path", "Ga=q,i=5,t=f,f=100;AAAA", "\x1b_Gi=5;ENOENT: file not found\x1b\\"},
+		{"file medium disabled", "Ga=q,i=5,t=f,f=100;AAAA", "\x1b_Gi=5;EBADF:Failed to read image file\x1b\\"},
 		{"short payload", "Ga=q,i=5,f=24,s=1,v=1;AA", "\x1b_Gi=5;EINVAL: invalid data\x1b\\"},
 		{"bad png", "Ga=q,i=5,f=100;AAAA", "\x1b_Gi=5;EINVAL: invalid data\x1b\\"},
 	}

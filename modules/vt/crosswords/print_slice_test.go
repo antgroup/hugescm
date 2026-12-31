@@ -85,6 +85,10 @@ func runPrintSlice(t *Crosswords, cps []rune, mode printMode) {
 	cluster := t.mode.Has(ModeGraphemeCluster)
 	for i := 0; i < len(cps); {
 		if mode == reference {
+			if t.continueCluster(cps[i]) {
+				i++
+				continue
+			}
 			if cluster {
 				if i+1 >= len(cps) || !graphemesGlueForTest(cps[i], cps[i+1]) {
 					t.printClusterUnits(cps[i], nil, t.cpWidth(cps[i]))

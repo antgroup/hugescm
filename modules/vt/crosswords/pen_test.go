@@ -12,7 +12,7 @@ import (
 func TestPrintStrBulkMarksStyled(t *testing.T) {
 	term := newTerm(4, 40, 100)
 	feed(term, "\x1b[38;5;196m"+"ABCD EFGH") // bulk segment with a styled pen
-	if !term.grid.Row(0).Styled {
+	if !term.grid.Row(0).Styled() {
 		t.Fatal("bulk PrintStr write did not mark the row's Styled may-reference bit")
 	}
 }
@@ -45,7 +45,7 @@ func TestSGRWithoutPrintDefersIntern(t *testing.T) {
 
 // TestSwapAltCopyCursorRestylesIntoDestination pins the ?47/?1047 fix: the copied cursor carries the pen VALUE, re-interned into the destination grid's table — a verbatim template copy resolved against the wrong table (stale or default) ever since the style ids went table-local (1B/1C).
 func TestSwapAltCopyCursorRestylesIntoDestination(t *testing.T) {
-	red := grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}
+	red := grid.NamedColorOf(grid.NamedRed)
 	term := newTerm(4, 40, 0)
 	feed(term, "\x1b[31mX")
 	feed(term, "\x1b[?47h") // swap; cursor (pos + SGR pen) copied onto the alt grid
@@ -75,11 +75,11 @@ func TestSwapAlt1049PenZeroed(t *testing.T) {
 
 // TestSGRColorStreamReentry pins the semicolon-stream re-entry contract (the parseSGRColor short-circuit): a color component past 0xFF aborts the color WITHOUT consuming the rest of its stream, and the trailing parameters re-enter the SGR loop exactly where the aborted color stopped — `38;2;300;1m` must still apply Bold via the trailing `;1`.
 func TestSGRColorStreamReentry(t *testing.T) {
-	blue := grid.Color{Kind: grid.ColorNamed, Named: grid.NamedBlue}
+	blue := grid.NamedColorOf(grid.NamedBlue)
 	term := newTerm(4, 40, 100)
 	feed(term, "\x1b[38;2;300;1mX") // fg dropped (>255), trailing ;1 → Bold
 	st := template(term)
-	if st.FG.Kind != grid.ColorDefault {
+	if st.FG.Kind() != grid.ColorDefault {
 		t.Fatalf("38;2;300 must drop the color (short-circuit), got %+v", st.FG)
 	}
 	if st.Flags.Has(grid.FlagBold) == false {
@@ -97,7 +97,7 @@ func TestSGRColorStreamReentry(t *testing.T) {
 
 // TestPenSurvivesResizeWithPendingSync pins the F3 fix: a pen set but never materialized (no print after the SGR) must survive a line-changing resize — the resize's internal fills run under the taken default template and must not consume the pen's dirty flag, or the first print after the resize comes out default-styled (the R2 lazy-pen regression the review found).
 func TestPenSurvivesResizeWithPendingSync(t *testing.T) {
-	red := grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed}
+	red := grid.NamedColorOf(grid.NamedRed)
 	term := newTerm(4, 40, 100)
 	feed(term, "\x1b[31m") // pending, not materialized
 	term.SetSize(300, 40)  // growth exhausts scrollback → ScrollUp fires inside
@@ -121,27 +121,21 @@ func TestPenSurvivesResizeWithPendingSync(t *testing.T) {
 	}
 }
 
-// TestSwapAltCopyCursorReinternsExtras pins the F4 fix: an OSC 8 link open across a ?47 swap must carry its CONTENT into the destination table — not its id swapping between grids who number slots differently (losing the link on a fresh table; grafting the wrong URI once the other table's ids collide).
-func TestSwapAltCopyCursorReinternsExtras(t *testing.T) {
+// TestSwapAltCopyCursorDropsHyperlink pins the ghostty ?47 contract: the pen carries across the swap,
+// the cursor-template OSC 8 link does not (cursorCopy uses hyperlink=false), and each screen keeps its
+// own linked cells untouched.
+func TestSwapAltCopyCursorDropsHyperlink(t *testing.T) {
 	term := newTerm(4, 40, 0)
-	// Primary: open link A (primary table slot 1), print under it.
 	feed(term, "\x1b]8;;http://A\x07A")
-	feed(term, "\x1b[?47h") // enter alt with A still open (template carries it)
-	// Alt table: slot 1 is free — B interns AT 1, which the old verbatim template ride would alias back onto the primary.
+	feed(term, "\x1b[?47h") // enter alt with A still open; the alt cursor template must be linkless
 	feed(term, "\x1b]8;;http://B\x07")
 	feed(term, "\x1b[?47l") // swap back with B open on the now-primary grid
-	feed(term, "Z")         // Z lands under B's hyperlink
+	feed(term, "Z")         // Z must NOT inherit B: the swap dropped the link
 	pos := term.grid.CursorPos()
 	z := term.grid.Cell(grid.NewPos(pos.Row, pos.Col-1))
-	ext := term.grid.ExtrasContent(z.ExtrasID())
-	if ext == nil || ext.Hyperlink == nil || ext.Hyperlink.URI() != "http://B" {
-		uri := "<nil>"
-		if ext != nil && ext.Hyperlink != nil {
-			uri = ext.Hyperlink.URI()
-		}
-		t.Fatalf("Z under link B resolved %q (the A/B slot alias)", uri)
+	if ext := term.grid.ExtrasContent(z.ExtrasID()); ext != nil && ext.Hyperlink != nil {
+		t.Fatalf("Z under link B resolved %q; the screen swap must drop the cursor hyperlink", ext.Hyperlink.URI())
 	}
-	// And the primary's own link A cell never changed.
 	aCell := term.grid.Cell(grid.NewPos(0, 0))
 	aExt := term.grid.ExtrasContent(aCell.ExtrasID())
 	if aCell.Char() != 'A' || aExt == nil || aExt.Hyperlink == nil || aExt.Hyperlink.URI() != "http://A" {

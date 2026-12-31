@@ -139,6 +139,15 @@ func TestSizeReport2048DevicePixelsFoldTheScale(t *testing.T) {
 	}
 }
 
+func TestXTWINOPSPixelReportsDevicePixels(t *testing.T) {
+	term, _, pty := newSpyTerm(24, 80, 0)
+	term.SetCellSize(9, 18, 720, 432, 2)
+	feed(term, "\x1b[14t\x1b[16t")
+	if got := takeAll(pty); got != "\x1b[4;864;1440t\x1b[6;36;18t" {
+		t.Fatalf("scaled 14t/16t = %q, want 4;864;1440 then 6;36;18", got)
+	}
+}
+
 func TestSizeReport2048RejectsNonFiniteGeometry(t *testing.T) {
 	// NaN cell size: the >0 gate treats it as uncommitted (NaN is not a real geometry, and without the guard the float→u64 conversion breaks).
 	term := newTerm(24, 80, 0)

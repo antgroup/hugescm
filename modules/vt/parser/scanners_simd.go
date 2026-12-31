@@ -1,4 +1,4 @@
-//go:build serow_simd && goexperiment.simd
+//go:build serow_simd && goexperiment.simd && !wasm
 
 package parser
 
@@ -98,6 +98,9 @@ func findNonPrintable(bytes []byte) int {
 		},
 		func(x int8) bool { return x < -96 || x >= 0 || x == -1 })
 }
+
+// findNonPrintableAfterWord scans after a leading printable 8-byte word.
+func findNonPrintableAfterWord(bytes []byte) int { return findNonPrintable(bytes) }
 
 func findOscBoundary(bytes []byte) int {
 	ops := newSimdOps()

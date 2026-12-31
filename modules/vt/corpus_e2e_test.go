@@ -27,7 +27,7 @@ const (
 )
 
 // corpusSubsets are the committed seed dirs, in stable order.
-var corpusSubsets = []string{"parser-initial", "stream-initial", "osc-initial", "capture-initial"}
+var corpusSubsets = []string{"parser-initial", "stream-initial", "osc-initial", "capture-initial", "feature-initial", "grapheme-initial"}
 
 // corpusStashDivergent: seeds where whole-feed vs chunked differ
 // per the declared stash class.

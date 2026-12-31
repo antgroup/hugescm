@@ -51,6 +51,7 @@ func (t *Crosswords) PrematchKittyTransmit(data []byte) {
 		// Self-defense: the locked advance replays the bytes under its guard.
 		_ = recover()
 	}()
+	limit := min(apcRawLimit(), kittyPredecodeMax*4/3+apcRawSlack)
 	for start := 0; start < len(data); {
 		j := bytes.IndexByte(data[start:], apcUnderscore)
 		if j < 0 {
@@ -62,21 +63,24 @@ func (t *Crosswords) PrematchKittyTransmit(data []byte) {
 			continue
 		}
 		// Resume after ESC _ so the body re-accumulates apcBuf, 'G' included.
-		body, end := scanApcPutClass(data, i+1)
+		body, end := scanApcPutClass(data, i+1, limit)
 		if end < 0 {
-			return // batch trailed off mid-frame — accumulator's business
+			return // batch trailed off mid-frame or past predecode limit — accumulator's business
 		}
 		t.storeKittyPredecode(body)
 		start = end
 	}
 }
 
-// scanApcPutClass: APC body + index past terminator; -1 = cut off.
-func scanApcPutClass(data []byte, i int) ([]byte, int) {
+// scanApcPutClass: APC body + index past terminator; -1 = cut off or over limit.
+func scanApcPutClass(data []byte, i, limit int) ([]byte, int) {
 	var body []byte
 	for j := i; j < len(data); {
 		k := apcRunEnd(data, j)
 		if k > j {
+			if len(body)+k-j > limit {
+				return nil, -1
+			}
 			body = append(body, data[j:k]...)
 			j = k
 		}
@@ -130,6 +134,9 @@ func (t *Crosswords) storeKittyPredecode(body []byte) {
 		return
 	}
 	if len(payloadBytes) > 0 {
+		if base64DecodedLen(payloadBytes) > kittyPredecodeMax {
+			return
+		}
 		decoded, ok := decodeBase64(payloadBytes)
 		if !ok {
 			return
@@ -175,8 +182,14 @@ func (t *Crosswords) predecodeEncoded(cmd *kittyCommand, payload []byte) ([]byte
 
 // takeKittyPredecode returns a COPY on hit; miss runs the real decode.
 func (t *Crosswords) takeKittyPredecode(cmd *kittyCommand) (*graphics.GraphicData, string) {
+	if cmd.medium == kittyDirect && len(cmd.payload) > kittyStorageLimit {
+		return nil, kittyOOM
+	}
 	copied := t.predecodeLookup(cmd)
 	if copied != nil {
+		if len(copied.Pixels) > kittyStorageLimit {
+			return nil, kittyOOM
+		}
 		return copied, ""
 	}
 	return kittyCreateGraphicData(cmd)

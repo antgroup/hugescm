@@ -4,15 +4,26 @@ package conosta
 
 import "github.com/antgroup/hugescm/modules/conosta/vtinput"
 
-// altScreenActive reports whether either the console API or the app's own ?1049 output owns the alternate screen.
-func (d *pipelessDriver) altScreenActive() bool {
-	if d.state != nil && d.state.altBufferActive {
-		return true
+// textUnitsEvents expands Unicode code units into down/up key records, preserving stream order.
+func textUnitsEvents(units []uint16) []vtinput.Event {
+	out := make([]vtinput.Event, 0, 2*len(units))
+	for _, ch := range units {
+		out = append(out,
+			vtinput.Event{Kind: vtinput.EventKey, KeyEvent: vtinput.KeyEvent{Down: true, Char: ch}},
+			vtinput.Event{Kind: vtinput.EventKey, KeyEvent: vtinput.KeyEvent{Down: false, Char: ch}})
 	}
-	return d.reader != nil && d.reader.AltActive()
+	return out
 }
 
-// pushInputEvents forwards parsed events to the queue; an alt-screen mouse report becomes its original text so VT apps keep it.
+func asciiUnitEvents(s string) []vtinput.Event {
+	units := make([]uint16, len(s))
+	for i := 0; i < len(s); i++ {
+		units[i] = uint16(s[i])
+	}
+	return textUnitsEvents(units)
+}
+
+// pushInputEvents translates terminal input according to the application's input and private modes.
 func (d *pipelessDriver) pushInputEvents(events []vtinput.Event) {
 	processed := d.state != nil && d.state.inputMode&enableProcessedInput != 0
 	events, raised := filterCtrlEvents(events, processed)
@@ -22,24 +33,66 @@ func (d *pipelessDriver) pushInputEvents(events []vtinput.Event) {
 	if len(events) == 0 {
 		return
 	}
-	if d.state == nil || !d.altScreenActive() {
-		d.input.push(events)
-		return
+	d.input.push(d.translateInputEvents(events))
+}
+
+// translateInputEvents applies focus/mouse/VT-input delivery rules for the current console state.
+func (d *pipelessDriver) translateInputEvents(events []vtinput.Event) []vtinput.Event {
+	modes := defaultPrivateModes()
+	inputMode := uint32(0)
+	if d.state != nil {
+		modes = d.state.modes
+		inputMode = d.state.inputMode
 	}
+	vti := inputMode&enableVirtualTerminalInput != 0
 	out := make([]vtinput.Event, 0, len(events))
 	for _, ev := range events {
-		if ev.Kind != vtinput.EventMouse || ev.Mouse.Raw == "" {
+		switch ev.Kind {
+		case vtinput.EventFocus:
+			if !vti {
+				if inputMode&enableWindowInput != 0 {
+					out = append(out, ev)
+				}
+				continue
+			}
+			if modes.focusEvents {
+				seq := "\x1b[O"
+				if ev.Focus {
+					seq = "\x1b[I"
+				}
+				out = append(out, asciiUnitEvents(seq)...)
+			}
+		case vtinput.EventMouse:
+			if vti {
+				if ev.Mouse.Raw != "" {
+					out = append(out, asciiUnitEvents(ev.Mouse.Raw)...)
+				}
+				continue
+			}
 			out = append(out, ev)
-			continue
-		}
-		for i := 0; i < len(ev.Mouse.Raw); i++ {
-			ch := uint16(ev.Mouse.Raw[i])
-			out = append(out,
-				vtinput.Event{Kind: vtinput.EventKey, KeyEvent: vtinput.KeyEvent{Down: true, Char: ch}},
-				vtinput.Event{Kind: vtinput.EventKey, KeyEvent: vtinput.KeyEvent{Down: false, Char: ch}})
+		case vtinput.EventKey:
+			if vti && ev.Win32 {
+				keyRepeat := false
+				if !modes.win32Input {
+					if ev.Down {
+						keyRepeat = d.hasLastWin32VKey && d.lastWin32VKey == ev.VKey
+						d.hasLastWin32VKey = true
+						d.lastWin32VKey = ev.VKey
+					} else {
+						d.hasLastWin32VKey = false
+					}
+				}
+				k := ev.KeyEvent
+				k.Scan &= 0xff
+				out = append(out, textUnitsEvents(encodeHostKey(modes, k, keyRepeat))...)
+				continue
+			}
+			out = append(out, ev)
+		default:
+			out = append(out, ev)
 		}
 	}
-	d.input.push(out)
+	return out
 }
 
 // raiseInputCtrl delivers a console control event to every attached client; delivery is async.

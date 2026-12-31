@@ -14,7 +14,7 @@ func TestReadCellsProjectsGlyphs(t *testing.T) {
 	row.Put(0, grid.MakeCell('a', 0, 0, 0, grid.WideNarrow))
 	row.Put(1, grid.MakeCell('中', 0, 0, 0, grid.WideWide))
 	row.Put(2, grid.MakeCell(' ', 0, 0, 0, grid.WideSpacer))
-	cluster := g.ExtrasAlloc(grid.CellExtra{Zerowidth: []rune{0x0301}})
+	cluster := g.ExtrasAlloc(grid.CellExtra{ZeroWidth: string([]rune{0x0301})})
 	row.Put(3, grid.MakeCell('e', 0, cluster, grid.FlagGrapheme, grid.WideNarrow))
 	row.Put(4, grid.MakeCell('🦀', 0, 0, 0, grid.WideWide))
 	row.Put(5, grid.MakeCell(' ', 0, 0, 0, grid.WideSpacer))
@@ -46,8 +46,8 @@ func TestReadCellsProjectsGlyphs(t *testing.T) {
 // TestReadCellsProjectsStyles pins Style→legacy Attr through the shared projector.
 func TestReadCellsProjectsStyles(t *testing.T) {
 	g := grid.New(1, 4, 0)
-	red := g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorIndexed, Index: 1}})
-	brightBG := g.StyleAlloc(grid.Style{BG: grid.Color{Kind: grid.ColorIndexed, Index: 12}})
+	red := g.StyleAlloc(grid.Style{FG: grid.IndexedColor(1)})
+	brightBG := g.StyleAlloc(grid.Style{BG: grid.IndexedColor(12)})
 	reverse := g.StyleAlloc(grid.Style{Flags: grid.FlagInverse})
 	under := g.StyleAlloc(grid.Style{Flags: grid.FlagUnderline})
 	row := g.Row(0)
@@ -68,10 +68,10 @@ func TestReadCellsProjectsStyles(t *testing.T) {
 // TestReadCellsBackgroundOnly pins the bg-only fill projection and its cache key against table styles.
 func TestReadCellsBackgroundOnly(t *testing.T) {
 	g := grid.New(1, 3, 0)
-	style := g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorIndexed, Index: 1}})
+	style := g.StyleAlloc(grid.Style{FG: grid.IndexedColor(1)})
 	row := g.Row(0)
 	row.Put(0, grid.MakeCell('a', style, 0, 0, grid.WideNarrow))
-	row.Put(1, grid.BackgroundCell(grid.Color{Kind: grid.ColorIndexed, Index: 4}))
+	row.Put(1, grid.BackgroundCell(grid.IndexedColor(4)))
 	row.Put(2, grid.MakeCell('b', style, 0, 0, grid.WideNarrow))
 
 	cells := ReadCells(g, Rect{Left: 0, Top: 0, Right: 2, Bottom: 0}, 0x07)
@@ -103,7 +103,7 @@ func TestReadCellsClipsRect(t *testing.T) {
 // BenchmarkReadCells measures the rect-only projection at a full 200x50 screen and a small read.
 func BenchmarkReadCells(b *testing.B) {
 	g := grid.New(50, 200, 0)
-	style := g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorIndexed, Index: 1}})
+	style := g.StyleAlloc(grid.Style{FG: grid.IndexedColor(1)})
 	for y := range 50 {
 		row := g.Row(grid.Line(int32(y)))
 		for x := range 200 {
@@ -124,4 +124,26 @@ func BenchmarkReadCells(b *testing.B) {
 			_ = ReadCells(g, small, 0x07)
 		}
 	})
+}
+
+func TestReadCellsBackgroundOnlyRGBCacheKey(t *testing.T) {
+	g := grid.New(1, 2, 0)
+	c1 := grid.RGBColor(10, 20, 30)
+	c2 := grid.RGBColor(10, 20, 40)
+	row := g.Row(0)
+	row.Put(0, grid.BackgroundCell(c1))
+	row.Put(1, grid.BackgroundCell(c2))
+
+	single := func(c grid.Color) Attr {
+		sg := grid.New(1, 1, 0)
+		sg.Row(0).Put(0, grid.BackgroundCell(c))
+		return ReadCells(sg, Rect{Left: 0, Top: 0, Right: 0, Bottom: 0}, 0x07)[0].Attr
+	}
+	cells := ReadCells(g, Rect{Left: 0, Top: 0, Right: 1, Bottom: 0}, 0x07)
+	if want := single(c1); cells[0].Attr != want {
+		t.Fatalf("cell 0 attr = %#04x, want %#04x", cells[0].Attr, want)
+	}
+	if want := single(c2); cells[1].Attr != want {
+		t.Fatalf("cell 1 attr = %#04x, want %#04x (blue-only background change must miss the run cache)", cells[1].Attr, want)
+	}
 }

@@ -210,11 +210,11 @@ func TestCopyRowRunBreaksOnProvenanceFlip(t *testing.T) {
 	// Intern 4 filler styles so the styled cell lands on id 5 — the same value a bg-only indexed-5 blank carries in its style FIELD.
 	var last uint32
 	for i := range 4 {
-		last = g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorSpec, R: 200 + byte(i)}})
+		last = g.StyleAlloc(grid.Style{FG: grid.RGBColor(200+byte(i), 0, 0)})
 	}
 	textStyle := g.StyleAlloc(grid.Style{
-		FG:    grid.Color{Kind: grid.ColorSpec, R: 9},
-		BG:    grid.Color{Kind: grid.ColorSpec, R: 8},
+		FG:    grid.RGBColor(9, 0, 0),
+		BG:    grid.RGBColor(8, 0, 0),
 		Flags: grid.FlagBold | grid.FlagItalic,
 	})
 	_ = last
@@ -225,7 +225,7 @@ func TestCopyRowRunBreaksOnProvenanceFlip(t *testing.T) {
 	// Row 0: text(id) followed by bg-only blank carrying id IN ITS FIELD (bg-only indexed X reads StyleID()==X).
 	row := g.Raw().Row(0)
 	row.Put(0, grid.MakeCell('X', textStyle, 0, 0, grid.WideNarrow))
-	bgOnly5 := grid.BackgroundCell(grid.Color{Kind: grid.ColorIndexed, Index: byte(textStyle)})
+	bgOnly5 := grid.BackgroundCell(grid.IndexedColor(byte(textStyle)))
 	row.Put(1, bgOnly5)
 
 	rs := &RenderState{}
@@ -235,11 +235,11 @@ func TestCopyRowRunBreaksOnProvenanceFlip(t *testing.T) {
 	if out[0].Flags&(grid.FlagBold|grid.FlagItalic) != grid.FlagBold|grid.FlagItalic {
 		t.Fatalf("text cell lost its flags across the flip: %+v", out[0].Flags)
 	}
-	if out[0].BG != (grid.Color{Kind: grid.ColorSpec, R: 8}) {
+	if out[0].BG != (grid.RGBColor(8, 0, 0)) {
 		t.Fatalf("text cell lost its bg: %+v", out[0].BG)
 	}
 	// The bg-only blank keeps ITS background, not the text's template.
-	if out[1].BG.Kind != grid.ColorIndexed || out[1].BG.Index != byte(textStyle) {
+	if out[1].BG.Kind() != grid.ColorIndexed || out[1].BG.Index() != byte(textStyle) {
 		t.Fatalf("bg-only blank lost its own background after the flip: %+v", out[1].BG)
 	}
 	if out[1].Flags != 0 {
@@ -264,7 +264,7 @@ func TestCopyRowBGOnlyNeverGrabsExtras(t *testing.T) {
 	id1 := g.ExtrasAlloc(grid.CellExtra{Hyperlink: &link})
 
 	// A bg-only rgb blank whose blue byte == 1 reads ExtrasID()==1.
-	blank := grid.BackgroundCell(grid.Color{Kind: grid.ColorSpec, R: 0, G: 0, B: byte(id1)})
+	blank := grid.BackgroundCell(grid.RGBColor(0, 0, byte(id1)))
 	if bgOnly := blank.IsBGOnly(); !bgOnly {
 		t.Fatal("setup: blank is not bg-only")
 	}
@@ -275,7 +275,7 @@ func TestCopyRowBGOnlyNeverGrabsExtras(t *testing.T) {
 	if out[0].Extra != nil {
 		t.Fatalf("bg-only blank adopted extras slot %d: %+v", id1, out[0].Extra)
 	}
-	if out[0].BG != (grid.Color{Kind: grid.ColorSpec, R: 0, G: 0, B: byte(id1)}) {
+	if out[0].BG != (grid.RGBColor(0, 0, byte(id1))) {
 		t.Fatalf("bg-only rgb blank lost its color: %+v", out[0].BG)
 	}
 }
@@ -320,7 +320,7 @@ func requireSameRows(t *testing.T, incremental, full *RenderState, label string)
 	}
 }
 
-// cellSnapEqual is pkg/render's cellEqual semantics (value fields + Extra's Zerowidth by content + Hyperlink by pointer), local to the vt tests.
+// cellSnapEqual is pkg/render's cellEqual semantics (value fields + Extra's ZeroWidth by content + Hyperlink by pointer), local to the vt tests.
 func cellSnapEqual(a, b grid.RenderCell) bool {
 	if a.C != b.C || a.FG != b.FG || a.BG != b.BG ||
 		a.UnderlineColor != b.UnderlineColor ||
@@ -333,13 +333,8 @@ func cellSnapEqual(a, b grid.RenderCell) bool {
 	if a.Extra == nil {
 		return true
 	}
-	if len(a.Extra.Zerowidth) != len(b.Extra.Zerowidth) {
+	if a.Extra.ZeroWidth != b.Extra.ZeroWidth {
 		return false
-	}
-	for i := range a.Extra.Zerowidth {
-		if a.Extra.Zerowidth[i] != b.Extra.Zerowidth[i] {
-			return false
-		}
 	}
 	return a.Extra.Hyperlink == b.Extra.Hyperlink
 }
@@ -510,16 +505,16 @@ func newCopyRowHarness() *copyRowHarness {
 	h := &copyRowHarness{g: grid.New(2, copyRowCols, 0), rs: &RenderState{}}
 	// Deterministic interning: four distinct filler styles, then the two alphabet styles — the same discipline the F2 guard pins use.
 	for i := range 4 {
-		h.g.StyleAlloc(grid.Style{FG: grid.Color{Kind: grid.ColorSpec, R: 200 + byte(i)}})
+		h.g.StyleAlloc(grid.Style{FG: grid.RGBColor(200+byte(i), 0, 0)})
 	}
 	h.t1 = h.g.StyleAlloc(grid.Style{
-		FG:    grid.Color{Kind: grid.ColorSpec, R: 9},
-		BG:    grid.Color{Kind: grid.ColorSpec, R: 8},
+		FG:    grid.RGBColor(9, 0, 0),
+		BG:    grid.RGBColor(8, 0, 0),
 		Flags: grid.FlagBold | grid.FlagItalic,
 	})
 	h.t2 = h.g.StyleAlloc(grid.Style{
-		FG: grid.Color{Kind: grid.ColorNamed, Named: grid.NamedBlue},
-		BG: grid.Color{Kind: grid.ColorSpec, R: 1, G: 2, B: 3},
+		FG: grid.NamedColorOf(grid.NamedBlue),
+		BG: grid.RGBColor(1, 2, 3),
 	})
 	h.linkA = grid.NewHyperlink(nil, "http://crw")
 	h.linkB = grid.NewHyperlink(nil, "http://crwB")
@@ -530,12 +525,12 @@ func newCopyRowHarness() *copyRowHarness {
 		{name: "T1", cell: grid.MakeCell('X', h.t1, 0, 0, grid.WideNarrow)},
 		{name: "T2", cell: grid.MakeCell('Y', h.t2, 0, 0, grid.WideNarrow)},
 		{name: "T1E", cell: grid.MakeCell('Z', h.t1, h.e1, 0, grid.WideNarrow), uri: h.uri},
-		{name: "B0", cell: grid.BackgroundCell(grid.Color{Kind: grid.ColorIndexed, Index: 0})},
+		{name: "B0", cell: grid.BackgroundCell(grid.IndexedColor(0))},
 		// Packed-FIELD collision: a bg-only indexed blank whose raw style field reads t1 — copyRow's run key resolved on the id alone would adopt the text template (or lend it), both directions F2 killed.
-		{name: "Bt1", cell: grid.BackgroundCell(grid.Color{Kind: grid.ColorIndexed, Index: byte(h.t1)})},
+		{name: "Bt1", cell: grid.BackgroundCell(grid.IndexedColor(byte(h.t1)))},
 		// Extras-field collision: BgRgb packs B into packed bits 48..55 (the extras field), so this blank READS ExtrasID()==e1.
-		{name: "BR", cell: grid.BackgroundCell(grid.Color{Kind: grid.ColorSpec, R: 0, G: 0, B: byte(h.e1)})},
-		{name: "BN", cell: grid.BackgroundCell(grid.Color{Kind: grid.ColorNamed, Named: grid.NamedRed})},
+		{name: "BR", cell: grid.BackgroundCell(grid.RGBColor(0, 0, byte(h.e1)))},
+		{name: "BN", cell: grid.BackgroundCell(grid.NamedColorOf(grid.NamedRed))},
 	}
 	return h
 }
@@ -589,7 +584,7 @@ func copyRowRun(t *testing.T, maxLen int) (rows, cells int) {
 
 				// J1: the resolved projection per cell.
 				if fg, bg, uc := want.FG, want.BG, want.UnderlineColor; bgOnly {
-					if rc.FG != (grid.Color{}) || rc.BG != bg || rc.UnderlineColor != (grid.Color{}) {
+					if rc.FG != (grid.Color(0)) || rc.BG != bg || rc.UnderlineColor != (grid.Color(0)) {
 						t.Fatalf("J1 bg-only resolve at %s: got FG=%+v BG=%+v UC=%+v want BGOnly=%+v",
 							label, rc.FG, rc.BG, rc.UnderlineColor, bg)
 					}
@@ -676,4 +671,25 @@ func TestCopyRowModelProjectionShort(t *testing.T) {
 	}
 	rows, _ := copyRowRun(t, copyRowMaxLenShot)
 	t.Logf("copyRow model (short): len 1..%d rows=%d", copyRowMaxLenShot, rows)
+}
+
+// TestRenderStateTrimSnapByID pins the per-frame extras cache shrink: a burst before Update must not pin oversized buckets once sparse.
+func TestRenderStateTrimSnapByID(t *testing.T) {
+	rs := &RenderState{}
+	rs.snapByID = make(map[uint32]*grid.CellExtra, 2048)
+	for i := range 5000 {
+		rs.snapByID[uint32(i)] = &grid.CellExtra{}
+	}
+	prev := len(rs.snapByID)
+	clear(rs.snapByID)
+	rs.snapByID[1] = &grid.CellExtra{}
+	rs.trimSnapByID(prev)
+	if rs.snapByID != nil {
+		t.Fatal("oversized snapByID map retained after sparse frame")
+	}
+	rs.snapByID = map[uint32]*grid.CellExtra{1: {}}
+	rs.trimSnapByID(100)
+	if rs.snapByID == nil {
+		t.Fatal("small snapByID map released prematurely")
+	}
 }

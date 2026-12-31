@@ -1,7 +1,7 @@
 package graphics
 
 // deps_pin_test.go — the leaf pin promised by graphics.go's header: the value-type
-// leaf imports nothing module-internal (stdlib closure only), and pkg/vt never
+// leaf imports nothing module-internal (stdlib closure only), and modules/vt never
 // appears in it regardless of direction. `go list -deps` is the linker's input
 // set, so a transitive module import redden too.
 
@@ -38,6 +38,6 @@ func TestGraphicsStdlibOnlyClosure(t *testing.T) {
 		}
 	}
 	if !self {
-		t.Fatal("pkg/graphics absent from its own closure — the go list call is mis-aimed")
+		t.Fatal("modules/graphics absent from its own closure — the go list call is mis-aimed")
 	}
 }

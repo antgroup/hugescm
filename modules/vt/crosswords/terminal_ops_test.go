@@ -203,3 +203,16 @@ func TestDecrqpsrDoesNotAnswerAsDecrqm(t *testing.T) {
 		t.Fatalf("$y unknown records=%d, want 1 (observed, not replied)", len(spy.unknowns))
 	}
 }
+
+// TestXTWINOPSWindowVisibility pins CSI 1 t / CSI 2 t reaching the delegate; private and intermediate forms must not.
+func TestXTWINOPSWindowVisibility(t *testing.T) {
+	term, spy, _ := newSpyTerm(24, 80, 0)
+	feed(term, "\x1b[2t\x1b[1t")
+	if len(spy.visibility) != 2 || spy.visibility[0] || !spy.visibility[1] {
+		t.Fatalf("visibility = %v, want [false true]", spy.visibility)
+	}
+	feed(term, "\x1b[?1t\x1b[1 t\x1b[0t")
+	if len(spy.visibility) != 2 {
+		t.Fatalf("non-plain forms fired visibility: %v", spy.visibility)
+	}
+}

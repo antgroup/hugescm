@@ -1,4 +1,5 @@
 // Unified graphics byte ledger: store, chunk stash, and placements share one 256MB pool under one oldest-first LRU (zero locking, eviction at the existing charge/chunk trigger points).
+
 package crosswords
 
 import (

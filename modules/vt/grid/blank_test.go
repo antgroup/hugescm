@@ -5,41 +5,41 @@ import "testing"
 // The row blank memo: true never lies (every cell zero), false is allowed on an all-zero row, and blank implies tailZero — the invariant the erase family's skip-the-memset-and-dirty fast path rests on.
 func TestBlankBitBookkeeping(t *testing.T) {
 	r := NewRow(8)
-	if !r.blank || !r.tailZero {
+	if !r.Blank() || !r.TailZero() {
 		t.Fatal("NewRow must be blank with a zero tail")
 	}
-	r.Dirty = false
+	r.SetDirty(false)
 	r.Put(2, 0)
-	if !r.blank || r.Dirty {
+	if !r.Blank() || r.Dirty() {
 		t.Fatal("a zero Put into a blank row keeps the memo and books no dirty")
 	}
 	r.Put(3, MakeCell('x', 0, 0, 0, WideNarrow))
-	if r.blank {
+	if r.Blank() {
 		t.Fatal("a content Put must drop the memo")
 	}
 	r.Reset(0)
-	if !r.blank || !r.tailZero || r.occ != 0 || !r.Dirty {
+	if !r.Blank() || !r.TailZero() || r.Occ() != 0 || !r.Dirty() {
 		t.Fatal("def-fill Reset of a written row re-derives blank and books dirty")
 	}
-	r.Dirty = false
+	r.SetDirty(false)
 	r.Reset(0)
-	if r.Dirty {
+	if r.Dirty() {
 		t.Fatal("Reset of an already-blank promptless row must stay bit-identical (no dirty)")
 	}
-	bg := BackgroundCell(Color{Kind: ColorNamed, Named: 1})
+	bg := BackgroundCell(NamedColorOf(1))
 	if bg == 0 {
 		t.Fatal("bg-only cell of a named color must be non-zero")
 	}
 	r.Reset(bg)
-	if r.blank || !r.Dirty {
+	if r.Blank() || !r.Dirty() {
 		t.Fatal("an erase carrying a background writes non-zero cells: not blank, dirty booked")
 	}
 	r.Reset(0)
-	if !r.blank || r.IsClear() != true {
+	if !r.Blank() || r.IsClear() != true {
 		t.Fatal("def-fill Reset re-derives blank")
 	}
 	r.Mut(1)
-	if r.blank || !r.Dirty {
+	if r.Blank() || !r.Dirty() {
 		t.Fatal("pointer writes clear the memo conservatively (the callee is unobservable)")
 	}
 }
@@ -47,13 +47,13 @@ func TestBlankBitBookkeeping(t *testing.T) {
 // Prompt marks are row-level: a prompt-marked blank row is NOT blank-for-reset — Reset must run to clear the mark.
 func TestBlankPromptMarkInteraction(t *testing.T) {
 	r := NewRow(4)
-	r.SemanticPrompt = SemanticPromptPrompt
-	r.Dirty = false
+	r.SetSemanticPrompt(SemanticPromptPrompt)
+	r.SetDirty(false)
 	r.Reset(0)
-	if !r.Dirty || r.SemanticPrompt != SemanticPromptNone {
+	if !r.Dirty() || r.SemanticPrompt() != SemanticPromptNone {
 		t.Fatal("a prompt-marked blank row erased to def blank must book dirty and clear the mark")
 	}
-	if !r.blank {
+	if !r.Blank() {
 		t.Fatal("def-fill Reset re-derives blank")
 	}
 }
@@ -64,10 +64,10 @@ func TestRowClearTail(t *testing.T) {
 	for i := range 5 {
 		r.Put(Column(i), MakeCell(rune('a'+i), 0, 0, 0, WideNarrow))
 	}
-	r.Dirty = false
+	r.SetDirty(false)
 	r.ClearTail(5)
-	if r.Occ() != 5 || !r.TailZero() || r.Blank() || !r.Dirty {
-		t.Fatalf("clear at the watermark: occ=%d tailZero=%v blank=%v dirty=%v", r.Occ(), r.TailZero(), r.Blank(), r.Dirty)
+	if r.Occ() != 5 || !r.TailZero() || r.Blank() || !r.Dirty() {
+		t.Fatalf("clear at the watermark: occ=%d tailZero=%v blank=%v dirty=%v", r.Occ(), r.TailZero(), r.Blank(), r.Dirty())
 	}
 	r.Put(5, MakeCell('f', 0, 0, 0, WideNarrow))
 	r.ClearTail(3)

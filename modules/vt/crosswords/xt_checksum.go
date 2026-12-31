@@ -61,14 +61,14 @@ func (t *Crosswords) requestXtChecksum(id, top, left, bottom, right int) {
 }
 
 // xtChecksumLimit resolves one 1-based coordinate: 0 = the default (screen edge), then the DECOM margin folds in and it clamps into [1, max].
-func xtChecksumLimit(v, def, margin, limit int) int {
+func xtChecksumLimit(v, def, margin, maxVal int) int {
 	n := v
 	if n == 0 {
 		n = def
 	}
 	n += margin
-	if n > limit {
-		n = limit
+	if n > maxVal {
+		n = maxVal
 	}
 	if n < 1 {
 		n = 1
@@ -107,7 +107,7 @@ func (t *Crosswords) xtChecksumRect(r0, c0, r1, c1 int) uint16 {
 				// Combining marks ride the untrimmed sum only, and only in DEC mode (not --full).
 				if !full && cell.HasGrapheme() {
 					if ex := t.grid.ExtrasContent(cell.ExtrasID()); ex != nil {
-						for _, cp := range ex.Zerowidth {
+						for _, cp := range ex.ZeroWidth {
 							sum += uint16(cp) & 0xFFFF
 						}
 					}
@@ -125,7 +125,7 @@ func (t *Crosswords) xtChecksumRect(r0, c0, r1, c1 int) uint16 {
 	if positive {
 		return sum
 	}
-	return 0 - sum
+	return (0 - sum)
 }
 
 // xtChecksumCellValue classifies one cell into a counted value; ok=false means "skip" (no contribution).

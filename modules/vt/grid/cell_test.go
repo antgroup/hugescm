@@ -72,6 +72,42 @@ func TestCellIsEmpty(t *testing.T) {
 	if c6 := MakeCell(0, 3, 0, 0, WideNarrow); c6.IsEmpty() {
 		t.Fatal("cell with a styled fg should not be empty")
 	}
+	if BackgroundCell(IndexedColor(0)).IsEmpty() {
+		t.Fatal("explicit indexed-black background reported empty")
+	}
+	if BackgroundCell(RGBColor(0, 0, 0)).IsEmpty() {
+		t.Fatal("explicit rgb-black background reported empty")
+	}
+	r := NewRow(2)
+	r.Put(0, BackgroundCell(IndexedColor(0)))
+	if r.IsClear() {
+		t.Fatal("row with an explicit black background reported clear")
+	}
+}
+
+func TestCellIsFill(t *testing.T) {
+	if !(Cell(0)).IsFill() {
+		t.Fatal("zero cell should be fill")
+	}
+	if !BackgroundCell(NamedColorOf(1)).IsFill() {
+		t.Fatal("bg-only cell should be fill")
+	}
+	if !MakeCell(0, 3, 0, 0, WideNarrow).IsFill() {
+		t.Fatal("styled blank should be fill")
+	}
+	if MakeCell('x', 0, 0, 0, WideNarrow).IsFill() {
+		t.Fatal("cell with a character should not be fill")
+	}
+	if MakeCell(0, 0, 1, 0, WideNarrow).IsFill() {
+		t.Fatal("cell with extras should not be fill")
+	}
+	if MakeCell(0, 0, 0, FlagWrapLine, WideNarrow).IsFill() ||
+		BackgroundCell(NamedColorOf(1)).AddMarks(FlagWrapLine).IsFill() {
+		t.Fatal("marked cell should not be fill")
+	}
+	if MakeCell(0, 0, 0, 0, WideWide).IsFill() {
+		t.Fatal("wide cell should not be fill")
+	}
 }
 
 func TestCellResetKeepsStyleDropsRest(t *testing.T) {

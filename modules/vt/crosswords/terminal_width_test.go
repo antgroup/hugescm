@@ -49,7 +49,7 @@ func TestCJKWideInsertModeShiftsByTwo(t *testing.T) {
 }
 
 func TestCJKZeroWidthAttachesToPrecedingGlyph(t *testing.T) {
-	// Width-0 (a combining mark, U+0301) attaches to the preceding glyph's Extra.Zerowidth + sets FlagGrapheme. The literal below uses escaped forms so the corpus stays ASCII: cell(0,0)=A (Extra.Zerowidth=[U+0301]), cell(0,1)=B, cursor col2 (no advance).
+	// Width-0 (a combining mark, U+0301) attaches to the preceding glyph's Extra.ZeroWidth + sets FlagGrapheme. The literal below uses escaped forms so the corpus stays ASCII: cell(0,0)=A (Extra.ZeroWidth=[U+0301]), cell(0,1)=B, cursor col2 (no advance).
 	term := newTerm(2, 8, 0)
 	feed(term, "A\u0301B")
 	c := cellAt(term, 0, 0)
@@ -57,7 +57,7 @@ func TestCJKZeroWidthAttachesToPrecedingGlyph(t *testing.T) {
 		t.Fatalf("col0=%q want A", string(c.Char()))
 	}
 	if zw := extrasOf(term, 0, 0); len(zw) != 1 || zw[0] != '\u0301' {
-		t.Fatalf("combining mark not attached: Zerowidth=%q", string(zw))
+		t.Fatalf("combining mark not attached: ZeroWidth=%q", string(zw))
 	}
 	if !c.Marks().Has(grid.FlagGrapheme) {
 		t.Fatalf("combining cell missing FlagGrapheme: marks=%v", c.Marks())
@@ -324,7 +324,7 @@ func TestLegacyVariationSelectorDroppedOffEmojiBase(t *testing.T) {
 	}
 }
 
-// cell_text keeps the zero-width marks: a cell with 'e' + U+0301 reads back "é". (the bg-only half is packed-Square-specific and N/A in basco's plain Cell — dropped; the mark-inclusion assertion is the portable part. Asserts via a local cellText over the cell's C + Extra.Zerowidth.)
+// cell_text keeps the zero-width marks: a cell with 'e' + U+0301 reads back "é". (the bg-only half is packed-Square-specific and N/A in basco's plain Cell — dropped; the mark-inclusion assertion is the portable part. Asserts via a local cellText over the cell's C + Extra.ZeroWidth.)
 
 func TestCpWidthVariationSelectorsZeroWidth(t *testing.T) {
 	// The bare-New posture — the ONLY posture since the CJK-06 knob retired: these direct table tests pin the oracle-narrow default.

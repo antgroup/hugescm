@@ -2,17 +2,20 @@
 . .Action KeyAction
 . .AltIsMeta bool
 . .AppCursor bool
-. .Args []string
+. .BaseLayoutKey rune
 . .Body string
 . .CaseSensitive bool
 . .Char rune
 . .Code int
 . .Color crosswords.ColorRGB
 . .Cols uint16
+. .Columns int
+. .Command string
 . .CommandLine string
 . .CommandLine string
 . .Composing bool
 . .ConsumedMods Modifiers
+. .CopyVisibleOnly bool
 . .CursorShape CursorShape
 . .Cwd string
 . .EndClipped bool
@@ -23,9 +26,11 @@
 . .Event crosswords.ProgramResumeRead
 . .ExitCode int
 . .ExitCode int
+. .Expanded string
 . .F uint8
 . .HasOtherKeys bool
 . .HasValue bool
+. .ID string
 . .IsBlock bool
 . .Key Key
 . .Kind KeyKind
@@ -38,38 +43,45 @@
 . .ModifyOtherKeys uint8
 . .Mods Modifiers
 . .Name string
+. .Name string
 . .Notification crosswords.OSC99Notification
 . .Numpad uint8
+. .OK bool
 . .On bool
 . .Op uint32
-. .PixelHeight uint16
-. .PixelWidth uint16
 . .Prompt grid.SemanticPrompt
 . .Records []crosswords.ProgramStatusRecord
 . .Regex bool
 . .Registered bool
 . .Repeat uint8
+. .Request TransferRequest
 . .RightAlt bool
 . .RightCtrl bool
+. .Rows int
 . .Rows uint16
 . .Scan uint16
 . .Scrollback int
 . .Set bool
-. .Shell string
+. .Set bool
+. .Shape crosswords.PointerShape
+. .ShiftedKey rune
 . .StartClipped bool
 . .StartCol uint16
 . .StartCol uint16
 . .StartLine uint16
 . .State uint8
+. .Status ShellStatus
 . .Subtitle string
 . .Text string
 . .Title string
 . .Title string
+. .Value string
 . .Value uint8
+. .Visible bool
 . .Vk uint8
+. .WholeWord bool
 . .Win32 Win32Key
 . .Win32Input bool
-. .WorkingDir string
 . const ClipboardClipboard = crosswords.ClipboardClipboard
 . const ClipboardSelection = crosswords.ClipboardSelection
 . const CursorShapeBeam = crosswords.CursorShapeBeam
@@ -144,14 +156,55 @@
 . const Numpad8 
 . const Numpad9 
 . const NumpadAdd 
+. const NumpadBegin 
 . const NumpadComma 
 . const NumpadDecimal 
+. const NumpadDelete 
 . const NumpadDivide 
+. const NumpadDown 
+. const NumpadEnd 
 . const NumpadEnter 
 . const NumpadEqual 
+. const NumpadHome 
+. const NumpadInsert 
+. const NumpadLeft 
 . const NumpadMultiply 
+. const NumpadPageDown 
+. const NumpadPageUp 
+. const NumpadRight 
 . const NumpadSeparator 
 . const NumpadSubtract 
+. const NumpadUp 
+. const PointerShapeAlias = crosswords.PointerShapeAlias
+. const PointerShapeCell = crosswords.PointerShapeCell
+. const PointerShapeCopy = crosswords.PointerShapeCopy
+. const PointerShapeCrosshair = crosswords.PointerShapeCrosshair
+. const PointerShapeDefault = crosswords.PointerShapeDefault
+. const PointerShapeEResize = crosswords.PointerShapeEResize
+. const PointerShapeEWResize = crosswords.PointerShapeEWResize
+. const PointerShapeGrab = crosswords.PointerShapeGrab
+. const PointerShapeGrabbing = crosswords.PointerShapeGrabbing
+. const PointerShapeHelp = crosswords.PointerShapeHelp
+. const PointerShapeMove = crosswords.PointerShapeMove
+. const PointerShapeNEResize = crosswords.PointerShapeNEResize
+. const PointerShapeNESWResize = crosswords.PointerShapeNESWResize
+. const PointerShapeNResize = crosswords.PointerShapeNResize
+. const PointerShapeNSResize = crosswords.PointerShapeNSResize
+. const PointerShapeNWResize = crosswords.PointerShapeNWResize
+. const PointerShapeNWSEResize = crosswords.PointerShapeNWSEResize
+. const PointerShapeNoDrop = crosswords.PointerShapeNoDrop
+. const PointerShapeNotAllowed = crosswords.PointerShapeNotAllowed
+. const PointerShapePointer = crosswords.PointerShapePointer
+. const PointerShapeProgress = crosswords.PointerShapeProgress
+. const PointerShapeSEResize = crosswords.PointerShapeSEResize
+. const PointerShapeSResize = crosswords.PointerShapeSResize
+. const PointerShapeSWResize = crosswords.PointerShapeSWResize
+. const PointerShapeText = crosswords.PointerShapeText
+. const PointerShapeVerticalText = crosswords.PointerShapeVerticalText
+. const PointerShapeWResize = crosswords.PointerShapeWResize
+. const PointerShapeWait = crosswords.PointerShapeWait
+. const PointerShapeZoomIn = crosswords.PointerShapeZoomIn
+. const PointerShapeZoomOut = crosswords.PointerShapeZoomOut
 . const ProgramKindAuth = crosswords.ProgramKindAuth
 . const ProgramKindNone = crosswords.ProgramKindNone
 . const ProgramKindPermission = crosswords.ProgramKindPermission
@@ -166,10 +219,15 @@
 . const SelectionLine 
 . const SelectionSimple SelectionKind = iota
 . const SelectionWord 
+. const ShellIdle = crosswords.ShellIdle
+. const ShellRunning = crosswords.ShellRunning
+. const ShellUnknown = crosswords.ShellUnknown
 . const SideLeft = crosswords.SideLeft
 . const SideRight = crosswords.SideRight
 . const SpecialHighlightBackground = crosswords.SpecialHighlightBackground
 . const SpecialHighlightForeground = crosswords.SpecialHighlightForeground
+. const TransferIncoming = transfer.Incoming
+. const TransferOutgoing = transfer.Outgoing
 . const Win32CapsLock Win32ControlState = 0x0080
 . const Win32Enhanced Win32ControlState = 0x0100
 . const Win32LeftAlt Win32ControlState = 0x0002
@@ -181,6 +239,8 @@
 . const Win32Shift Win32ControlState = 0x0010
 . func (*Engine) CreateSurface func(desc *SurfaceDesc) (*Surface, error)
 . func (*Engine) Delegate func() SurfaceDelegate
+. func (*RenderState) AboveRow func() []grid.RenderCell
+. func (*RenderState) AboveView func() *RenderState
 . func (*RenderState) AltScreen func() bool
 . func (*RenderState) Cell func(line, col int) grid.RenderCell
 . func (*RenderState) ClusterText func(line, col int) (string, bool)
@@ -207,14 +267,24 @@
 . func (*RenderState) Update func()
 . func (*RenderState) VirtualImages func() []graphics.PlacedImage
 . func (*RenderState) VirtualPlacements func() []graphics.VirtualPlacement
+. func (*Surface) ActivateNotification func(id string, button int) bool
 . func (*Surface) AdvanceAnimations func(now time.Time) bool
 . func (*Surface) AltIsMeta func() bool
+. func (*Surface) AnswerTransfer func(id string, allow bool) []byte
 . func (*Surface) ApplyStateBinary func(blob []byte) error
 . func (*Surface) ApplyStateBinaryScreen func(blob []byte) error
 . func (*Surface) ApplyStateBinaryScreenPrefix func(blob []byte) error
 . func (*Surface) ApplyVT func(b []byte)
 . func (*Surface) ApplyVTTo func(page console.Page, b []byte)
+. func (*Surface) ClearScreenHome func()
+. func (*Surface) ClearScrollback func()
+. func (*Surface) CommandLine func() string
+. func (*Surface) CommandLineExpanded func() string
 . func (*Surface) CommandMarks func() []CommandMark
+. func (*Surface) CommandOutputAt func(line grid.Line) (crosswords.CommandOutput, bool)
+. func (*Surface) CommandOutputText func(out crosswords.CommandOutput) (string, bool)
+. func (*Surface) CompressScrollback func() (packed, rawBytes, storedBytes int)
+. func (*Surface) CompressScrollbackIfIdle func(minIdle time.Duration) (packed, rawBytes, storedBytes int)
 . func (*Surface) Controller func(defaultAttr console.Attr) console.Controller
 . func (*Surface) Dims func() (cols, rows int)
 . func (*Surface) DndDragMove func(pixX, pixY int32, ops uint32, mimes []string)
@@ -223,6 +293,7 @@
 . func (*Surface) DragDrop func(ev crosswords.DND72MoveEvent, items []crosswords.DND72Item)
 . func (*Surface) DragLeave func()
 . func (*Surface) DragMove func(ev crosswords.DND72MoveEvent, mimes []string)
+. func (*Surface) EnableTransfers func(enable bool)
 . func (*Surface) FlushSync func()
 . func (*Surface) FocusReport func(focused bool) []byte
 . func (*Surface) HistorySGR func(maxLines, maxBytes int) string
@@ -230,6 +301,8 @@
 . func (*Surface) ID func() SurfaceID
 . func (*Surface) Inject func(b []byte)
 . func (*Surface) Key func(ev *KeyEvent) bool
+. func (*Surface) LastCommandOutput func() (crosswords.CommandOutput, bool)
+. func (*Surface) MaxHistorySize func() int
 . func (*Surface) ModeBits func() uint32
 . func (*Surface) MouseButton func(col, row uint16, button uint8, pressed bool, mods Modifiers) bool
 . func (*Surface) MouseMotion func(col, row uint16, button uint8, mods Modifiers) bool
@@ -238,16 +311,22 @@
 . func (*Surface) NewRenderState func() *RenderState
 . func (*Surface) NextAnimationDue func() (time.Time, bool)
 . func (*Surface) NotificationClosed func(id string)
+. func (*Surface) NotificationClosedUntracked func(id string)
 . func (*Surface) ParserAtGround func() bool
 . func (*Surface) Paste func(text string)
+. func (*Surface) PasteEvents func() bool
+. func (*Surface) PointerShape func() PointerShape
+. func (*Surface) ProgramExited func()
 . func (*Surface) Reader func(defaultAttr console.Attr) console.Reader
 . func (*Surface) RenderVT func(page console.Page, rect console.Rect, defaultAttr console.Attr) []byte
+. func (*Surface) ResetGen func() uint64
 . func (*Surface) Resize func(cols, rows, pixelWidth, pixelHeight uint16)
 . func (*Surface) Scroll func(delta int)
 . func (*Surface) ScrollDisplayEdge func(top bool)
 . func (*Surface) ScrollDisplayPage func(up bool)
 . func (*Surface) ScrollToLine func(line int32)
 . func (*Surface) ScrollToOffset func(offset int)
+. func (*Surface) ScrollViewportBy func(rows int) int
 . func (*Surface) ScrollWheel func(lines int32, col, row uint16, mods Modifiers) bool
 . func (*Surface) ScrollWheelH func(cells int32, col, row uint16, mods Modifiers) bool
 . func (*Surface) SearchEpoch func() uint64
@@ -260,19 +339,31 @@
 . func (*Surface) SelectionClear func()
 . func (*Surface) SelectionText func() string
 . func (*Surface) SelectionUpdate func(viewportLine, col int, side Side)
+. func (*Surface) SemanticPromptSeen func() bool
+. func (*Surface) SendPasteEvent func(target crosswords.KittyClipLocation, data []crosswords.KittyClipContent) (bool, error)
 . func (*Surface) SetAltIsMeta func(enabled bool)
 . func (*Surface) SetCellSize func(cellW, cellH, viewW, viewH, scale float64)
 . func (*Surface) SetClipboardLoader func(f func(crosswords.ClipboardKind) string)
 . func (*Surface) SetColorResolver func(r func(int) *crosswords.ColorRGB)
 . func (*Surface) SetColorScheme func(dark bool)
+. func (*Surface) SetCopyVisibleOnly func(enabled bool)
 . func (*Surface) SetCursorShape func(shape CursorShape)
+. func (*Surface) SetGlyphFormats func(formats []uint8)
+. func (*Surface) SetGlyphGraphemeProbe func(f func([]rune) bool)
 . func (*Surface) SetGlyphSystemProbe func(f func(rune) bool)
 . func (*Surface) SetKittyClipboardReader func(f func(crosswords.KittyClipReadRequest) crosswords.KittyClipReadReply)
 . func (*Surface) SetKittyClipboardWriter func(f func(crosswords.KittyClipWriteRequest) crosswords.KittyClipStatus)
+. func (*Surface) SetNotifySupport func(support NotifySupport)
+. func (*Surface) SetPointerDefaults func(defaultShape, grabbedShape PointerShape)
 . func (*Surface) SetProgramResumeToken func(token string)
+. func (*Surface) SetReplica func(on bool)
 . func (*Surface) SetSpecialColorResolver func(r func(crosswords.SpecialColor) *crosswords.ColorRGB)
 . func (*Surface) SetTerminfoName func(name string)
+. func (*Surface) SetTransferBypassPassword func(password string)
+. func (*Surface) SetTransferHome func(home string)
+. func (*Surface) SetUnclaimedAPC func(maxBytes int, hook func(data []byte, truncated bool))
 . func (*Surface) SetWin32InputTrust func(trusted bool)
+. func (*Surface) ShellStatus func() ShellStatus
 . func (*Surface) SnapToLiveScreen func()
 . func (*Surface) StateSnapshot func() []byte
 . func (*Surface) StateSnapshotAtGround func() (blob []byte, cols, rows int, ok bool)
@@ -280,10 +371,16 @@
 . func (*Surface) StateSnapshotBinarySplit func() ([]byte, int, bool)
 . func (*Surface) SyncPending func() (deadline time.Time, pending bool)
 . func (*Surface) Text func(text string)
+. func (*Surface) TrimHistoryTo func(limit int)
+. func (*Surface) UserVars func() []UserVar
 . func (*Surface) ViewportRowFor func(line int32) (row int, visible bool)
+. func (*Surface) ViewportScroll func() (offset, history int, alt bool)
 . func (*Surface) ViewportStripe func() (off, screenLines int)
 . func (*Surface) Win32Input func() bool
 . func (*Surface) Write func(bytes []byte)
+. func (*surfaceMutex) Lock func()
+. func (*surfaceMutex) TryLock func() bool
+. func (*surfaceMutex) Unlock func()
 . func (*surfaceReader) ActivePage func() console.Page
 . func (*surfaceReader) AltActive func() bool
 . func (*surfaceReader) BufferInfo func() console.Info
@@ -331,6 +428,7 @@
 . func (surfaceDelegateListener) OnColorChange func(index int, color *crosswords.ColorRGB)
 . func (surfaceDelegateListener) OnColorQuery func(index int) *crosswords.ColorRGB
 . func (surfaceDelegateListener) OnCommandExit func(code int)
+. func (surfaceDelegateListener) OnCommandStarted func(cmdline, expanded string)
 . func (surfaceDelegateListener) OnCwd func(cwd string)
 . func (surfaceDelegateListener) OnDesktopNotification func(title, body string)
 . func (surfaceDelegateListener) OnKittyClipRead func(req crosswords.KittyClipReadRequest, reply func(crosswords.KittyClipReadReply))
@@ -338,20 +436,29 @@
 . func (surfaceDelegateListener) OnKittyDnd func(e crosswords.DND72Event)
 . func (surfaceDelegateListener) OnMouseShiftCapture func(on bool)
 . func (surfaceDelegateListener) OnOSC99Notification func(n crosswords.OSC99Notification)
+. func (surfaceDelegateListener) OnPointerShape func(shape crosswords.PointerShape)
 . func (surfaceDelegateListener) OnProgramResume func(read crosswords.ProgramResumeRead)
 . func (surfaceDelegateListener) OnProgramStatus func(records []crosswords.ProgramStatusRecord)
 . func (surfaceDelegateListener) OnProgress func(report crosswords.ProgressReport)
+. func (surfaceDelegateListener) OnResizeWindow func(req crosswords.ResizeRequest)
+. func (surfaceDelegateListener) OnShellStatus func(status crosswords.ShellStatus)
 . func (surfaceDelegateListener) OnSpecialColorChange func(kind crosswords.SpecialColor, color *crosswords.ColorRGB)
 . func (surfaceDelegateListener) OnSpecialColorQuery func(kind crosswords.SpecialColor) *crosswords.ColorRGB
 . func (surfaceDelegateListener) OnTitle func(title string)
+. func (surfaceDelegateListener) OnTransfer func(action crosswords.TransferAction)
 . func (surfaceDelegateListener) OnUnknownSequence func(kind crosswords.UnknownSeqKind, name string)
+. func (surfaceDelegateListener) OnUserVar func(name, value string, set bool)
+. func (surfaceDelegateListener) OnWindowVisibility func(visible bool)
+. func AppendEncode func(dst []byte, event *KeyEvent, ctx *EncodeContext) []byte
 . func CharKey func(c rune) Key
 . func Encode func(event *KeyEvent, ctx *EncodeContext) []byte
+. func EncodePaste func(text string, bracketed bool) string
 . func FuncKey func(n uint8) Key
 . func NewEngine func(delegate SurfaceDelegate) *Engine
 . func NewRenderState func(s *Surface) *RenderState
 . func NumpadKey func(n uint8) Key
 . func PasteNormal func(text string) string
+. func ProgramStatusCurrent func(records []ProgramStatusRecord) (ProgramStatusRecord, bool)
 . func ValidateUTF8 func(b []byte) (validUpTo, errorLen int, ok bool)
 . func Win32KeyFor func(k Key, mods Modifiers) (Win32Key, bool)
 . type Action
@@ -359,6 +466,7 @@
 . type ColorRGB = crosswords.ColorRGB
 . type CommandExitAction
 . type CommandMark
+. type CommandStartedAction
 . type CursorBlinkingChangeAction
 . type CursorShape = crosswords.CursorShape
 . type CwdChangedAction
@@ -382,18 +490,25 @@
 . type KittyFlags
 . type Modifiers
 . type MouseShiftCaptureAction
+. type NotifySupport = crosswords.NotifySupport
 . type OSC99NotificationAction
+. type PointerShape = crosswords.PointerShape
+. type PointerShapeAction
 . type ProgramResumeAction
 . type ProgramStatusAction
 . type ProgramStatusRecord = crosswords.ProgramStatusRecord
 . type ProgramStatusState = crosswords.ProgramStatusState
 . type ProgressAction
 . type RenderState
+. type ResizeWindowAction
 . type RingBellAction
 . type RowMeta
 . type SearchOptions
 . type SelectionKind
 . type SetTitleAction
+. type ShellPhase = crosswords.ShellPhase
+. type ShellStatus = crosswords.ShellStatus
+. type ShellStatusAction
 . type Side = crosswords.Side
 . type SpecialColor = crosswords.SpecialColor
 . type SpecialColorAction
@@ -401,10 +516,22 @@
 . type SurfaceDelegate
 . type SurfaceDesc
 . type SurfaceID
+. type TransferAction = transfer.TransferAction
+. type TransferAsk = transfer.TransferAsk
+. type TransferAskAction
+. type TransferDirection = transfer.Direction
+. type TransferDone = transfer.TransferDone
+. type TransferDoneAction
+. type TransferPath = transfer.TransferPath
+. type TransferReply = transfer.TransferReply
+. type TransferRequest = transfer.TransferRequest
 . type UnknownSequenceAction
+. type UserVar = crosswords.UserVar
+. type UserVarAction
 . type ViewportSelection
 . type Win32ControlState
 . type Win32Key
+. type WindowVisibilityAction
 . var AltLeft 
 . var AltRight 
 . var Backspace 
@@ -418,6 +545,7 @@
 . var Down 
 . var End 
 . var Enter 
+. var ErrReentrantSurfaceCall 
 . var Escape 
 . var Home 
 . var Insert 
@@ -507,6 +635,7 @@ console func CUP func(col, row int) []byte
 console func CursorVisibility func(visible bool) []byte
 console func FocusTracking func(on bool) []byte
 console func LegacyText func(b []byte, opts LegacyOptions, prev byte) []byte
+console func MouseInputMode func(on bool) []byte
 console func ProjectAttr func(style grid.Style, defaultAttr Attr) Attr
 console func ReadCells func(g *grid.Grid, r Rect, defaultAttr Attr) []Cell
 console func ReadCellsBuffer func(g *grid.Grid, origin, lines, cols int, r Rect, defaultAttr Attr) []Cell
@@ -552,17 +681,16 @@ console/vtparse func New func() *Parser
 console/vtparse type Event
 console/vtparse type Kind
 console/vtparse type Parser
-crosswords .AW uint32
-crosswords .AlignH uint8
-crosswords .AlignV uint8
 crosswords .App string
 crosswords .AppInherited string
 crosswords .AppName string
 crosswords .Argv []string
 crosswords .Available []string
 crosswords .B uint8
+crosswords .Body bool
 crosswords .Body string
-crosswords .CP rune
+crosswords .Buttons []string
+crosswords .Buttons bool
 crosswords .CellX int32
 crosswords .CellX uint32
 crosswords .CellY int32
@@ -570,12 +698,11 @@ crosswords .CellY uint32
 crosswords .Clear bool
 crosswords .ClientID uint32
 crosswords .Close bool
-crosswords .Colr []byte
-crosswords .Colrv0 *GlyphColrv0Payload
+crosswords .CloseEvents bool
+crosswords .Columns int
 crosswords .ConcludeFromOp uint32
 crosswords .Contents []KittyClipContent
 crosswords .Contents []KittyClipContent
-crosswords .Cpal []byte
 crosswords .Cwd string
 crosswords .Data []byte
 crosswords .Data string
@@ -583,22 +710,26 @@ crosswords .DirEntry int32
 crosswords .DirHandle int32
 crosswords .Emit Emit
 crosswords .End Pos
-crosswords .ExtentDeclared bool
-crosswords .Fmt uint8
+crosswords .End grid.Pos
+crosswords .ExitCode int
 crosswords .Focus bool
 crosswords .G uint8
 crosswords .Granted bool
 crosswords .Granted bool
+crosswords .HasExitCode bool
 crosswords .HasKind bool
+crosswords .HasOutput bool
 crosswords .HasProgress bool
 crosswords .HasProgress bool
+crosswords .HasPrompt bool
+crosswords .HasTokens bool
+crosswords .HasValue bool
 crosswords .ID string
 crosswords .ID string
 crosswords .Icons []string
 crosswords .IsBlock bool
 crosswords .Kind DND72EventKind
 crosswords .Kind ProgramStatusKind
-crosswords .LH uint32
 crosswords .List bool
 crosswords .Loc KittyClipLocation
 crosswords .Loc KittyClipLocation
@@ -606,16 +737,18 @@ crosswords .Mime int32
 crosswords .Mime string
 crosswords .Mime string
 crosswords .Mimes []string
+crosswords .Model string
 crosswords .More bool
 crosswords .Msg string
+crosswords .Name string
+crosswords .Name string
 crosswords .Name string
 crosswords .Name string
 crosswords .Occasion uint8
 crosswords .Op uint32
 crosswords .Op uint32
 crosswords .Operations uint32
-crosswords .Outlines [][]byte
-crosswords .Pad [4]float64
+crosswords .Phase ShellPhase
 crosswords .Pid int64
 crosswords .PixelX int32
 crosswords .PixelX int32
@@ -624,16 +757,18 @@ crosswords .PixelY int32
 crosswords .Point Pos
 crosswords .Progress uint8
 crosswords .Progress uint8
+crosswords .Prompt grid.Line
 crosswords .R uint8
-crosswords .Record []byte
 crosswords .Registered bool
 crosswords .Remember bool
 crosswords .Report ProgramResumeReport
 crosswords .Report bool
+crosswords .Rows int
+crosswords .Running bool
 crosswords .Side Side
-crosswords .Size uint8
 crosswords .Sound string
 crosswords .Start Pos
+crosswords .Start grid.Pos
 crosswords .State ProgramStatusState
 crosswords .State ProgressState
 crosswords .Status KittyClipStatus
@@ -641,18 +776,19 @@ crosswords .Time int64
 crosswords .Timeout int32
 crosswords .Title string
 crosswords .Title string
+crosswords .Tokens uint64
 crosswords .Trim bool
+crosswords .Truncated bool
 crosswords .Ty SelectionType
 crosswords .Type *DND72EventType
 crosswords .Types []string
-crosswords .UPM uint32
 crosswords .URICell int32
 crosswords .URIMime int32
 crosswords .Urgency uint8
+crosswords .Value []byte
+crosswords .Value string
 crosswords .Verdict ProgramResumeVerdict
-crosswords .Width int
-crosswords .YMin int32
-crosswords const BinaryStateVersion = 5
+crosswords const BinaryStateVersion = 1
 crosswords const CharsetG0 CharsetIndex = iota
 crosswords const CharsetG1 
 crosswords const CharsetG2 
@@ -698,9 +834,33 @@ crosswords const DND72Status DND72EventType = 'm'
 crosswords const DND72Unregister DND72EventType = 'A'
 crosswords const EmitPlain Emit = iota
 crosswords const EmitVt 
-crosswords const GlyphFmtColrv0 uint8 = 1
-crosswords const GlyphFmtColrv1 uint8 = 2
-crosswords const GlyphFmtGlyf uint8 = 0
+crosswords const GlyphFmtColrv0 = graphics.GlyphFormatColrv0
+crosswords const GlyphFmtColrv1 = graphics.GlyphFormatColrv1
+crosswords const GlyphFmtGlyf = graphics.GlyphFormatGlyf
+crosswords const GlyphFmtVG = graphics.GlyphFormatVG
+crosswords const GlyphVectorCapButt = graphics.GlyphVectorCapButt
+crosswords const GlyphVectorCapRound = graphics.GlyphVectorCapRound
+crosswords const GlyphVectorCapSquare = graphics.GlyphVectorCapSquare
+crosswords const GlyphVectorClose = graphics.GlyphVectorClose
+crosswords const GlyphVectorColorGradient = graphics.GlyphVectorColorGradient
+crosswords const GlyphVectorColorSolid = graphics.GlyphVectorColorSolid
+crosswords const GlyphVectorCubic = graphics.GlyphVectorCubic
+crosswords const GlyphVectorEvenOdd = graphics.GlyphVectorEvenOdd
+crosswords const GlyphVectorGradientLinear = graphics.GlyphVectorGradientLinear
+crosswords const GlyphVectorGradientRadial = graphics.GlyphVectorGradientRadial
+crosswords const GlyphVectorJoinBevel = graphics.GlyphVectorJoinBevel
+crosswords const GlyphVectorJoinMiter = graphics.GlyphVectorJoinMiter
+crosswords const GlyphVectorJoinRound = graphics.GlyphVectorJoinRound
+crosswords const GlyphVectorLine = graphics.GlyphVectorLine
+crosswords const GlyphVectorMove = graphics.GlyphVectorMove
+crosswords const GlyphVectorNonZero = graphics.GlyphVectorNonZero
+crosswords const GlyphVectorOpClip = graphics.GlyphVectorOpClip
+crosswords const GlyphVectorOpFill = graphics.GlyphVectorOpFill
+crosswords const GlyphVectorOpStroke = graphics.GlyphVectorOpStroke
+crosswords const GlyphVectorQuad = graphics.GlyphVectorQuad
+crosswords const GlyphVectorSpreadPad = graphics.GlyphVectorSpreadPad
+crosswords const GlyphVectorSpreadReflect = graphics.GlyphVectorSpreadReflect
+crosswords const GlyphVectorSpreadRepeat = graphics.GlyphVectorSpreadRepeat
 crosswords const KindApc 
 crosswords const KindCsi UnknownSeqKind = iota
 crosswords const KindDcs 
@@ -735,6 +895,7 @@ crosswords const ModeBracketedPaste Mode = 1 << 4
 crosswords const ModeColumn132 Mode = 1 << 33
 crosswords const ModeDefault Mode = ModeShowCursor | ModeLineWrap | ModeAlternateScroll |
 crosswords const ModeDisambiguateEscCodes Mode = 1 << 18
+crosswords const ModeEnableMode3 Mode = 1 << 47
 crosswords const ModeFocusInOut Mode = 1 << 11
 crosswords const ModeGraphemeCluster Mode = 1 << 24
 crosswords const ModeHebrewEchoMode Mode = 1 << 38
@@ -754,6 +915,7 @@ crosswords const ModeNationalCharset Mode = 1 << 39
 crosswords const ModeNone Mode = 0
 crosswords const ModeNumericKeypad Mode = 1 << 40
 crosswords const ModeOrigin Mode = 1 << 9
+crosswords const ModePasteEvents Mode = 1 << 46
 crosswords const ModePrintExtent Mode = 1 << 37
 crosswords const ModePrintFormFeed Mode = 1 << 36
 crosswords const ModeReportAllKeysAsEsc Mode = 1 << 21
@@ -769,6 +931,7 @@ crosswords const ModeSgrMouse Mode = 1 << 5
 crosswords const ModeShowCursor Mode = 1
 crosswords const ModeSixelCursorRight Mode = 1 << 32
 crosswords const ModeSixelDisplay Mode = 1 << 31
+crosswords const ModeSixelPrivPalette Mode = 1 << 48
 crosswords const ModeSmoothScroll Mode = 1 << 34
 crosswords const ModeUrgencyHints Mode = 1 << 17
 crosswords const ModeUrxvtMouse Mode = 1 << 25
@@ -779,12 +942,43 @@ crosswords const NamedModeInsert NamedMode = 4
 crosswords const NamedModeKAM NamedMode = 2
 crosswords const NamedModeLineFeedNewLine NamedMode = 20
 crosswords const NamedModeSRM NamedMode = 12
+crosswords const PointerShapeAlias 
+crosswords const PointerShapeCell 
+crosswords const PointerShapeCopy 
+crosswords const PointerShapeCrosshair 
+crosswords const PointerShapeDefault PointerShape = iota
+crosswords const PointerShapeEResize 
+crosswords const PointerShapeEWResize 
+crosswords const PointerShapeGrab 
+crosswords const PointerShapeGrabbing 
+crosswords const PointerShapeHelp 
+crosswords const PointerShapeMove 
+crosswords const PointerShapeNEResize 
+crosswords const PointerShapeNESWResize 
+crosswords const PointerShapeNResize 
+crosswords const PointerShapeNSResize 
+crosswords const PointerShapeNWResize 
+crosswords const PointerShapeNWSEResize 
+crosswords const PointerShapeNoDrop 
+crosswords const PointerShapeNotAllowed 
+crosswords const PointerShapePointer 
+crosswords const PointerShapeProgress 
+crosswords const PointerShapeSEResize 
+crosswords const PointerShapeSResize 
+crosswords const PointerShapeSWResize 
+crosswords const PointerShapeText 
+crosswords const PointerShapeVerticalText 
+crosswords const PointerShapeWResize 
+crosswords const PointerShapeWait 
+crosswords const PointerShapeZoomIn 
+crosswords const PointerShapeZoomOut 
 crosswords const PrivateAlternateScroll NamedPrivateMode = 1007
 crosswords const PrivateBackarrowKey NamedPrivateMode = 67
 crosswords const PrivateBlinkingCursor NamedPrivateMode = 12
 crosswords const PrivateBracketedPaste NamedPrivateMode = 2004
 crosswords const PrivateColumnMode NamedPrivateMode = 3
 crosswords const PrivateCursorKeys NamedPrivateMode = 1
+crosswords const PrivateEnableMode3 NamedPrivateMode = 40
 crosswords const PrivateGraphemeCluster NamedPrivateMode = 2027
 crosswords const PrivateHebrewEchoMode NamedPrivateMode = 35
 crosswords const PrivateHorizontalCursorCoupling NamedPrivateMode = 60
@@ -795,6 +989,7 @@ crosswords const PrivateNationalCharset NamedPrivateMode = 42
 crosswords const PrivateNoClearOnColumnMode NamedPrivateMode = 95
 crosswords const PrivateNumericKeypad NamedPrivateMode = 66
 crosswords const PrivateOrigin NamedPrivateMode = 6
+crosswords const PrivatePasteEvents NamedPrivateMode = 5522
 crosswords const PrivatePrintExtent NamedPrivateMode = 19
 crosswords const PrivatePrintFormFeed NamedPrivateMode = 18
 crosswords const PrivateReportAllMouseMotion NamedPrivateMode = 1003
@@ -811,6 +1006,7 @@ crosswords const PrivateSgrMouse NamedPrivateMode = 1006
 crosswords const PrivateShowCursor NamedPrivateMode = 25
 crosswords const PrivateSixelCursorRight NamedPrivateMode = 8452
 crosswords const PrivateSixelDisplayMode NamedPrivateMode = 80
+crosswords const PrivateSixelPrivPalette NamedPrivateMode = 1070
 crosswords const PrivateSmoothScroll NamedPrivateMode = 4
 crosswords const PrivateSwapScreenAndSetRestoreCursor NamedPrivateMode = 1049
 crosswords const PrivateSyncUpdate NamedPrivateMode = 2026
@@ -843,12 +1039,16 @@ crosswords const SelectionBlock
 crosswords const SelectionLines 
 crosswords const SelectionSemantic 
 crosswords const SelectionSimple SelectionType = iota
+crosswords const ShellIdle 
+crosswords const ShellRunning 
+crosswords const ShellUnknown ShellPhase = iota
 crosswords const SideLeft = grid.DirectionLeft
 crosswords const SideRight = grid.DirectionRight
 crosswords const SpecialBackground SpecialColor = 6
 crosswords const SpecialBlink 
 crosswords const SpecialBold SpecialColor = iota
 crosswords const SpecialCursor SpecialColor = 7
+crosswords const SpecialCursorText SpecialColor = 15
 crosswords const SpecialForeground SpecialColor = 5
 crosswords const SpecialHighlightBackground SpecialColor = 12
 crosswords const SpecialHighlightForeground SpecialColor = 14
@@ -856,20 +1056,26 @@ crosswords const SpecialItalic
 crosswords const SpecialMouseBackground SpecialColor = 9
 crosswords const SpecialMouseForeground SpecialColor = 8
 crosswords const SpecialReverse 
+crosswords const SpecialSecondTransparentBackground SpecialColor = 17
 crosswords const SpecialTekBackground SpecialColor = 11
 crosswords const SpecialTekCursor SpecialColor = 13
 crosswords const SpecialTekForeground SpecialColor = 10
 crosswords const SpecialUnderline 
+crosswords const SpecialVisualBell SpecialColor = 16
 crosswords const StdAscii StandardCharset = iota
 crosswords const StdBritish 
 crosswords const StdSpecialCharacterAndLineDrawing 
 crosswords const TabClearAll 
 crosswords const TabClearCurrent TabulationClearMode = iota
+crosswords const TransferIncoming = transfer.Incoming
+crosswords const TransferOutgoing = transfer.Outgoing
 crosswords embedded graphicsScreen
 crosswords embedded performDefaults
+crosswords func (*Crosswords) ActivateNotification func(id string, button int) bool
 crosswords func (*Crosswords) ActivatePage func(page grid.Page) bool
 crosswords func (*Crosswords) ActivePage func() grid.Page
 crosswords func (*Crosswords) Advance func(b []byte)
+crosswords func (*Crosswords) AnswerTransfer func(id string, allow bool) []TransferAction
 crosswords func (*Crosswords) ApcAbort func()
 crosswords func (*Crosswords) ApcEnd func()
 crosswords func (*Crosswords) ApcPut func(b byte)
@@ -880,8 +1086,15 @@ crosswords func (*Crosswords) ApplyStateBinaryScreen func(blob []byte) error
 crosswords func (*Crosswords) ApplyStateBinaryScreenPrefix func(blob []byte) error
 crosswords func (*Crosswords) ApplyVTTo func(page grid.Page, b []byte)
 crosswords func (*Crosswords) ClearGraphicsStore func()
+crosswords func (*Crosswords) ClearScreenHome func()
+crosswords func (*Crosswords) ClearScrollback func()
 crosswords func (*Crosswords) ClearSelection func()
 crosswords func (*Crosswords) ClosePage func(page grid.Page) bool
+crosswords func (*Crosswords) CommandLine func() string
+crosswords func (*Crosswords) CommandLineExpanded func() string
+crosswords func (*Crosswords) CommandOutputAt func(line grid.Line) (CommandOutput, bool)
+crosswords func (*Crosswords) CommandOutputText func(out CommandOutput) (string, bool)
+crosswords func (*Crosswords) CompressScrollback func() (packed, rawBytes, storedBytes int)
 crosswords func (*Crosswords) ConsumeDamage func() (full bool, scrollShift int, scroll bool)
 crosswords func (*Crosswords) ConsumeFullDamage func() bool
 crosswords func (*Crosswords) ContentsExtras func() []byte
@@ -907,26 +1120,33 @@ crosswords func (*Crosswords) KittyAnimationDue func(now time.Time) (time.Time, 
 crosswords func (*Crosswords) KittyImageVersion func() uint64
 crosswords func (*Crosswords) KittyPendingImages func() []kittyPendingImage
 crosswords func (*Crosswords) KittyVirtualVersion func() uint64
+crosswords func (*Crosswords) LastCommandOutput func() (CommandOutput, bool)
 crosswords func (*Crosswords) MarkFullyDamaged func()
+crosswords func (*Crosswords) MaxHistorySize func() int
 crosswords func (*Crosswords) Mode func() Mode
 crosswords func (*Crosswords) ModelFingerprint func() uint64
 crosswords func (*Crosswords) ModifyOtherKeys func() (uint8, bool)
 crosswords func (*Crosswords) NewPage func() (grid.Page, bool)
 crosswords func (*Crosswords) NotificationClosed func(id string)
+crosswords func (*Crosswords) NotificationClosedUntracked func(id string)
 crosswords func (*Crosswords) OscDispatch func(params [][]byte, bellTerminated bool)
 crosswords func (*Crosswords) PageGrid func(page grid.Page) *grid.Grid
 crosswords func (*Crosswords) Pages func() []grid.Page
 crosswords func (*Crosswords) PaletteSlots func() int
 crosswords func (*Crosswords) ParserAtGround func() bool
+crosswords func (*Crosswords) PasteEvent func(target KittyClipLocation, data []KittyClipContent, oneTimePassword string) []byte
 crosswords func (*Crosswords) PmEnd func()
 crosswords func (*Crosswords) PmPut func(b byte)
 crosswords func (*Crosswords) PmPutSlice func(b []byte)
 crosswords func (*Crosswords) PmStart func()
+crosswords func (*Crosswords) PointerShape func() PointerShape
+crosswords func (*Crosswords) PollTransfers func() bool
 crosswords func (*Crosswords) PrematchKittyTransmit func(data []byte)
 crosswords func (*Crosswords) Print func(c rune)
 crosswords func (*Crosswords) PrintSlice func(cps []rune)
 crosswords func (*Crosswords) PrintSliceASCII func(s string)
 crosswords func (*Crosswords) PrintStr func(s string)
+crosswords func (*Crosswords) ProgramExited func()
 crosswords func (*Crosswords) Put func(b byte)
 crosswords func (*Crosswords) PutSlice func(b []byte)
 crosswords func (*Crosswords) ReadGlossary func() []GlyphRegistration
@@ -934,23 +1154,36 @@ crosswords func (*Crosswords) ReadGraphics func() []graphics.PlacedImage
 crosswords func (*Crosswords) ReadKittyImages func() []graphics.PlacedImage
 crosswords func (*Crosswords) ReadKittyVirtualPlacements func() []graphics.VirtualPlacement
 crosswords func (*Crosswords) ReadPaletteColor func(index int) *ColorRGB
+crosswords func (*Crosswords) ResetGen func() uint64
 crosswords func (*Crosswords) ResetKittyPendingImages func()
 crosswords func (*Crosswords) ResolveKittyVirtualPlacement func(imageID, placementID uint32) (kittyVirtualPlacement, bool)
 crosswords func (*Crosswords) Selection func() *Selection
 crosswords func (*Crosswords) SelectionRange func() *SelectionRange
+crosswords func (*Crosswords) SemanticPromptSeen func() bool
 crosswords func (*Crosswords) SetCellSize func(cellW, cellH, viewW, viewH, scale float64)
 crosswords func (*Crosswords) SetColorScheme func(dark bool)
 crosswords func (*Crosswords) SetCursorShape func(shape CursorShape)
 crosswords func (*Crosswords) SetDelegate func(d Delegate)
+crosswords func (*Crosswords) SetFileTransferBypassPassword func(password string)
+crosswords func (*Crosswords) SetFileTransferHome func(home string)
+crosswords func (*Crosswords) SetFileTransfersEnabled func(enabled bool)
+crosswords func (*Crosswords) SetGlyphFormats func(formats []uint8)
+crosswords func (*Crosswords) SetGlyphGraphemeProbe func(f func([]rune) bool)
 crosswords func (*Crosswords) SetGlyphSystemProbe func(f func(rune) bool)
+crosswords func (*Crosswords) SetNotifySupport func(support NotifySupport)
 crosswords func (*Crosswords) SetPTYWriter func(w io.Writer)
+crosswords func (*Crosswords) SetPointerDefaults func(defaultShape, grabbedShape PointerShape)
 crosswords func (*Crosswords) SetProgramResume func(token string, clock func() time.Time)
+crosswords func (*Crosswords) SetReplica func(on bool)
 crosswords func (*Crosswords) SetSelection func(s *Selection)
 crosswords func (*Crosswords) SetSize func(rows, cols int)
 crosswords func (*Crosswords) SetSizeMainReflow func(rows, cols int, mainReflow bool)
 crosswords func (*Crosswords) SetTerminfoName func(name string)
+crosswords func (*Crosswords) SetUnclaimedAPC func(maxBytes int, hook func(data []byte, truncated bool))
+crosswords func (*Crosswords) SetViewPixels func(viewW, viewH float64)
 crosswords func (*Crosswords) SetXTChecksumDefault func(flags uint32)
 crosswords func (*Crosswords) SetXTChecksumReport func(on bool)
+crosswords func (*Crosswords) ShellStatus func() ShellStatus
 crosswords func (*Crosswords) SizeReport2048 func() []byte
 crosswords func (*Crosswords) SosEnd func()
 crosswords func (*Crosswords) SosPut func(b byte)
@@ -960,7 +1193,10 @@ crosswords func (*Crosswords) StopSync func()
 crosswords func (*Crosswords) SyncTail func() []byte
 crosswords func (*Crosswords) SyncTimeout func() (deadline time.Time, pending bool)
 crosswords func (*Crosswords) TextBlockExtent func(tb grid.TextBlock) (int, int)
+crosswords func (*Crosswords) TransfersPending func() bool
+crosswords func (*Crosswords) TrimHistoryTo func(limit int)
 crosswords func (*Crosswords) Unhook func()
+crosswords func (*Crosswords) UserVars func() []UserVar
 crosswords func (*DND72Chunking) Apply func(m DND72Metadata) DND72Metadata
 crosswords func (*ResumeScanner) Feed func(data []byte, deliver func(body []byte, seqLen int))
 crosswords func (*Selection) IncludeAll func()
@@ -970,6 +1206,7 @@ crosswords func (*Selection) Rotate func(d grid.Dimensions, rangeStart, rangeEnd
 crosswords func (*Selection) Update func(point Pos, side Side)
 crosswords func (Mode) Has func(mask Mode) bool
 crosswords func (Mode) Set func(mask Mode, on bool) Mode
+crosswords func (PointerShape) CSSName func() string
 crosswords func (StandardCharset) Map func(c rune) rune
 crosswords func (errKittyClipSentinel) Error func() string
 crosswords func (interface) OnBell func()
@@ -978,6 +1215,7 @@ crosswords func (interface) OnClipboardStore func(kind ClipboardKind, text strin
 crosswords func (interface) OnColorChange func(index int, color *ColorRGB)
 crosswords func (interface) OnColorQuery func(index int) *ColorRGB
 crosswords func (interface) OnCommandExit func(code int)
+crosswords func (interface) OnCommandStarted func(cmdline, expanded string)
 crosswords func (interface) OnCwd func(path string)
 crosswords func (interface) OnDesktopNotification func(title, body string)
 crosswords func (interface) OnKittyClipRead func(req KittyClipReadRequest, reply func(res KittyClipReadReply))
@@ -985,19 +1223,26 @@ crosswords func (interface) OnKittyClipWrite func(req KittyClipWriteRequest, fin
 crosswords func (interface) OnKittyDnd func(e DND72Event)
 crosswords func (interface) OnMouseShiftCapture func(on bool)
 crosswords func (interface) OnOSC99Notification func(n OSC99Notification)
+crosswords func (interface) OnPointerShape func(shape PointerShape)
 crosswords func (interface) OnProgramResume func(read ProgramResumeRead)
 crosswords func (interface) OnProgramStatus func(records []ProgramStatusRecord)
 crosswords func (interface) OnProgress func(report ProgressReport)
+crosswords func (interface) OnResizeWindow func(req ResizeRequest)
+crosswords func (interface) OnShellStatus func(ShellStatus)
 crosswords func (interface) OnSpecialColorChange func(kind SpecialColor, color *ColorRGB)
 crosswords func (interface) OnSpecialColorQuery func(kind SpecialColor) *ColorRGB
 crosswords func (interface) OnTitle func(title string)
+crosswords func (interface) OnTransfer func(action TransferAction)
 crosswords func (interface) OnUnknownSequence func(kind UnknownSeqKind, name string)
+crosswords func (interface) OnUserVar func(name, value string, set bool)
+crosswords func (interface) OnWindowVisibility func(visible bool)
 crosswords func (noOpDelegate) OnBell func()
 crosswords func (noOpDelegate) OnClipboardLoad func(ClipboardKind, func(string))
 crosswords func (noOpDelegate) OnClipboardStore func(ClipboardKind, string)
 crosswords func (noOpDelegate) OnColorChange func(int, *ColorRGB)
 crosswords func (noOpDelegate) OnColorQuery func(int) *ColorRGB
 crosswords func (noOpDelegate) OnCommandExit func(int)
+crosswords func (noOpDelegate) OnCommandStarted func(string, string)
 crosswords func (noOpDelegate) OnCwd func(string)
 crosswords func (noOpDelegate) OnDesktopNotification func(string, string)
 crosswords func (noOpDelegate) OnKittyClipRead func(req KittyClipReadRequest, reply func(KittyClipReadReply))
@@ -1005,13 +1250,18 @@ crosswords func (noOpDelegate) OnKittyClipWrite func(req KittyClipWriteRequest, 
 crosswords func (noOpDelegate) OnKittyDnd func(DND72Event)
 crosswords func (noOpDelegate) OnMouseShiftCapture func(bool)
 crosswords func (noOpDelegate) OnOSC99Notification func(OSC99Notification)
+crosswords func (noOpDelegate) OnPointerShape func(PointerShape)
 crosswords func (noOpDelegate) OnProgramResume func(ProgramResumeRead)
 crosswords func (noOpDelegate) OnProgramStatus func([]ProgramStatusRecord)
 crosswords func (noOpDelegate) OnProgress func(ProgressReport)
+crosswords func (noOpDelegate) OnResizeWindow func(ResizeRequest)
 crosswords func (noOpDelegate) OnSpecialColorChange func(SpecialColor, *ColorRGB)
 crosswords func (noOpDelegate) OnSpecialColorQuery func(SpecialColor) *ColorRGB
 crosswords func (noOpDelegate) OnTitle func(string)
+crosswords func (noOpDelegate) OnTransfer func(TransferAction)
 crosswords func (noOpDelegate) OnUnknownSequence func(UnknownSeqKind, string)
+crosswords func (noOpDelegate) OnUserVar func(string, string, bool)
+crosswords func (noOpDelegate) OnWindowVisibility func(bool)
 crosswords func (strErr) Error func() string
 crosswords func DND72ClassifyRequest func(m DND72Metadata) DND72RequestForm
 crosswords func DND72EncodeError func(sb *strings.Builder, drop bool, keys string, clientID uint32, errno DND72Errno, desc string, bel bool)
@@ -1025,14 +1275,18 @@ crosswords func NamedPrivateModeFromRaw func(raw uint16) NamedPrivateMode
 crosswords func New func(rows, cols, scrollbackHistoryLimit int, cursorShape CursorShape) *Crosswords
 crosswords func NewSelection func(ty SelectionType, location Pos, side Side) *Selection
 crosswords func ParseDND72Metadata func(raw string) (DND72Metadata, bool)
+crosswords func PointerShapeFromName func(name string) (PointerShape, bool)
 crosswords func ProgramResumeTimeOK func(reportTime, now, window int64) bool
+crosswords func ProgramStatusCurrent func(records []ProgramStatusRecord) (ProgramStatusRecord, bool)
 crosswords func ReadProgramResume func(body []byte, token string, seqLen int) ProgramResumeRead
+crosswords func TerminfoCaps func() []TerminfoCap
 crosswords func TextBlockExtentOf func(tb grid.TextBlock) (int, int)
 crosswords type Anchor
 crosswords type CharsetIndex
 crosswords type ClearMode
 crosswords type ClipboardKind
 crosswords type ColorRGB
+crosswords type CommandOutput
 crosswords type Crosswords
 crosswords type CursorShape
 crosswords type DND72Chunking
@@ -1047,8 +1301,15 @@ crosswords type DND72RequestForm
 crosswords type Delegate
 crosswords type Emit
 crosswords type FormatOptions
-crosswords type GlyphColrv0Payload
-crosswords type GlyphRegistration
+crosswords type GlyphColrv0Payload = graphics.GlyphColrv0Payload
+crosswords type GlyphRegistration = graphics.GlyphRegistration
+crosswords type GlyphVector = graphics.GlyphVector
+crosswords type GlyphVectorColor = graphics.GlyphVectorColor
+crosswords type GlyphVectorGradient = graphics.GlyphVectorGradient
+crosswords type GlyphVectorLayer = graphics.GlyphVectorLayer
+crosswords type GlyphVectorSegment = graphics.GlyphVectorSegment
+crosswords type GlyphVectorSolid = graphics.GlyphVectorSolid
+crosswords type GlyphVectorStop = graphics.GlyphVectorStop
 crosswords type KittyClipContent
 crosswords type KittyClipLocation
 crosswords type KittyClipOperation
@@ -1061,7 +1322,9 @@ crosswords type LineClearMode
 crosswords type Mode
 crosswords type NamedMode
 crosswords type NamedPrivateMode
+crosswords type NotifySupport
 crosswords type OSC99Notification
+crosswords type PointerShape
 crosswords type Pos = grid.Pos
 crosswords type ProgramResumeRead
 crosswords type ProgramResumeReport
@@ -1071,18 +1334,31 @@ crosswords type ProgramStatusRecord
 crosswords type ProgramStatusState
 crosswords type ProgressReport
 crosswords type ProgressState
+crosswords type ResizeRequest
 crosswords type ResumeScanner
 crosswords type Selection
 crosswords type SelectionRange
 crosswords type SelectionType
+crosswords type ShellPhase
+crosswords type ShellStatus
+crosswords type ShellStatusDelegate
 crosswords type Side = grid.Direction
 crosswords type SpecialColor
 crosswords type StandardCharset
 crosswords type TabulationClearMode
+crosswords type TerminfoCap
+crosswords type TransferAction = transfer.TransferAction
+crosswords type TransferAsk = transfer.TransferAsk
+crosswords type TransferDirection = transfer.Direction
+crosswords type TransferDone = transfer.TransferDone
+crosswords type TransferPath = transfer.TransferPath
+crosswords type TransferReply = transfer.TransferReply
+crosswords type TransferRequest = transfer.TransferRequest
 crosswords type UnknownSeqKind
+crosswords type UserVar
 crosswords var CrosswordsVersion 
+crosswords var DefaultNotifySupport 
 crosswords var ErrBadState 
-grid .B uint8
 grid .BG Color
 grid .BG Color
 grid .BaseAbs uint64
@@ -1090,45 +1366,33 @@ grid .Block BlockRef
 grid .Bottom int16
 grid .C rune
 grid .Cell Cell
+grid .Cells []Cell
 grid .Col Column
-grid .Col int32
-grid .CommandExitCode int
-grid .CommandLine string
+grid .Col uint16
 grid .Count int
-grid .Decode func() []Row
+grid .Decode func() []RowBuf
 grid .Denominator uint8
-grid .Dirty bool
 grid .Extra *CellExtra
 grid .FG Color
 grid .FG Color
 grid .Flags CellFlags
 grid .Flags CellFlags
-grid .G uint8
 grid .HAlign uint8
 grid .HL *Hyperlink
-grid .HasExtras bool
 grid .Hyperlink *Hyperlink
-grid .Index uint8
-grid .Inner []Cell
-grid .Kind ColorKind
 grid .Left int16
 grid .Line int32
-grid .LineFlags LineFlag
-grid .Named NamedColor
 grid .NewPos []int64
 grid .Numerator uint8
 grid .Pos Pos
-grid .R uint8
 grid .Right int16
 grid .Role BlockRole
 grid .Row Line
 grid .Scale uint8
-grid .SemanticPrompt SemanticPrompt
 grid .Start int
-grid .Styled bool
 grid .TB TextBlock
 grid .Text string
-grid .TextBlock TextBlock
+grid .TextBlock *TextBlock
 grid .Top int16
 grid .UnderlineColor Color
 grid .UnderlineColor Color
@@ -1136,7 +1400,7 @@ grid .VAlign uint8
 grid .Wide Wide
 grid .Width uint8
 grid .ZW string
-grid .Zerowidth []rune
+grid .ZeroWidth string
 grid const BlockFollowerBelow 
 grid const BlockFollowerRow 
 grid const BlockLead 
@@ -1162,6 +1426,7 @@ grid const FlagHyperlink = 1 << 12
 grid const FlagInverse CellFlags = 1 << 9
 grid const FlagItalic CellFlags = 1 << 1
 grid const FlagProtected = 1 << 14
+grid const FlagSemanticNonOutput = 1 << 17
 grid const FlagStrikeout CellFlags = 1 << 8
 grid const FlagTextBlockBelow = 1 << 16
 grid const FlagTextBlockRow = 1 << 15
@@ -1221,7 +1486,11 @@ grid const WideLeadingSpacer
 grid const WideNarrow Wide = iota
 grid const WideSpacer 
 grid const WideWide 
+grid embedded *Row
+grid embedded Row
+grid func (*Cell) SetSemanticNonOutput func(on bool)
 grid func (*Cell) SetWrapLine func(on bool)
+grid func (*CellExtra) Block func() TextBlock
 grid func (*CellExtra) IsEmpty func() bool
 grid func (*ExtrasTable) Alloc func(extras CellExtra) uint32
 grid func (*ExtrasTable) Get func(id uint32) *CellExtra
@@ -1237,6 +1506,7 @@ grid func (*Grid) ClearHistory func()
 grid func (*Grid) ClearRight func()
 grid func (*Grid) ClearViewport func() (archived int, changed bool)
 grid func (*Grid) Columns func() int
+grid func (*Grid) CompressHistory func() (packed, rawBytes, storedBytes int)
 grid func (*Grid) CursorCell func() *Cell
 grid func (*Grid) CursorPos func() Pos
 grid func (*Grid) CursorShouldWrap func() bool
@@ -1251,6 +1521,7 @@ grid func (*Grid) ExtrasContent func(id uint32) *CellExtra
 grid func (*Grid) ExtrasKey func(id uint32) (ExtrasKey, bool)
 grid func (*Grid) ExtrasTableLen func() int
 grid func (*Grid) FillChars func(x, y int, ch rune, width, n int) int
+grid func (*Grid) HasColdPages func() bool
 grid func (*Grid) HasRightOverflow func() bool
 grid func (*Grid) HistorySize func() int
 grid func (*Grid) InitializeAll func()
@@ -1275,12 +1546,16 @@ grid func (*Grid) RegionIsDefBlank func(start, end Line) bool
 grid func (*Grid) RegridEvictionSkew func(linesAdded int) uint64
 grid func (*Grid) Reset func()
 grid func (*Grid) ResetRegion func(start, end Line)
+grid func (*Grid) ResetRegionFill func(start, end Line, fill Cell)
 grid func (*Grid) ResetSavedCursor func()
 grid func (*Grid) Resize func(reflow bool, lines, columns int, redraw PromptRedraw)
 grid func (*Grid) RestoreCursor func() bool
 grid func (*Grid) RestoreSavedCursor func(pos Pos, shouldWrap, origin bool, style Style)
-grid func (*Grid) Row func(l Line) *Row
+grid func (*Grid) Row func(l Line) RowRef
+grid func (*Grid) RowCommandStart func(l Line) bool
+grid func (*Grid) RowLineMeta func(l Line) (LineFlag, int)
 grid func (*Grid) RowMoveGen func() uint64
+grid func (*Grid) RowPromptMeta func(l Line) (SemanticPrompt, string, int)
 grid func (*Grid) SaveCursor func(origin bool)
 grid func (*Grid) SavedCursorPos func() Pos
 grid func (*Grid) SavedCursorState func() (Pos, bool, bool, Style)
@@ -1300,6 +1575,9 @@ grid func (*Grid) SetCursorShouldWrap func(on bool)
 grid func (*Grid) SetCursorTemplate func(c Cell)
 grid func (*Grid) SetDisplayOffset func(offset int)
 grid func (*Grid) SetPenStyle func(s Style)
+grid func (*Grid) SetRowCommandExitCode func(l Line, code int)
+grid func (*Grid) SetRowCommandLine func(l Line, line string)
+grid func (*Grid) SetRowCommandStart func(l Line, on bool)
 grid func (*Grid) SetStyleRect func(r Rect, style Style)
 grid func (*Grid) SetTrackReflowRemap func(track bool)
 grid func (*Grid) SquareHeight func() float32
@@ -1308,58 +1586,81 @@ grid func (*Grid) StyleAlloc func(s Style) uint32
 grid func (*Grid) StyleContent func(id uint32) Style
 grid func (*Grid) StyleTableLen func() int
 grid func (*Grid) SyncPenStyle func()
+grid func (*Grid) TakeRowDirty func(l Line) (bool, int)
+grid func (*Grid) TakeRowDirtyWarm func(l Line) (bool, int)
 grid func (*Grid) TopmostLine func() Line
 grid func (*Grid) TotalLines func() int
 grid func (*Grid) TrackScrollOrigin func()
+grid func (*Grid) TrimHistoryTo func(limit int)
 grid func (*Grid) Truncate func()
 grid func (*Grid) UpdateHistory func(historySize int)
 grid func (*Grid) ViewportIsBlank func() bool
+grid func (*Grid) WriteASCIICells func(l Line, col int, base Cell, src string) bool
 grid func (*Grid) WriteChars func(x, y int, chars []rune, widths []uint8) int
 grid func (*GridIterator) Next func() (IndexedCell, bool)
 grid func (*GridIterator) Pos func() Pos
 grid func (*GridIterator) Prev func() (IndexedCell, bool)
 grid func (*ReflowRemap) RemapAbs func(abs int64) (int64, bool)
-grid func (*Row) All func() []Cell
-grid func (*Row) Append func(vec []Cell)
-grid func (*Row) AppendFront func(vec []Cell)
-grid func (*Row) AppendFrontOf func(src *Row, count int)
-grid func (*Row) At func(c Column) Cell
 grid func (*Row) Blank func() bool
-grid func (*Row) ClearTail func(from Column)
-grid func (*Row) CopyFrom func(src *Row)
-grid func (*Row) Grow func(columns int)
-grid func (*Row) IsClear func() bool
-grid func (*Row) Last func() *Cell
-grid func (*Row) Len func() int
-grid func (*Row) LineLength func() Column
-grid func (*Row) Mut func(c Column) *Cell
-grid func (*Row) MutAll func() []Cell
-grid func (*Row) MutRange func(from, to Column) []Cell
+grid func (*Row) Dirty func() bool
+grid func (*Row) HasExtras func() bool
 grid func (*Row) Occ func() int
-grid func (*Row) Put func(c Column, cell Cell)
-grid func (*Row) Range func(from, to Column) []Cell
-grid func (*Row) Recycle func(columns int)
-grid func (*Row) Reset func(fill Cell)
-grid func (*Row) Shrink func(columns int) []Cell
+grid func (*Row) SemanticPrompt func() SemanticPrompt
+grid func (*Row) SetDirty func(on bool)
+grid func (*Row) SetHasExtras func(on bool)
+grid func (*Row) SetSemanticPrompt func(p SemanticPrompt)
+grid func (*Row) SetStyled func(on bool)
+grid func (*Row) Styled func() bool
 grid func (*Row) TailZero func() bool
-grid func (*Row) TruncateColumns func(columns int)
+grid func (*RowBuf) All func() []Cell
+grid func (*RowBuf) Append func(vec []Cell)
+grid func (*RowBuf) AppendFront func(vec []Cell)
+grid func (*RowBuf) AppendFrontOf func(src *RowBuf, count int)
+grid func (*RowBuf) At func(c Column) Cell
+grid func (*RowBuf) ClearTail func(from Column)
+grid func (*RowBuf) CommandExitCode func() int
+grid func (*RowBuf) CommandLine func() string
+grid func (*RowBuf) CommandStart func() bool
+grid func (*RowBuf) CopyFrom func(src *RowBuf)
+grid func (*RowBuf) Grow func(columns int)
+grid func (*RowBuf) IsClear func() bool
+grid func (*RowBuf) Last func() *Cell
+grid func (*RowBuf) Len func() int
+grid func (*RowBuf) LineFlags func() LineFlag
+grid func (*RowBuf) LineLength func() Column
+grid func (*RowBuf) Mut func(c Column) *Cell
+grid func (*RowBuf) MutAll func() []Cell
+grid func (*RowBuf) MutRange func(from, to Column) []Cell
+grid func (*RowBuf) Put func(c Column, cell Cell)
+grid func (*RowBuf) Range func(from, to Column) []Cell
+grid func (*RowBuf) Recycle func(columns int)
+grid func (*RowBuf) Reset func(fill Cell)
+grid func (*RowBuf) SetCommandExitCode func(code int)
+grid func (*RowBuf) SetCommandLine func(line string)
+grid func (*RowBuf) SetCommandStart func(on bool)
+grid func (*RowBuf) SetLineFlags func(flags LineFlag)
+grid func (*RowBuf) SetOcc func(occ int)
+grid func (*RowBuf) SetTailZero func(on bool)
+grid func (*RowBuf) Shrink func(columns int) []Cell
+grid func (*RowBuf) TruncateColumns func(columns int)
 grid func (*Storage) GrowAllRows func(columns int)
 grid func (*Storage) GrowVisibleLines func(next int)
 grid func (*Storage) Initialize func(additionalRows, columns int)
 grid func (*Storage) IsEmpty func() bool
 grid func (*Storage) Len func() int
 grid func (*Storage) MarkLinesDirty func(start Line, count int)
-grid func (*Storage) ReplaceInner func(vec []Row)
+grid func (*Storage) PackColdPages func() (packed, rawBytes, storedBytes int)
+grid func (*Storage) ReplaceInner func(vec []RowBuf)
+grid func (*Storage) ResetBottomRows func(count int, fill Cell)
 grid func (*Storage) Rotate func(count int)
 grid func (*Storage) RotateDown func(count int)
-grid func (*Storage) Row func(requested Line) *Row
-grid func (*Storage) Rows func() []Row
+grid func (*Storage) Row func(requested Line) RowRef
 grid func (*Storage) SetColdPages func(pages []ColdPage)
 grid func (*Storage) ShrinkAllRows func(columns int)
 grid func (*Storage) ShrinkLines func(shrinkage int)
 grid func (*Storage) ShrinkVisibleLines func(next int)
 grid func (*Storage) Swap func(a, b Line)
-grid func (*Storage) TakeAll func() []Row
+grid func (*Storage) TakeAll func() []RowBuf
 grid func (*Storage) Truncate func()
 grid func (*Storage) VisibleLines func() int
 grid func (*StyleTable) Alloc func(s Style) uint32
@@ -1373,7 +1674,7 @@ grid func (BufferView) FillChars func(x, y int, ch rune, width, n int) (Rect, in
 grid func (BufferView) Lines func() int
 grid func (BufferView) MoveRect func(src, dst, fill Rect, fillCell Cell) Rect
 grid func (BufferView) PutCell func(x, y int, c Cell) bool
-grid func (BufferView) Row func(y int, create bool) *Row
+grid func (BufferView) Row func(y int, create bool) RowRef
 grid func (BufferView) SetStyleRect func(r Rect, style Style) Rect
 grid func (BufferView) StyleAlloc func(s Style) uint32
 grid func (BufferView) WriteChars func(x, y int, chars []rune, widths []uint8) (Rect, int)
@@ -1390,11 +1691,14 @@ grid func (Cell) HasTextBlockBelow func() bool
 grid func (Cell) HasTextBlockRow func() bool
 grid func (Cell) IsBGOnly func() bool
 grid func (Cell) IsEmpty func() bool
+grid func (Cell) IsFill func() bool
 grid func (Cell) IsLeadingSpacer func() bool
 grid func (Cell) IsSpacer func() bool
 grid func (Cell) IsWide func() bool
 grid func (Cell) Marks func() CellMark
 grid func (Cell) NeedsWideCleanup func() bool
+grid func (Cell) RebuildMarks func() CellMark
+grid func (Cell) SemanticNonOutput func() bool
 grid func (Cell) StyleID func() uint32
 grid func (Cell) Wide func() Wide
 grid func (Cell) WithChar func(ch rune) Cell
@@ -1406,15 +1710,22 @@ grid func (Cell) WithoutChar func() Cell
 grid func (Cell) WrapLine func() bool
 grid func (CellFlags) Has func(mask CellFlags) bool
 grid func (CellMark) Has func(mask CellMark) bool
+grid func (Color) B func() uint8
+grid func (Color) G func() uint8
+grid func (Color) Index func() uint8
 grid func (Color) IsDefault func() bool
+grid func (Color) Kind func() ColorKind
+grid func (Color) Named func() NamedColor
+grid func (Color) R func() uint8
 grid func (Direction) Opposite func() Direction
 grid func (Hyperlink) ID func() string
 grid func (Hyperlink) URI func() string
+grid func (Line) Clamp func(d Dimensions, b Boundary) Line
 grid func (NamedColor) ToDim func() NamedColor
 grid func (NamedColor) ToLight func() NamedColor
 grid func (Pos) Add func(d Dimensions, b Boundary, rhs int) Pos
+grid func (Pos) Clamp func(d Dimensions, b Boundary) Pos
 grid func (Pos) Compare func(o Pos) int
-grid func (Pos) GridClamp func(d Dimensions, b Boundary) Pos
 grid func (Pos) Sub func(d Dimensions, b Boundary, rhs int) Pos
 grid func (RenderCell) HasGrapheme func() bool
 grid func (RenderCell) HasHyperlink func() bool
@@ -1423,6 +1734,24 @@ grid func (RenderCell) IsBlockLead func() bool
 grid func (RenderCell) IsLeadingSpacer func() bool
 grid func (RenderCell) IsSpacer func() bool
 grid func (RenderCell) IsWide func() bool
+grid func (RowRef) All func() []Cell
+grid func (RowRef) At func(c Column) Cell
+grid func (RowRef) ClearTail func(from Column)
+grid func (RowRef) CommandExitCode func() int
+grid func (RowRef) CommandLine func() string
+grid func (RowRef) IsClear func() bool
+grid func (RowRef) Last func() *Cell
+grid func (RowRef) Len func() int
+grid func (RowRef) LineLength func() Column
+grid func (RowRef) Mut func(c Column) *Cell
+grid func (RowRef) MutAll func() []Cell
+grid func (RowRef) MutRange func(from, to Column) []Cell
+grid func (RowRef) Put func(c Column, cell Cell)
+grid func (RowRef) Range func(from, to Column) []Cell
+grid func (RowRef) Reset func(fill Cell)
+grid func (RowRef) SetCommandExitCode func(code int)
+grid func (RowRef) SetCommandLine func(line string)
+grid func (RowRef) Valid func() bool
 grid func (SemanticPrompt) Combine func(other SemanticPrompt) SemanticPrompt
 grid func (Wide) String func() string
 grid func (interface) BottommostLine func() Line
@@ -1436,15 +1765,17 @@ grid func AllUnderlinesMask func() CellFlags
 grid func BackgroundCell func(color Color) Cell
 grid func CloneCellExtra func(e CellExtra) CellExtra
 grid func ExtrasKeyOf func(e CellExtra) ExtrasKey
-grid func FromVec func(vec []Cell, occ int) Row
-grid func LineGridClamp func(l Line, d Dimensions, b Boundary) Line
+grid func FromVec func(vec []Cell, occ int) RowBuf
+grid func IndexedColor func(index uint8) Color
 grid func MakeCell func(char rune, style, extras uint32, marks CellMark, wide Wide) Cell
+grid func NamedColorOf func(named NamedColor) Color
 grid func New func(lines, columns, maxScrollLimit int) *Grid
 grid func NewHyperlink func[T ~string](id *T, uri T) Hyperlink
 grid func NewPos func(row Line, col Column) Pos
-grid func NewRow func(columns int) Row
+grid func NewRow func(columns int) RowBuf
+grid func NewStorage func(visibleLines, columns int) *Storage
+grid func RGBColor func(r, g, b uint8) Color
 grid func SgrFlagsMask func() CellFlags
-grid func WithCapacity func(visibleLines, columns int) *Storage
 grid type BlockRef
 grid type BlockRole
 grid type Boundary
@@ -1475,6 +1806,8 @@ grid type Rect
 grid type ReflowRemap
 grid type RenderCell
 grid type Row
+grid type RowBuf
+grid type RowRef
 grid type SemanticPrompt
 grid type Storage
 grid type Style
@@ -1491,7 +1824,8 @@ parser func (*Params) IsFull func() bool
 parser func (*Params) Iter func() ParamsIter
 parser func (*Params) Len func() int
 parser func (*Params) String func() string
-parser func (*ParamsIter) Next func() (sub []uint16, ok bool)
+parser func (*ParamsIter) Flat func() ([]uint16, bool)
+parser func (*ParamsIter) Next func() ([]uint16, bool)
 parser func (*ParamsIter) Remaining func() int
 parser func (*Parser) Advance func(p Perform, bytes []byte)
 parser func (*Parser) AtGround func() bool

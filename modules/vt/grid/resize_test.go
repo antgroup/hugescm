@@ -393,3 +393,94 @@ func TestGridGrowReflowRemapTracksUnmergedWideChar(t *testing.T) {
 		t.Errorf("Line(1)[0]=%+v want wide 'W'", c)
 	}
 }
+
+// TestResizeFastPathInspectsSpareRows pins the fast-path predicate matching the reference scan across spare rows.
+func TestResizeFastPathInspectsSpareRows(t *testing.T) {
+	g := New(3, 10, 10)
+	g.InitializeAll()
+	row := g.Row(Line(-10))
+	for i := range 8 {
+		row.Put(Column(i), MakeCell('a', 0, 0, 0, 0))
+	}
+	g.ClearHistory()
+	g.ResetRegionFill(Line(2), Line(3), Cell(0x1234))
+	g.Resize(true, 3, 5, PromptRedrawOff)
+	if g.TotalLines() != 4 || g.HistorySize() != 1 {
+		t.Fatalf("resize result lines=%d history=%d, want 4/1", g.TotalLines(), g.HistorySize())
+	}
+}
+
+// TestResizeFastPathFillTail pins the shrink fast path's tail predicate: empty and fill cells truncate; content and marked fill do not.
+func TestResizeFastPathFillTail(t *testing.T) {
+	g := New(2, 8, 10)
+	row := g.Row(Line(0))
+	bg := BackgroundCell(NamedColorOf(1))
+	row.Put(Column(0), mkCell('a'))
+	for c := 1; c < 8; c++ {
+		row.Put(Column(c), bg)
+	}
+	if g.raw.anyRowOccOver(4) {
+		t.Fatal("bg-only tail should not block the shrink fast path")
+	}
+	row.Put(Column(5), mkCell('x'))
+	if !g.raw.anyRowOccOver(4) {
+		t.Fatal("content past columns not detected")
+	}
+	row.Put(Column(5), bg)
+	row.Put(Column(6), bg.AddMarks(FlagWrapLine))
+	if !g.raw.anyRowOccOver(4) {
+		t.Fatal("marked fill past columns must count as content")
+	}
+}
+
+// TestResizeFastPathMismatchedFillTail pins that fill styles other than the boundary cell stay real content.
+func TestResizeFastPathMismatchedFillTail(t *testing.T) {
+	g := New(2, 8, 10)
+	row := g.Row(Line(0))
+	bg := BackgroundCell(NamedColorOf(1))
+	other := BackgroundCell(NamedColorOf(2))
+	row.Put(Column(0), MakeCell('a', 0, 0, 0, WideNarrow))
+	for c := 1; c < 8; c++ {
+		if c == 6 {
+			row.Put(Column(c), other)
+			continue
+		}
+		row.Put(Column(c), bg)
+	}
+	if !g.raw.anyRowOccOver(4) {
+		t.Fatal("mismatched fill tail must not take the shrink fast path")
+	}
+}
+
+// TestGridShrinkGrowFillTail pins fill-tail truncation on shrink and fill extension on grow.
+func TestGridShrinkGrowFillTail(t *testing.T) {
+	g := New(2, 12, 10)
+	bg := BackgroundCell(NamedColorOf(1))
+	row := g.Row(Line(0))
+	row.Put(Column(0), mkCell('a'))
+	row.Put(Column(1), mkCell('b'))
+	for c := 2; c < 12; c++ {
+		row.Put(Column(c), bg)
+	}
+	g.Resize(true, 2, 8, PromptRedrawOff)
+	if got := g.TotalLines(); got != 2 {
+		t.Fatalf("after shrink total_lines=%d want 2", got)
+	}
+	if got := g.Row(Line(0)).At(Column(0)); got != mkCell('a') {
+		t.Fatalf("content lost: %+v", got)
+	}
+	for c := 2; c < 8; c++ {
+		if got := g.Row(Line(0)).At(Column(c)); got != bg {
+			t.Fatalf("after shrink col %d = %+v, want fill", c, got)
+		}
+	}
+	g.Resize(true, 2, 12, PromptRedrawOff)
+	if got := g.TotalLines(); got != 2 {
+		t.Fatalf("after grow total_lines=%d want 2", got)
+	}
+	for c := 2; c < 12; c++ {
+		if got := g.Row(Line(0)).At(Column(c)); got != bg {
+			t.Fatalf("after grow col %d = %+v, want fill", c, got)
+		}
+	}
+}

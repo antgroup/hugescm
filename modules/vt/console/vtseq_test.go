@@ -113,6 +113,15 @@ func TestTitle(t *testing.T) {
 }
 
 // Autowrap emits DECAWM for the console output-mode WRAP_AT_EOL toggle.
+func TestMouseInputMode(t *testing.T) {
+	if got := string(MouseInputMode(true)); got != "\x1b[?1003;1006h" {
+		t.Errorf("MouseInputMode(true) = %q", got)
+	}
+	if got := string(MouseInputMode(false)); got != "\x1b[?1003;1006l" {
+		t.Errorf("MouseInputMode(false) = %q", got)
+	}
+}
+
 func TestAutowrap(t *testing.T) {
 	if got := string(Autowrap(true)); got != "\x1b[?7h" {
 		t.Errorf("Autowrap(true) = %q", got)

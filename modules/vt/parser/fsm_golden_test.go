@@ -586,8 +586,35 @@ func dcsFinal() fsmArm {
 		}}
 }
 
+// oscPayloadVerbatim mirrors the engine's free-text ';' exemption.
+func (rp *refParser) oscPayloadVerbatim() bool {
+	param := func(i int) string {
+		r := rp.oscRanges[i]
+		return string(rp.oscRaw[r[0]:r[1]])
+	}
+	switch len(rp.oscRanges) {
+	case 1:
+		p := param(0)
+		return p == "0" || p == "2" || p == "7"
+	case 2:
+		return param(0) == "8" || (param(0) == "9" && param(1) != "4")
+	case 3:
+		return param(0) == "777" && param(1) == "notify"
+	}
+	return false
+}
+
 // oscPutParam records the range of one finished OSC parameter.
 func (rp *refParser) oscPutParam() {
+	if rp.oscPayloadVerbatim() {
+		rp.oscRaw = append(rp.oscRaw, ';')
+		return
+	}
+	rp.oscPushParam()
+}
+
+// oscPushParam records one finished OSC parameter.
+func (rp *refParser) oscPushParam() {
 	idx := len(rp.oscRaw)
 	switch {
 	case len(rp.oscRanges) == 0:
@@ -601,7 +628,7 @@ func (rp *refParser) oscPutParam() {
 
 // oscEnd finalizes the trailing parameter and dispatches.
 func (rp *refParser) oscEnd(bell bool) {
-	rp.oscPutParam()
+	rp.oscPushParam()
 	params := make([][]byte, 0, len(rp.oscRanges))
 	for _, r := range rp.oscRanges {
 		params = append(params, append([]byte(nil), rp.oscRaw[r[0]:r[1]]...))

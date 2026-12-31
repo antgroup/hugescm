@@ -415,3 +415,12 @@ func TestKittyClip5522WriteSpoolNonPow2MaxSize(t *testing.T) {
 		t.Errorf("over-grant stream = %q, want EFBIG abort", got)
 	}
 }
+
+func TestKittyClip5522MalformedWDataRepliesOnce(t *testing.T) {
+	term, _, pty := new5522Term(t)
+	send5522(term, false, "type=write:id=43")
+	send5522(term, false, "type=wdata:mime="+b64s("text/plain"), "!!!not-base64!!!")
+	if got := pty.String(); got != "\x1b]5522;type=write:status=EINVAL:id=43\x1b\\" {
+		t.Fatalf("malformed wdata reply = %q, want a single EINVAL", got)
+	}
+}

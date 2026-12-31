@@ -85,7 +85,7 @@ func BenchmarkSurfaceWin32InputCheck(b *testing.B) {
 	s.SetWin32InputTrust(true)
 	s.Inject([]byte("\x1b[?9001h"))
 	b.ReportAllocs()
-	for range b.N {
+	for b.Loop() {
 		benchBool = s.Win32Input()
 	}
 }

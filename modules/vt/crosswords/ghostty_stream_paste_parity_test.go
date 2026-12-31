@@ -1,6 +1,6 @@
 package crosswords
 
-// ghostty_stream_paste_parity_test.go — the vt-1.0.0 stream_terminal.zig paste/kitty-clipboard/size-report/enquiry family; lane split and roster in the VT roadmap.
+// ghostty_stream_paste_parity_test.go — the vt-1.0.0 stream_terminal.zig paste/kitty-clipboard/size-report/enquiry family; lane split and roster in docs/serow-vt-roadmap.md.
 
 import (
 	"strings"
@@ -33,17 +33,22 @@ func TestGhosttyStreamPasteBracketedPasteModeArm(t *testing.T) {
 	}
 }
 
-// Upstream "paste: mode 5522 DECRQM requires clipboard read effect" — basco has no 5522 mode bit, so the query answers 4 (permanently reset).
-func TestGhosttyStreamPasteKittyPasteModeNotModeled(t *testing.T) {
+// Upstream "paste: mode 5522 DECRQM requires clipboard read effect" — basco models mode 5522.
+func TestGhosttyStreamPasteKittyPasteModeModeled(t *testing.T) {
 	term, pty := newTermW(4, 20, 0)
 	feed(term, "\x1b[?5522$p")
-	if got := pty.String(); got != "\x1b[?5522;4$y" {
-		t.Fatalf("?5522$p = %q, want permanently-reset", got)
+	if got := pty.String(); got != "\x1b[?5522;2$y" {
+		t.Fatalf("?5522$p = %q, want reset", got)
 	}
 	pty.Reset()
-	feed(term, "\x1b[?5522h\x1b[?5522l\x1b[?5522$p")
-	if got := pty.String(); got != "\x1b[?5522;4$y" {
-		t.Fatalf("after h/l ?5522$p = %q, want still permanently-reset (no 5522 mode bit)", got)
+	feed(term, "\x1b[?5522h\x1b[?5522$p")
+	if got := pty.String(); got != "\x1b[?5522;1$y" {
+		t.Fatalf("after h ?5522$p = %q, want set", got)
+	}
+	pty.Reset()
+	feed(term, "\x1b[?5522l\x1b[?5522$p")
+	if got := pty.String(); got != "\x1b[?5522;2$y" {
+		t.Fatalf("after l ?5522$p = %q, want reset", got)
 	}
 }
 

@@ -1,4 +1,5 @@
 // Graphics replay for the format 2 state dump: placements, the transmit-only kitty store, and virtual placements re-emit through their own protocols.
+
 package crosswords
 
 import (

@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-// win32_test.go ports ghostty's win32-input-mode vectors onto the pkg/vt encoder.
+// win32_test.go ports ghostty's win32-input-mode vectors onto the modules/vt encoder.
 
 func win32Ctx() EncodeContext { return EncodeContext{Win32Input: true} }
 

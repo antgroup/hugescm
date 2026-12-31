@@ -2,14 +2,9 @@ package crosswords
 
 import (
 	"bytes"
-	"compress/zlib"
-	"io"
 	"math"
-	"os"
 	"strconv"
-	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/antgroup/hugescm/modules/graphics"
 )
@@ -58,6 +53,8 @@ type kittyCommand struct {
 	animLoops uint32
 	// chunkOnly: bare m= continuation; orphan id-less m=0 chunks dropped.
 	chunkOnly bool
+	// anonymous: neither i= nor I= was sent, so the assigned id is internal.
+	anonymous bool
 	// parseError: control-field refusal; EINVAL before any state change.
 	parseError string
 	// deletePolicy: d= of a=d; deleteFreed = capital form also frees data.
@@ -273,6 +270,8 @@ type kittyResponse struct {
 	put bool
 	// virtualPlace: U=1 registers metadata only; app emits placeholders.
 	virtualPlace bool
+	// anonymous: image had neither i= nor I= (free with its last placement).
+	anonymous bool
 	// zIndex is the placement's z= (transmit-family reading).
 	zIndex int32
 	// columns/rows are the direct placement's c=/r= cell dims; placement is the virtual metadata.
@@ -305,7 +304,11 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 	if cmd.parseError != "" {
 		return kittyResponse{response: encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, cmd.parseError, cmd.quiet, true)}, true
 	}
+	cmd.anonymous = cmd.imageID == 0 && cmd.imageNumber == 0
 	if len(payloadBytes) > 0 {
+		if cmd.medium == kittyDirect && !cmd.more && !cmd.chunkOnly && base64DecodedLen(payloadBytes) > kittyStorageLimit {
+			return kittyResponse{response: encodeKittyResponse(cmd.imageID, cmd.imageNumber, cmd.placementID, kittyOOM, cmd.quiet, true)}, true
+		}
 		decoded, ok := []byte(nil), false
 		if !cmd.more && !cmd.chunkOnly && len(t.kittyChunked) == 0 {
 			decoded, ok = t.predecodeEncoded(&cmd, payloadBytes)
@@ -360,6 +363,7 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			storeOnly:   true,
 			imageID:     id,
 			imageNumber: cmd.imageNumber,
+			anonymous:   cmd.anonymous,
 		}, true
 	case kittyTransmitAndDisplay:
 		gd, failMsg := t.takeKittyPredecode(&cmd)
@@ -389,6 +393,7 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 				virtualPlace: true,
 				imageID:      id,
 				imageNumber:  cmd.imageNumber,
+				anonymous:    cmd.anonymous,
 				placement:    kittyPlacementFromCmd(&cmd, id),
 			}, true
 		}
@@ -404,6 +409,7 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			rows:        cmd.rows,
 			cellXOffset: cmd.cellXOffset,
 			cellYOffset: cmd.cellYOffset,
+			anonymous:   cmd.anonymous,
 		}, true
 	case kittyPut:
 		// a=p: place stored or fresh pixels; placeKitty does the store/place.
@@ -445,6 +451,7 @@ func (t *Crosswords) parseKittyAPC(buf []byte) (kittyResponse, bool) {
 			rows:         cmd.rows,
 			cellXOffset:  cmd.cellXOffset,
 			cellYOffset:  cmd.cellYOffset,
+			anonymous:    cmd.anonymous,
 			placement:    kittyPlacementFromCmd(&cmd, id),
 		}, true
 	case kittyQuery:
@@ -531,7 +538,11 @@ func parseKittyControlData(cmd *kittyCommand, control []byte) {
 		switch string(before) {
 		case "a": // parsed in pass 1.
 		case "q":
-			cmd.quiet = uint8(parseU32Bounded(after))
+			q := parseU32Bounded(after)
+			if q > 2 {
+				q = 2
+			}
+			cmd.quiet = uint8(q)
 		case "f":
 			cmd.format = parseKittyFormat(after)
 		case "t":
@@ -613,7 +624,10 @@ func parseKittyControlData(cmd *kittyCommand, control []byte) {
 					cmd.compMode = 1
 				}
 			} else {
-				cmd.cursorMove = uint8(parseU32Bounded(after))
+				cmd.cursorMove = 0
+				if parseU32Bounded(after) == 1 {
+					cmd.cursorMove = 1
+				}
 			}
 		case "U":
 			cmd.virtualPlace = string(after) == "1"
@@ -635,255 +649,14 @@ func parseKittyControlData(cmd *kittyCommand, control []byte) {
 // kittyMaxGraphicBytes (400MB) payload ceiling; var lets tests shrink.
 var kittyMaxGraphicBytes = 400 * 1024 * 1024
 
-// kittyCreateGraphicData: medium, inflate, decode; ""=ok else error.
-func kittyCreateGraphicData(cmd *kittyCommand) (*graphics.GraphicData, string) {
-	const maxDim uint32 = 10000
-	if cmd.format != kittyPNG && (cmd.width > maxDim || cmd.height > maxDim) {
-		return nil, "EINVAL: dimensions too large"
-	}
-	raw, failMsg := kittyRawData(cmd)
-	if failMsg != "" {
-		return nil, failMsg
-	}
-	raw, failMsg = kittyInflateZlib(raw, cmd.compression)
-	if failMsg != "" {
-		return nil, failMsg
-	}
-	// PNG picks dimensions post-decode; raw formats must declare s= and v=.
-	if cmd.format != kittyPNG && (cmd.width == 0 || cmd.height == 0) {
-		return nil, "EINVAL: dimensions required"
-	}
+// kittyStorageLimit caps one image's stored bytes before decoding; var lets tests shrink it.
+var kittyStorageLimit = kittyStoreCapBytes
 
-	pixels := raw
-	var bytesPerPx int // bytes/pixel of the source format
-	switch cmd.format {
-	case kittyRgba32:
-		bytesPerPx = 4
-	case kittyRgb24:
-		bytesPerPx = 3
-		// Convert RGB24 → RGBA.
-		out := make([]byte, len(pixels)/3*4)
-		j := 0
-		for i := 0; i+3 <= len(pixels); i += 3 {
-			out[j] = pixels[i]
-			out[j+1] = pixels[i+1]
-			out[j+2] = pixels[i+2]
-			out[j+3] = 255
-			j += 4
-		}
-		pixels = out
-	case kittyGrayAlpha:
-		bytesPerPx = 2
-		out := make([]byte, len(pixels)/2*4)
-		j := 0
-		for i := 0; i+2 <= len(pixels); i += 2 {
-			g := pixels[i]
-			a := pixels[i+1]
-			out[j] = g
-			out[j+1] = g
-			out[j+2] = g
-			out[j+3] = a
-			j += 4
-		}
-		pixels = out
-	case kittyGray:
-		bytesPerPx = 1
-		out := make([]byte, len(pixels)*4)
-		j := 0
-		for i := range pixels {
-			g := pixels[i]
-			out[j] = g
-			out[j+1] = g
-			out[j+2] = g
-			out[j+3] = 255
-			j += 4
-		}
-		pixels = out
-	case kittyPNG:
-		// PNG payload -> RGBA; width/height picked up post-decode.
-		gd, err := graphics.DecodeImage(graphics.NewGraphicID(0), pixels)
-		if err != nil {
-			return nil, "EINVAL: invalid data"
-		}
-		// Post-decode dimension cap (re-checked after decode).
-		if uint32(gd.Width) > maxDim || uint32(gd.Height) > maxDim {
-			return nil, "EINVAL: dimensions too large"
-		}
-		return &gd, ""
-	default:
-		return nil, "EINVAL: unsupported format"
-	}
-	// Raw format → RGBA built above; sanity-check the payload covers WxH.
-	want := int(cmd.width) * int(cmd.height) * bytesPerPx
-	if len(raw) < want {
-		return nil, "EINVAL: invalid data"
-	}
-	gd := &graphics.GraphicData{
-		ID:        graphics.NewGraphicID(0),
-		Width:     int(cmd.width),
-		Height:    int(cmd.height),
-		ColorType: graphics.ColorTypeRGBA,
-		Pixels:    pixels[:int(cmd.width)*int(cmd.height)*4],
-		IsOpaque:  false,
-	}
-	return gd, ""
-}
+// kittyOOM is the kitty reply for a storage-limit refusal.
+const kittyOOM = "ENOMEM: out of memory"
 
-// kittyRawData: medium switch: inline payload, disk path, POSIX shm.
-func kittyRawData(cmd *kittyCommand) ([]byte, string) {
-	switch cmd.medium {
-	case kittyDirect:
-		if len(cmd.payload) > kittyMaxGraphicBytes {
-			return nil, "E2BIG: image too large"
-		}
-		return cmd.payload, ""
-	case kittyFile, kittyTempFile:
-		return kittyFileBytes(cmd)
-	case kittySharedMemory:
-		return kittyShareMemoryBytes(cmd)
-	default:
-		return nil, "EINVAL: unsupported medium"
-	}
-}
+// kittyDecodeLimit is the tighter of the per-image byte cap and the storage limit.
 
-// kittyFileBytes: File/TempFile read: in-lock, size-capped, slow IO.
-func kittyFileBytes(cmd *kittyCommand) ([]byte, string) {
-	// The payload bytes ARE the path (base64 already peeled off in parse).
-	path := string(cmd.payload)
-	if !utf8.ValidString(path) {
-		return nil, "EINVAL: invalid data"
-	}
-	// stat size doubles as kittyReadBounded's buffer hint for S=0.
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
-		return nil, "ENOENT: file not found"
-	}
-	// Kernel pseudo-fs paths (/proc, /sys, /dev) are never image sources.
-	lower := strings.ToLower(path)
-	if strings.Contains(lower, "/proc/") ||
-		strings.Contains(lower, "/sys/") ||
-		strings.Contains(lower, "/dev/") {
-		return nil, "EINVAL: invalid data"
-	}
-	// TempFile must carry kitty's scratch-file marker.
-	if cmd.medium == kittyTempFile && !strings.Contains(path, "tty-graphics-protocol") {
-		return nil, "EINVAL: invalid data"
-	}
-	// Cap the S= read before alloc; hostile S=<huge> must not blow the heap.
-	if int64(cmd.size) > int64(kittyMaxGraphicBytes) {
-		return nil, "E2BIG: image too large"
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, "ENOENT: file not found"
-	}
-	defer f.Close() // nolint:errcheck // best-effort close
-
-	var data []byte
-	if cmd.size > 0 {
-		// read_exact of S= bytes, optionally from O=; short file = malformed.
-		if cmd.offset > 0 {
-			if _, err := f.Seek(int64(cmd.offset), io.SeekStart); err != nil {
-				return nil, "EINVAL: invalid data"
-			}
-		}
-		data = make([]byte, int(cmd.size))
-		if _, err := io.ReadFull(f, data); err != nil {
-			return nil, "EINVAL: invalid data"
-		}
-	} else {
-		// Whole file via the bounded reader, ceiling MAX_SIZE+1.
-		var over bool
-		data, over, err = kittyReadBounded(f, int(st.Size()), kittyMaxGraphicBytes+1)
-		if err != nil {
-			return nil, "EINVAL: invalid data"
-		}
-		// over catches mid-stream overrun; size check catches exact-cap ending.
-		if over || len(data) > kittyMaxGraphicBytes {
-			return nil, "E2BIG: image too large"
-		}
-	}
-	if cmd.medium == kittyTempFile {
-		_ = f.Close()       // Windows cannot unlink an open file
-		_ = os.Remove(path) // best-effort
-	}
-	return data, ""
-}
-
-// kittyReadBlockSize is kittyReadBounded's fixed read block.
-const kittyReadBlockSize = 64 << 10
-
-// kittyReadReserve: geometric-growth cap; then commit to the ceiling.
-const kittyReadReserve = 32 << 20
-
-// kittyReadBounded reads r capped at ceiling; over=true on overrun.
-func kittyReadBounded(r io.Reader, hint, ceiling int) (data []byte, over bool, err error) {
-	if hint < 0 {
-		hint = 0
-	}
-	if hint > ceiling {
-		hint = ceiling
-	}
-	data = make([]byte, 0, hint)
-	block := make([]byte, kittyReadBlockSize)
-	for {
-		n, rerr := r.Read(block)
-		if n > 0 {
-			room := ceiling - len(data)
-			if room <= 0 {
-				return data, true, nil
-			}
-			if n > room {
-				data = append(data, block[:room]...)
-				return data, true, nil
-			}
-			if need := len(data) + n; need > cap(data) {
-				next := max(
-					// geometric while under the reserve
-					cap(data)*2, need)
-				if next > kittyReadReserve && kittyReadReserve < ceiling {
-					next = ceiling // one commit to the ceiling, then in-place
-				}
-				if next > ceiling {
-					next = ceiling
-				}
-				grown := make([]byte, len(data), next)
-				copy(grown, data)
-				data = grown
-			}
-			data = append(data, block[:n]...)
-		}
-		if rerr != nil {
-			if rerr == io.EOF {
-				return data, false, nil
-			}
-			return nil, false, rerr
-		}
-	}
-}
-
-// kittyInflateZlib inflates o=z body capped at MAX_SIZE+1 vs zip bombs.
-func kittyInflateZlib(raw []byte, comp kittyCompression) ([]byte, string) {
-	if comp != kittyZlib {
-		return raw, ""
-	}
-	zr, err := zlib.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, "EINVAL: decompression failed"
-	}
-	defer zr.Close() // nolint:errcheck // best-effort close
-	out, over, err := kittyReadBounded(zr, len(raw), kittyMaxGraphicBytes+1)
-	if err != nil {
-		return nil, "EINVAL: decompression failed"
-	}
-	// over catches mid-stream overrun; the length check an exact-cap ending.
-	if over || len(out) > kittyMaxGraphicBytes {
-		return nil, "E2BIG: image too large"
-	}
-	return out, ""
-}
-
-// encodeKittyResponse emits ESC_G i=,I=,p=;<msg> ST per q= quiet rules.
 func encodeKittyResponse(imageID, imageNumber, placementID uint32, message string, quiet uint8, isError bool) string {
 	return encodeKittyResponseFrame(imageID, imageNumber, placementID, 0, message, quiet, isError)
 }

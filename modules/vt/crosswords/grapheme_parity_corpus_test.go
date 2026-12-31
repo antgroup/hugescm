@@ -68,7 +68,7 @@ func runDispatchParity(t *testing.T, idx int, s string) {
 func TestGraphemeParityOfficialCorpus(t *testing.T) {
 	corpus := loadOfficialCorpus(t)
 	if len(corpus) != 853 {
-		t.Fatalf("official corpus drifted: %d cases, want 853 (regenerate from modules/uax29/graphemes' unicode_test table)", len(corpus))
+		t.Fatalf("official corpus drifted: %d cases, want 853 (regenerate from modules/graphemes' unicode_test table)", len(corpus))
 	}
 	for i, s := range corpus {
 		runDispatchParity(t, i, s)

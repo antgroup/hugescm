@@ -1,4 +1,5 @@
 // params.go — the CSI/DCS parameter list (package doc lives in perform.go).
+
 package parser
 
 import "strconv"
@@ -11,38 +12,48 @@ type Params struct {
 	subparams        [MaxParams]byte
 	params           [MaxParams]uint16
 	currentSubparams int
-	len              int
+	count            int
+	hasSubparams     bool
 }
 
 // Len returns the total number of parameters + subparameters.
-func (p *Params) Len() int { return p.len }
+func (p *Params) Len() int { return p.count }
 
 // IsEmpty reports whether no parameters are present.
-func (p *Params) IsEmpty() bool { return p.len == 0 }
+func (p *Params) IsEmpty() bool { return p.count == 0 }
 
 // IsFull reports whether the list can take no more parameters.
-func (p *Params) IsFull() bool { return p.len == MaxParams }
+func (p *Params) IsFull() bool { return p.count == MaxParams }
 
 // Clear resets the list (keeps backing arrays for reuse).
 func (p *Params) Clear() {
 	p.currentSubparams = 0
-	p.len = 0
+	p.count = 0
+	p.hasSubparams = false
 }
 
 // push starts a new top-level parameter (unexported: only the parser's advance calls it).
 func (p *Params) push(item uint16) {
-	p.subparams[p.len-p.currentSubparams] = byte(p.currentSubparams + 1)
-	p.params[p.len] = item
+	if p.hasSubparams {
+		p.subparams[p.count-p.currentSubparams] = byte(p.currentSubparams + 1)
+	}
+	p.params[p.count] = item
 	p.currentSubparams = 0
-	p.len++
+	p.count++
 }
 
 // extend appends a subparameter to the current top-level parameter.
 func (p *Params) extend(item uint16) {
-	p.subparams[p.len-p.currentSubparams] = byte(p.currentSubparams + 1)
-	p.params[p.len] = item
+	if !p.hasSubparams {
+		p.hasSubparams = true
+		for i := range p.count {
+			p.subparams[i] = 1
+		}
+	}
+	p.subparams[p.count-p.currentSubparams] = byte(p.currentSubparams + 1)
+	p.params[p.count] = item
 	p.currentSubparams++
-	p.len++
+	p.count++
 }
 
 // ParamsIter walks the parameter list in place: each Next returns a WINDOW into p.params — one top-level parameter plus its ':'-subparameters, no group slices materialized. The windows alias the backing array, which the parser reuses across advances — don't retain.
@@ -55,22 +66,32 @@ type ParamsIter struct {
 func (p *Params) Iter() ParamsIter { return ParamsIter{p: p} }
 
 // Remaining reports how many parameters are left; the empty-CSI guard reads this instead of materializing the group list.
-func (it *ParamsIter) Remaining() int { return it.p.len - it.i }
+func (it *ParamsIter) Remaining() int { return it.p.count - it.i }
 
-// Next yields the next ';'-group (top-level param + subparams) as a capped three-index slice — the window cannot read past the group. Byte-exact with Groups' decode: the defensive subparams==0→1 fallback stays (Clear only resets counters; arrays keep stale data) and the window end clamps to len.
-func (it *ParamsIter) Next() (sub []uint16, ok bool) {
+// Flat returns the raw parameter values when the list has no subparameters and iteration has not started.
+func (it *ParamsIter) Flat() ([]uint16, bool) {
 	p := it.p
-	if it.i >= p.len {
+	if it.i != 0 || p.hasSubparams {
 		return nil, false
 	}
-	n := int(p.subparams[it.i])
-	if n == 0 {
-		n = 1
+	return p.params[:p.count], true
+}
+
+// Next yields the next ';'-group as a capped window; grouped lists stamp every live group with a count >= 1.
+func (it *ParamsIter) Next() ([]uint16, bool) {
+	p := it.p
+	i := it.i
+	if i >= p.count {
+		return nil, false
 	}
-	end := min(it.i+n, p.len)
-	sub = p.params[it.i:end:end]
-	it.i += n
-	return sub, true
+	if !p.hasSubparams {
+		it.i = i + 1
+		return p.params[i : i+1 : i+1], true
+	}
+	n := int(p.subparams[i])
+	end := min(i+n, p.count)
+	it.i = i + n
+	return p.params[i:end:end], true
 }
 
 // Groups returns the parameters as a slice of groups (each the top-level parameter followed by its subparameters). The slices alias the backing array — don't retain. Cold callers only (String(), DCS/sixel paths); the hot CsiDispatch walks an Iter in place with zero allocation.

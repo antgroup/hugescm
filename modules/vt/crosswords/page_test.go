@@ -27,10 +27,10 @@ func TestApplyVTToParkedLeavesVisibleScreen(t *testing.T) {
 	if got := parkedCell(term, 0, 2).Char(); got != 'T' {
 		t.Fatalf("parked cell(0,2) = %q, want T", got)
 	}
-	if fg := term.PageGrid(grid.PageAlt).PenStyle().FG; fg.Kind != grid.ColorNamed || fg.Named != grid.NamedRed {
+	if fg := term.PageGrid(grid.PageAlt).PenStyle().FG; fg.Kind() != grid.ColorNamed || fg.Named() != grid.NamedRed {
 		t.Fatalf("parked pen fg = %+v, want named red", fg)
 	}
-	if fg := term.grid.PenStyle().FG; fg != (grid.Color{}) {
+	if fg := term.grid.PenStyle().FG; fg != (grid.Color(0)) {
 		t.Fatalf("visible pen leaked the parked SGR: %+v", fg)
 	}
 	if p := term.grid.CursorPos(); p.Col != 4 {
@@ -105,13 +105,13 @@ func TestApplyVTToParkedCarriesSplitSequences(t *testing.T) {
 	term := newTerm(3, 10, 0)
 	term.ApplyVTTo(grid.PageAlt, []byte("\x1b[3"))
 	term.ApplyVTTo(grid.PageAlt, []byte("1mZ"))
-	if fg := term.PageGrid(grid.PageAlt).PenStyle().FG; fg.Kind != grid.ColorNamed || fg.Named != grid.NamedRed {
+	if fg := term.PageGrid(grid.PageAlt).PenStyle().FG; fg.Kind() != grid.ColorNamed || fg.Named() != grid.NamedRed {
 		t.Fatalf("parked pen = %+v, want named red", fg)
 	}
 	if got := parkedCell(term, 0, 0).Char(); got != 'Z' {
 		t.Fatalf("parked cell(0,0) = %q, want Z", got)
 	}
-	if fg := term.grid.PenStyle().FG; fg != (grid.Color{}) {
+	if fg := term.grid.PenStyle().FG; fg != (grid.Color(0)) {
 		t.Fatalf("visible pen changed by a split parked sequence: %+v", fg)
 	}
 }

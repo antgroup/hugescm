@@ -101,10 +101,13 @@ func TestOscReentryOuterParamsUnwritten(t *testing.T) {
 
 // TestOscReentryLastNestedViewStable checks that the nested dispatch's handed-out bytes stay valid through the frame restore: those params are privately copied at dispatch (aliased bytes would not survive the restore, which reinstalls the outer accumulator in place). Both accumulator phases are seen.
 func TestOscReentryLastNestedViewStable(t *testing.T) {
-	for _, payloadLen := range []int{100, 4096} {
+	for _, payloadLen := range []int{100, 4096, oscRetainCap + 1} {
 		name := "inline"
 		if payloadLen > oscFixedLen {
 			name = "spilled"
+		}
+		if payloadLen > oscRetainCap {
+			name = "released"
 		}
 		t.Run(name, func(t *testing.T) {
 			_, p := runReentry(t, "\x1b]2;outer\x07", []byte("\x1b]1;"+strings.Repeat("Z", payloadLen)+"\x07"), 1)
@@ -116,6 +119,9 @@ func TestOscReentryLastNestedViewStable(t *testing.T) {
 			}
 			if !bytes.Equal(p.views[1][1], bytes.Repeat([]byte{'Z'}, payloadLen)) {
 				t.Fatalf("nested param corrupted at dispatch time or by the restore: %.16q...", p.views[1][1])
+			}
+			if got, want := p.views[0], []string{"2", "outer"}; !stringParamsEqual(got, want) {
+				t.Fatalf("outer live view = %q, want %q — nested release cleared it", got, want)
 			}
 		})
 	}

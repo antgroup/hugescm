@@ -253,3 +253,161 @@ func TestReplyArmPanicReleasesTheLock(t *testing.T) {
 		}
 	}
 }
+
+type applyReplyProbe struct {
+	DefaultSurfaceDelegate
+	mu           sync.Mutex
+	s            *Surface
+	output       []string
+	stores       []string
+	outputLocked bool
+}
+
+func (d *applyReplyProbe) Output(_ SurfaceID, p []byte) {
+	locked := false
+	if d.s != nil {
+		if !d.s.mu.TryLock() {
+			locked = true
+		} else {
+			d.s.mu.Unlock()
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.output = append(d.output, string(p))
+	d.outputLocked = d.outputLocked || locked
+}
+
+func (d *applyReplyProbe) ClipboardWrite(_ SurfaceID, _ ClipboardKind, text string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stores = append(d.stores, text)
+}
+
+// TestApplyStateBinaryReplaysTailOffLock pins the snapshot-tail contract: restoring a snapshot carrying a
+// synchronized-update tail keeps it buffered; flushing replays OSC 52 stores and query replies after Surface.mu is released.
+func TestApplyStateBinaryReplaysTailOffLock(t *testing.T) {
+	src := newTestSurface(t, 40, 4)
+	src.Inject([]byte("\x1b[?2026h"))
+	src.Inject([]byte("\x1b]52;c;aGVsbG8=\x07\x1b[6n"))
+	blob, ok := src.StateSnapshotBinary()
+	if !ok {
+		t.Fatal("StateSnapshotBinary refused")
+	}
+
+	probe := &applyReplyProbe{}
+	dst := newTestSurfaceWith(t, probe, 40, 4, 1000)
+	probe.s = dst
+	if err := dst.ApplyStateBinary(blob); err != nil {
+		t.Fatalf("ApplyStateBinary: %v", err)
+	}
+	if _, pending := dst.SyncPending(); !pending {
+		t.Fatal("restored snapshot lost the armed synchronized update")
+	}
+	probe.mu.Lock()
+	if len(probe.stores) != 0 || len(probe.output) != 0 {
+		probe.mu.Unlock()
+		t.Fatal("restored sync tail replayed before flush")
+	}
+	probe.mu.Unlock()
+
+	dst.FlushSync()
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if probe.outputLocked {
+		t.Fatal("delegate.Output ran while Surface.mu was held")
+	}
+	if len(probe.stores) != 1 || probe.stores[0] != "hello" {
+		t.Fatalf("deferred clipboard stores = %v, want [hello]", probe.stores)
+	}
+	if out := strings.Join(probe.output, ""); !strings.Contains(out, "R") {
+		t.Fatalf("DSR tail reply missing from output = %q", out)
+	}
+}
+
+type clipboardWriteReentrantDelegate struct {
+	DefaultSurfaceDelegate
+	surface *Surface
+	done    chan struct{}
+}
+
+func (d *clipboardWriteReentrantDelegate) ClipboardWrite(_ SurfaceID, _ ClipboardKind, _ string) {
+	d.surface.HistorySize()
+	close(d.done)
+}
+
+func TestClipboardWriteRunsOffLock(t *testing.T) {
+	d := &clipboardWriteReentrantDelegate{done: make(chan struct{})}
+	s := newTestSurfaceWith(t, d, 40, 4, 10)
+	d.surface = s
+	s.Inject([]byte("\x1b]52;c;aGVsbG8=\x07"))
+	select {
+	case <-d.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ClipboardWrite ran under Surface.mu and deadlocked re-entering HistorySize")
+	}
+}
+
+type wakeupReentrantDelegate struct {
+	DefaultSurfaceDelegate
+	surface *Surface
+	woke    chan struct{}
+}
+
+func (d *wakeupReentrantDelegate) Wakeup(SurfaceID) {
+	d.surface.HistorySize()
+	close(d.woke)
+}
+
+func TestWakeupRunsOffLock(t *testing.T) {
+	d := &wakeupReentrantDelegate{woke: make(chan struct{})}
+	s := newTestSurfaceWith(t, d, 40, 4, 10)
+	d.surface = s
+	s.SelectionAll()
+	select {
+	case <-d.woke:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wakeup ran under Surface.mu and deadlocked re-entering HistorySize")
+	}
+}
+
+// TestClipboardStoreKeepsReplyOrder pins the deferred-store splice: replies produced before an OSC 52 store reach Output before the host ClipboardWrite callback.
+type orderRecorder struct {
+	DefaultSurfaceDelegate
+	mu  sync.Mutex
+	evs []string
+}
+
+func (d *orderRecorder) Output(_ SurfaceID, p []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.evs = append(d.evs, "out:"+string(p))
+}
+
+func (d *orderRecorder) ClipboardWrite(_ SurfaceID, _ ClipboardKind, text string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.evs = append(d.evs, "store:"+text)
+}
+
+func (d *orderRecorder) all() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.evs...)
+}
+
+func TestClipboardStoreKeepsReplyOrder(t *testing.T) {
+	d := &orderRecorder{}
+	s := newTestSurfaceWith(t, d, 40, 4, 10)
+	s.Inject([]byte("\x1b[5n\x1b]52;c;aGVsbG8=\x07\x1b[6n"))
+	want := []string{"out:\x1b[0n", "store:hello", "out:\x1b[1;1R"}
+	got := d.all()
+	if len(got) != len(want) {
+		t.Fatalf("events = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("events = %q, want %q", got, want)
+		}
+	}
+}

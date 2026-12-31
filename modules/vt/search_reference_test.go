@@ -38,7 +38,7 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 		endLine := line
 		for endLine < bot {
 			row := g.Row(grid.Line(endLine))
-			if row == nil || row.Len() == 0 || !row.At(grid.Column(row.Len()-1)).WrapLine() {
+			if !row.Valid() || row.Len() == 0 || !row.At(grid.Column(row.Len()-1)).WrapLine() {
 				break
 			}
 			endLine++
@@ -48,10 +48,10 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 		colOf = colOf[:0]
 		for l := line; l <= endLine; l++ {
 			row := g.Row(grid.Line(l))
-			if row == nil {
+			if !row.Valid() {
 				continue
 			}
-			hi := len(row.Inner) - 1
+			hi := row.Len() - 1
 			if l < endLine {
 				for hi >= 0 && row.At(grid.Column(hi)).Char() == 0 {
 					hi--
@@ -103,7 +103,7 @@ func referenceSearchGrid(s *Surface, query string, opts SearchOptions) []GridMat
 			}
 			end := colOf[lastR]
 			// The wide-lead tail reports through the spacer (the glyph-atom END), so the reference carries the same lift.
-			if row := g.Row(grid.Line(lineOf[lastR])); row != nil && end+1 < len(row.Inner) && row.At(grid.Column(end)).IsWide() {
+			if row := g.Row(grid.Line(lineOf[lastR])); row.Valid() && end+1 < row.Len() && row.At(grid.Column(end)).IsWide() {
 				end++
 			}
 			hits = append(hits, GridMatch{
@@ -231,4 +231,18 @@ func sameMatches(a, b []GridMatch) bool {
 		}
 	}
 	return true
+}
+
+func TestSearchGridWholeWord(t *testing.T) {
+	s := searchSurface(t, 24, 4, 20, "foo foobar barfoo foo\r\n")
+	hits := s.SearchGrid("foo", SearchOptions{WholeWord: true})
+	if len(hits) != 2 {
+		t.Fatalf("whole-word hits = %+v want 2", hits)
+	}
+	if hits[0].StartCol != 0 || hits[1].StartCol != 18 {
+		t.Fatalf("whole-word cols = %d,%d want 0,18", hits[0].StartCol, hits[1].StartCol)
+	}
+	if got := s.SearchGrid("foo", SearchOptions{}); len(got) != 4 {
+		t.Fatalf("plain hits = %d want 4", len(got))
+	}
 }

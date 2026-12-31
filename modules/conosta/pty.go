@@ -149,6 +149,7 @@ func (s *pipelessSession) buildDriver(cfg *Options, disableEvent bool) (*pipeles
 		},
 	)
 	out := newOutputSink(s.transport.output, s.transport.stop, cfg.Verbose)
+	out.modes = newOutputModeScanner(&s.state.modes)
 	model := cfg.Model
 	if model == nil {
 		// Headless hosts (probe, cmd paths that do not share a Surface yet) still get one model: the io-loop owns it.
@@ -201,10 +202,7 @@ func (s *pipelessSession) seedSession(cfg *Options, driver *pipelessDriver) {
 	if driver.controller != nil {
 		driver.controller.SetBufferSize(console.PageMain, int(cfg.Cols), int(cfg.Rows))
 	}
-	// A console host requests win32 key records unless the app chose VT input.
-	if driver.state.inputMode&enableVirtualTerminalInput == 0 {
-		driver.out.emitVT(console.Win32Input(true))
-	}
+	seedTransportModes(driver.out.emitVT, s.state)
 	// Wire the pseudo-console window HWND so L3 GetConsoleWindow returns non-NULL; MSYS/Git-bash fails on 0 (lazily created once per process).
 	driver.pseudoHWND = pseudoConsoleWindow()
 	// Pre-seed the attached-pid list with the shell's pid so GetConsoleProcessList works before the first CONNECT (corehost io_state.hpp::add_process).
@@ -217,6 +215,14 @@ func (s *pipelessSession) seedSession(cfg *Options, driver *pipelessDriver) {
 	seedTitle := utf16.Encode([]rune(base))
 	driver.state.title = seedTitle
 	driver.state.originalTitle = append([]uint16(nil), seedTitle...)
+}
+
+// seedTransportModes emits the clear/home and host transport input modes ConPTY starts with.
+func seedTransportModes(emit func([]byte), state *consoleState) {
+	emit([]byte("\x1b[2J\x1b[1;1H"))
+	emit(console.FocusTracking(true))
+	emit(console.Win32Input(true))
+	emit(console.MouseInputMode(state.mouseInputActive()))
 }
 
 // watchShell waits for the shell and reaps its exit code before closing shellDone.

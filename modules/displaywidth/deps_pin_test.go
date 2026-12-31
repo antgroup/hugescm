@@ -1,6 +1,6 @@
 package displaywidth
 
-// deps_pin_test.go — displaywidth rides in the pkg/vt copy-out set (README §Copying); its one sanctioned internal dep is uax29/graphemes, everything else stdlib.
+// deps_pin_test.go — displaywidth rides in the modules/vt copy-out set (README §Copying); its one sanctioned internal dep is modules/graphemes, everything else stdlib.
 
 import (
 	"errors"
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestDisplaywidthClosureInCopyOutSet — the closure must be stdlib + uax29/graphemes plus the package itself; fails loud when the go tool is absent.
+// TestDisplaywidthClosureInCopyOutSet — the closure must be stdlib + modules/graphemes plus the package itself; fails loud when the go tool is absent.
 func TestDisplaywidthClosureInCopyOutSet(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", ".").Output()
 	if err != nil {

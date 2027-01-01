@@ -3,7 +3,7 @@ package terminal
 import (
 	"testing"
 
-	"code.alipay.com/zeta/zeta/internal/serow/tokens"
+	"github.com/antgroup/hugescm/internal/serow/tokens"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )

@@ -20,6 +20,8 @@ const (
 	TabPillMaxW float32 = 214
 	TabPillPadL float32 = 6
 	TabPillPadR float32 = 10
+	// TabBandMinH is the title band's floor: the track plus its breathing.
+	TabBandMinH float32 = TabTrackH + 8
 )
 
 // StripRowHeight is the title strip's row height for a title bar.
@@ -30,7 +32,7 @@ func StripRowHeight(sz tokens.Metrics, barH float32) float32 {
 // TabBandHeight is the tab band's height: the track plus its breathing,
 // or the title bar's row when that is taller.
 func TabBandHeight(sz tokens.Metrics, barH float32) float32 {
-	return max(StripRowHeight(sz, barH), TabTrackH+8)
+	return max(StripRowHeight(sz, barH), TabBandMinH)
 }
 
 // TabBandSlack is the air the band keeps between the track and its lower

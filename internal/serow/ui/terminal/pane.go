@@ -155,13 +155,11 @@ func SplitPane(ch Chrome, h PaneHost) {
 // action verbs, and the gestures that belong to the head itself.
 func splitPaneHead(ch Chrome, h PaneHost, hover, verbFocus *ui.Signal[bool], titleInk, dirInk s.Color) ui.Element {
 	sz := ch.Metrics
+	// The head wears the shell's paper like the canvas below it: one
+	// continuous surface, with focus told by the rim and inks instead of
+	// a lighter band.
 	headAttrs := []s.Attr{s.Height(sz.HeadBtn), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center),
-		s.Padding(0, sz.XS, 0, sz.SectionPad), s.Gap(sz.XS)}
-	if h.Focused {
-		// The head is the pane's active seat: a lighter wash marks it
-		// the way the file tab's raised face marks the open file.
-		headAttrs = append(headAttrs, s.Background(h.Ink.Alpha(0.06)))
-	}
+		s.Padding(0, sz.XS, 0, sz.SectionPad), s.Gap(sz.XS), s.Background(h.Paper)}
 	head := ui.Row().Style(headAttrs...)
 	head.Children(func() {
 		IdentityRow(ch, Identity{

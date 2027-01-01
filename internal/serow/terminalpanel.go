@@ -432,7 +432,7 @@ func (a *App) terminalHead(tk theme, sz metrics, tv *term.View, bar ui.Reader[ui
 	// The head is the panel's chrome. The lone shell — the merged
 	// small head or the zoomed Rex header — merges with the canvas
 	// into one paper; a split's papers sit below on the card face.
-	if !exited && len(leaves) == 1 {
+	if len(leaves) == 1 {
 		head.Style(s.Background(tv.Theme.BG))
 	}
 	// The label leads and the ghost actions close the row.
@@ -573,17 +573,17 @@ func (a *App) termHeadPanelButtons(tk theme, sz metrics) {
 	})
 }
 
-// termSearchFloatWidth fits the terminal find bar inside the pane head,
-// staying between 240 and 360 DIPs.
+// termSearchFindW is the terminal find bar's preferred width.
+const termSearchFindW float32 = 320
+
+// termSearchFloatWidth fits the terminal find bar inside the pane, keeping
+// it off the paper's edges; a narrow pane shrinks the bar rather than
+// letting it hang off the left side.
 func termSearchFloatWidth(headW float32, sz metrics) float32 {
-	w := float32(360)
-	if headW > 0 {
-		w = min(w, headW-2*sz.Mid)
+	if headW <= 0 {
+		return termSearchFindW
 	}
-	if w < 240 {
-		w = 240
-	}
-	return w
+	return max(0, min(termSearchFindW, headW-2*sz.Mid))
 }
 
 // termSearchOwnsKeys reports whether Cmd+Shift+F belongs to a terminal:
@@ -623,7 +623,7 @@ func (a *App) termSearchFloat(tk theme, sz metrics, tv *term.View, head ui.Eleme
 		}
 	})
 	chrome.FloatShell(tk, sz, "Terminal search").
-		Style(s.Width(func() float32 { return termSearchFloatWidth(headW.Get(), sz) }), s.Padding(sz.Small), s.Attach(s.AnchorTopRight, s.AnchorTopRight), s.Right(2*sz.Mid), s.Top(headH+sz.XS)).
+		Style(s.Width(func() float32 { return termSearchFloatWidth(headW.Get(), sz) }), s.Padding(sz.XS, sz.Small), s.Attach(s.AnchorTopRight, s.AnchorTopRight), s.Right(sz.Mid), s.Top(headH+sz.XS)).
 		Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(sz.XS)).Children(func() {
 				// The field uses the shared input face.

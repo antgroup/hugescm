@@ -4,6 +4,7 @@ package serow
 // including markdown links and hover cards.
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,13 +261,16 @@ func (a *App) readerImageBase(t *workspaceTab, path string) string {
 // repoImageLoader loads an image relative to base, refusing absolute paths
 // and anything that climbs out of base. Remote URLs never load: the reader
 // does not fetch the network.
-func repoImageLoader(base string) func(string) (ui.ImageSource, error) {
+func repoImageLoader(base string) func(context.Context, string) (ui.ImageSource, error) {
 	load := markdown.FileImages(base)
-	return func(url string) (ui.ImageSource, error) {
+	return func(ctx context.Context, url string) (ui.ImageSource, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !imageURLWithin(base, url) {
 			return nil, os.ErrNotExist
 		}
-		return load(url)
+		return load(ctx, url)
 	}
 }
 

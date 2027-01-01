@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/antgroup/hugescm/internal/config"
+	"github.com/antgroup/hugescm/internal/serow/chrome"
 	"github.com/antgroup/hugescm/internal/serow/i18n"
 	"github.com/antgroup/hugescm/internal/serow/lsp"
 )
@@ -108,11 +109,8 @@ func Main() {
 		}
 		mygo.App.WhenReady(func() { app.activateWindow() })
 	})
-	if runtime.GOOS == "darwin" {
-		// macOS apps stay alive without windows and reopen one from the
-		// Dock (VS Code behaves the same); other platforms quit.
-		mygo.App.OnWindowAllClosed(func() {})
-	}
+	// Closing the last window quits the process on every platform: no
+	// OnWindowAllClosed listener keeps the app alive without a window.
 	// As the first window this process owns the session, even when launched
 	// with --new-window (there is nothing to sit beside yet).
 	plan.newWindow = false
@@ -207,9 +205,23 @@ func (a *App) windowOptions() mygo.WindowOptions {
 		Content:  ui.View(a.view),
 		StateKey: stateKey, // mygo restores/saves position, size, maximized
 	}
+	// The terminal form's collection strip has a 40px floor, taller than
+	// the desktop's own title bar: size the native window controls to it
+	// so their glyphs center on the strip's line instead of riding above
+	// it. The workbench and settings bands follow the reported bar height
+	// and need no fixed height.
+	terminalForm := a.surface == surfaceTerminal
+	if terminalForm {
+		opts.TitleBarHeight = int(chrome.TabBandMinH)
+	}
 	if runtime.GOOS == "darwin" {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
-		opts.TrafficLightPosition = &mygo.Point{X: 10, Y: 12}
+		lightY := float32(12)
+		if terminalForm {
+			// Center the 12px traffic lights in the 40px terminal band.
+			lightY = (chrome.TabBandMinH - 12) / 2
+		}
+		opts.TrafficLightPosition = &mygo.Point{X: 10, Y: int(lightY)}
 	} else {
 		opts.TitleBarStyle = mygo.TitleBarHidden
 	}
